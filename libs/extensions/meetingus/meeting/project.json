@@ -7,7 +7,9 @@
   "targets": {
     "build": {
       "executor": "@nx/angular:ng-packagr-lite",
-      "outputs": ["{workspaceRoot}/dist/libs/meeting"],
+      "outputs": [
+        "{workspaceRoot}/dist/libs/meeting"
+      ],
       "options": {
         "project": "libs/meeting/ng-package.json",
         "tsConfig": "libs/meeting/tsconfig.lib.json"
@@ -21,14 +23,19 @@
       "defaultConfiguration": "production"
     },
     "test": {
-      "executor": "@nx/vitest:test",
-      "outputs": ["{workspaceRoot}/coverage/libs/meeting"],
+      "executor": "nx:run-commands",
+      "outputs": [
+        "{workspaceRoot}/coverage/libs/meeting"
+      ],
       "options": {
-        "tsConfig": "libs/meeting/tsconfig.spec.json"
+        "command": "pnpm exec vitest run --config libs/meeting/vite.config.mts"
       }
     },
     "lint": {
-      "executor": "@nx/eslint:lint"
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm exec eslint libs/meeting"
+      }
     }
   }
 }
