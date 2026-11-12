@@ -1,0 +1,166 @@
+import {
+  MEETING_CLOCK_LABELS,
+  formatClockTime,
+  formatWait,
+  meetingClock,
+  otherMeetingClockMode,
+  readMeetingClock,
+} from './meeting-clock';
+
+const START = '2027-03-24T10:00:00Z';
+const at = (
+  iso: string,
+  plannedSeconds = 25 * 60,
+  startsAt: Date | string = START,
+) => meetingClock({ startsAt, plannedSeconds }, new Date(iso));
+
+describe('meetingClock', () => {
+  it('counts down to the start', () => {
+    expect(at('2027-03-24T09:59:00.400Z')).toEqual({
+      phase: 'upcoming',
+      secondsToStart: 60, // rounded up: never "0" before the start
+      elapsedSeconds: 0,
+      remainingSeconds: 1500,
+      overtimeSeconds: 0,
+      progress: 0,
+    });
+  });
+
+  it('runs from the start to the planned end, elapsed and remaining adding up', () => {
+    expect(at(START)).toMatchObject({
+      phase: 'running',
+      elapsedSeconds: 0,
+      remainingSeconds: 1500,
+      progress: 0,
+    });
+    const mid = at('2027-03-24T10:07:26.900Z');
+    expect(mid).toMatchObject({
+      phase: 'running',
+      secondsToStart: 0,
+      elapsedSeconds: 446,
+      remainingSeconds: 1054,
+      overtimeSeconds: 0,
+    });
+    expect(mid.elapsedSeconds + mid.remainingSeconds).toBe(1500);
+    expect(mid.progress).toBeCloseTo(446.9 / 1500, 6);
+    // One millisecond before the end there is still a second left to show.
+    expect(at('2027-03-24T10:24:59.999Z')).toMatchObject({
+      phase: 'running',
+      remainingSeconds: 1,
+    });
+  });
+
+  it('is over at the planned end and counts the overtime', () => {
+    expect(at('2027-03-24T10:25:00Z')).toEqual({
+      phase: 'over',
+      secondsToStart: 0,
+      elapsedSeconds: 1500,
+      remainingSeconds: 0,
+      overtimeSeconds: 0,
+      progress: 1,
+    });
+    expect(at('2027-03-24T10:26:12.800Z').overtimeSeconds).toBe(72);
+  });
+
+  it('accepts a Date start and tolerates a bad plan or start', () => {
+    expect(at('2027-03-24T10:00:05Z', 60, new Date(START)).elapsedSeconds).toBe(
+      5,
+    );
+    for (const plan of [0, -5, Number.NaN])
+      expect(at('2027-03-24T10:00:05Z', plan)).toMatchObject({
+        phase: 'over',
+        elapsedSeconds: 0,
+        overtimeSeconds: 5,
+      });
+    expect(at('2027-03-24T10:00:05Z', 90.9).remainingSeconds).toBe(85);
+    expect(at('2027-03-24T10:00:05Z', 60, 'not a date')).toMatchObject({
+      phase: 'upcoming',
+      secondsToStart: 0,
+      remainingSeconds: 60,
+    });
+  });
+});
+
+describe('formatting', () => {
+  it('reads seconds like a stopwatch', () => {
+    expect(formatClockTime(7)).toBe('0:07');
+    expect(formatClockTime(754)).toBe('12:34');
+    expect(formatClockTime(3909)).toBe('1:05:09');
+    expect(formatClockTime(-3)).toBe('0:00');
+    expect(formatClockTime(Number.NaN)).toBe('0:00');
+  });
+
+  it('puts a wait in words, to two units, never understating it', () => {
+    expect(formatWait(45)).toBe('45 s');
+    expect(formatWait(60)).toBe('1 min');
+    expect(formatWait(61)).toBe('2 min');
+    expect(formatWait(3600)).toBe('1 h');
+    expect(formatWait(2 * 3600 + 15 * 60)).toBe('2 h 15 min');
+    expect(formatWait(24 * 3600)).toBe('1 d');
+    expect(formatWait(3 * 86400 + 4 * 3600 + 10)).toBe('3 d 4 h');
+    expect(formatWait(-1)).toBe('0 s');
+  });
+});
+
+describe('readMeetingClock', () => {
+  it('says how long until the start: words far out, a stopwatch in the last hour', () => {
+    expect(readMeetingClock(at('2027-03-24T07:45:00Z'))).toEqual({
+      label: 'Starts in',
+      value: '2 h 15 min',
+      text: 'Starts in 2 h 15 min',
+      urgent: false,
+    });
+    // The mode does not matter before the start.
+    expect(readMeetingClock(at('2027-03-24T09:45:01Z'), 'elapsed').value).toBe(
+      '14:59',
+    );
+  });
+
+  it('counts down or up while running, and flags the last minute', () => {
+    const mid = at('2027-03-24T10:07:26Z');
+    expect(readMeetingClock(mid)).toMatchObject({
+      label: 'Time left',
+      value: '17:34',
+      urgent: false,
+    });
+    expect(readMeetingClock(mid, 'elapsed')).toMatchObject({
+      label: 'Elapsed',
+      value: '7:26',
+      urgent: false,
+    });
+    const last = at('2027-03-24T10:24:00Z');
+    expect(readMeetingClock(last)).toMatchObject({
+      value: '1:00',
+      urgent: true,
+    });
+    // Urgency belongs to the countdown; counting up stays calm.
+    expect(readMeetingClock(last, 'elapsed').urgent).toBe(false);
+  });
+
+  it('shows overtime after the end', () => {
+    const late = at('2027-03-24T10:26:12Z');
+    expect(readMeetingClock(late)).toMatchObject({
+      label: 'Over by',
+      value: '1:12',
+      urgent: false,
+    });
+    expect(readMeetingClock(late, 'elapsed')).toMatchObject({
+      label: 'Elapsed',
+      value: '26:12',
+    });
+  });
+
+  it('takes other words', () => {
+    expect(
+      readMeetingClock(at('2027-03-24T10:07:26Z'), 'remaining', {
+        left: 'Осталось',
+      }).text,
+    ).toBe('Осталось 17:34');
+    expect(MEETING_CLOCK_LABELS.startsIn).toBe('Starts in');
+  });
+
+  it('knows the other mode', () => {
+    expect(otherMeetingClockMode('remaining')).toBe('elapsed');
+    expect(otherMeetingClockMode('elapsed')).toBe('remaining');
+  });
+});
