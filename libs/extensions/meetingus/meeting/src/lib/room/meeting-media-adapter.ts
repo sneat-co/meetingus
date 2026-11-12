@@ -5,19 +5,61 @@ import { InjectionToken, Signal } from '@angular/core';
  * the call (a hosted prebuilt frame, a call object, a test fake). The
  * surface knows nothing about the provider; an adapter knows nothing about
  * the surface beyond the container it is given to draw into.
+ *
+ * Rules every adapter follows:
+ * - `join` after `destroy` rejects without touching a camera or microphone.
+ * - `failed` means the media has been released: nothing is capturing.
+ * - Draw ONE root element that fills the container and give it the class
+ *   `sneat-meeting-media-root` (the surface also sizes a bare `iframe` or
+ *   `video`). The surface sizes nothing else.
  */
 
-/** Why a join failed or the connection was lost for good. */
+/**
+ * Why a join failed or the connection was lost for good. Open for growth:
+ * a host may pass `other` together with its own message, and the surface
+ * maps any reason it does not know to a calm generic message.
+ */
 export type MeetingMediaFailureReason =
   | 'permission-denied-camera'
   | 'permission-denied-microphone'
   | 'no-camera'
   | 'no-microphone'
   | 'room-full'
+  | 'room-closed'
   | 'token-rejected'
   | 'network'
+  | 'offline'
+  | 'timeout'
+  | 'provider-unavailable'
+  | 'authority-unavailable'
   /** The host app refused entry before any media was attempted. */
-  | 'entry-refused';
+  | 'entry-refused'
+  /** Anything else; `message` carries the host's own words. */
+  | 'other';
+
+/** A failure as the surface reports and shows it. */
+export interface IMeetingFailure {
+  readonly reason: MeetingMediaFailureReason;
+  /** The words to show, as given. Left out: the surface's own text for `reason`. */
+  readonly message?: string;
+  /** Whether trying again can help. Left out: the usual answer for `reason`. */
+  readonly retryable?: boolean;
+}
+
+/** What `requestEntry` may reject with to say exactly why entry was refused. */
+export type IMeetingEntryRefusal = IMeetingFailure;
+
+/** Convenience error class carrying a typed refusal. */
+export class MeetingEntryError extends Error implements IMeetingFailure {
+  constructor(
+    readonly reason: MeetingMediaFailureReason,
+    override readonly message: string,
+    readonly retryable?: boolean,
+  ) {
+    super(message);
+    this.name = 'MeetingEntryError';
+  }
+}
 
 export type MeetingConnectionStatus =
   'idle' | 'joining' | 'joined' | 'reconnecting' | 'left' | 'failed';
@@ -26,10 +68,9 @@ export type MeetingConnectionState =
   | {
       readonly status: Exclude<MeetingConnectionStatus, 'failed'>;
     }
-  | {
+  | ({
       readonly status: 'failed';
-      readonly reason: MeetingMediaFailureReason;
-    };
+    } & IMeetingFailure);
 
 export interface IMeetingMediaParticipant {
   /** Opaque per-room alias: the stable key of a participant. */
@@ -79,6 +120,10 @@ export interface MeetingMediaAdapter {
   readonly cameraOn: Signal<boolean>;
   readonly micOn: Signal<boolean>;
   readonly devices: Signal<IMeetingMediaDevices>;
+  /** The provider already writes each person's name on their tile. */
+  readonly drawsParticipantNames?: boolean;
+  /** The provider draws its own microphone, camera and leave controls. */
+  readonly drawsOwnControls?: boolean;
 
   /** Resolves once the attempt has started; progress and failure arrive in `connection`. */
   join(request: IMeetingJoinRequest): Promise<void>;
@@ -94,10 +139,22 @@ export interface MeetingMediaAdapter {
 }
 
 /**
- * The adapter the surface uses. Provide it where the room is hosted (for
- * example in the route component's `providers`) so it lives and dies with
- * that one room; the surface destroys it when it is destroyed.
+ * Recommended: provide a factory where the room is hosted. The surface then
+ * creates its own adapter for each mount and destroys it with the surface,
+ * so a re-rendered room never receives an adapter that was destroyed.
+ */
+export const MEETING_MEDIA_ADAPTER_FACTORY = new InjectionToken<
+  () => MeetingMediaAdapter
+>('MEETING_MEDIA_ADAPTER_FACTORY');
+
+/**
+ * An adapter the host owns and keeps alive: the surface leaves the call when
+ * it is destroyed but never destroys the adapter. The factory wins when both
+ * are provided.
  */
 export const MEETING_MEDIA_ADAPTER = new InjectionToken<MeetingMediaAdapter>(
   'MEETING_MEDIA_ADAPTER',
 );
+
+/** Class the adapter gives its one root element inside the container. */
+export const MEETING_MEDIA_ROOT_CLASS = 'sneat-meeting-media-root';

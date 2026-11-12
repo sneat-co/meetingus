@@ -1,0 +1,60 @@
+:host {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+button {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 160px;
+  min-height: 56px;
+  padding: 6px 8px;
+  border: 1px solid var(--smr-line, GrayText);
+  border-radius: var(--smr-radius, 12px);
+  background: var(--smr-surface, Canvas);
+  color: var(--smr-text, CanvasText);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.off {
+  border-color: transparent;
+  background: var(--smr-text, CanvasText);
+  color: var(--smr-surface, Canvas);
+}
+.exit {
+  border-color: transparent;
+  background: var(--smr-danger, #c5221f);
+  color: #fff;
+}
+button:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+button:focus-visible {
+  outline: 3px solid var(--smr-text, CanvasText);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--smr-surface, Canvas);
+}
+@container (max-width: 600px) {
+  :host {
+    gap: 8px;
+  }
+  button {
+    max-width: none;
+  }
+}

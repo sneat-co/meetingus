@@ -3,19 +3,26 @@ import {
   IMeetingJoinRequest,
   IMeetingMediaDevices,
   IMeetingMediaParticipant,
+  MEETING_MEDIA_ROOT_CLASS,
   MeetingConnectionState,
   MeetingDeviceKind,
   MeetingMediaAdapter,
   MeetingMediaFailureReason,
-} from './meeting-media-adapter';
+} from '@sneat/ext-meeting';
+
+/** What the fake keeps of a join request: the credential is never kept. */
+export type RecordedJoinRequest = Omit<IMeetingJoinRequest, 'credential'> & {
+  readonly credential: '[redacted]';
+};
 
 /**
  * An in-memory adapter for tests and demos: nothing is captured or sent.
- * Script it from the test: `failNextJoinWith`, `setParticipants`,
- * `speak`, `dropConnection` / `restoreConnection`, `kick`.
+ * Script it from the test: `failNextJoinWith`, `setParticipants`, `speak`,
+ * `dropConnection` / `restoreConnection`, `kick`. It follows the adapter
+ * contract: `join` after `destroy` rejects.
  *
- * It keeps the last join request (without echoing it anywhere) so a test can
- * assert what the surface handed over; real adapters must not.
+ * It draws nothing but an empty root element (class
+ * `sneat-meeting-media-root`) into the container, so a demo can paint tiles.
  */
 export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   private readonly connectionState = signal<MeetingConnectionState>({
@@ -43,14 +50,22 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   readonly cameraOn = this.camera.asReadonly();
   readonly micOn = this.mic.asReadonly();
   readonly devices = this.deviceState.asReadonly();
+  drawsParticipantNames = false;
+  drawsOwnControls = false;
 
-  /** Every join request received, oldest first. */
-  readonly joinRequests: IMeetingJoinRequest[] = [];
-  /** The container of the latest join; the fake draws a marker into it. */
+  /** Every join request received, oldest first, credentials redacted. */
+  readonly joinRequests: RecordedJoinRequest[] = [];
+  /** Test hook: sees the real request (credential included) when it arrives. */
+  onJoin: ((request: IMeetingJoinRequest) => void) | undefined;
+  /** Test hook: `join` waits for this before it does anything else. */
+  joinGate: Promise<void> | undefined;
+  /** The root element drawn into the container of the latest join. */
   lastContainer: HTMLElement | undefined;
   focusedAlias: string | undefined;
   leaveCount = 0;
   destroyCount = 0;
+  /** Make the next `leave()` reject. */
+  failNextLeave = false;
 
   /** The people already in the room when the local user joins. */
   remoteParticipants: IMeetingMediaParticipant[] = [];
@@ -93,8 +108,15 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     this.connectionState.set({ status: 'joined' });
   }
 
-  failConnection(reason: MeetingMediaFailureReason): void {
-    this.connectionState.set({ status: 'failed', reason });
+  failConnection(
+    reason: MeetingMediaFailureReason,
+    extra: { message?: string; retryable?: boolean } = {},
+  ): void {
+    this.connectionState.set({ status: 'failed', reason, ...extra });
+  }
+
+  setDevices(devices: IMeetingMediaDevices): void {
+    this.deviceState.set(devices);
   }
 
   /** The room ends the local user's session (removed, room closed). */
@@ -104,9 +126,16 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   }
 
   async join(request: IMeetingJoinRequest): Promise<void> {
-    this.joinRequests.push(request);
-    this.lastContainer = request.container;
+    if (this.destroyed) throw new Error('adapter destroyed');
+    this.onJoin?.(request);
+    this.joinRequests.push({ ...request, credential: '[redacted]' });
     this.connectionState.set({ status: 'joining' });
+    if (this.joinGate) await this.joinGate;
+    if (this.destroyed) throw new Error('adapter destroyed');
+    const root = request.container.ownerDocument.createElement('div');
+    root.className = MEETING_MEDIA_ROOT_CLASS;
+    request.container.replaceChildren(root);
+    this.lastContainer = root;
     if (this.nextFailure) {
       const reason = this.nextFailure;
       this.nextFailure = undefined;
@@ -122,6 +151,10 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
 
   async leave(): Promise<void> {
     this.leaveCount++;
+    if (this.failNextLeave) {
+      this.failNextLeave = false;
+      throw new Error('leave failed');
+    }
     this.connectionState.set({ status: 'left' });
     this.participantList.set([]);
   }

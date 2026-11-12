@@ -1,63 +1,23 @@
-/*
- * Colours: --sneat-meeting-room-* first, then Ionic's theme variables, then
- * the browser's system colours. No palette of its own. The video stage is
- * always dark (as in every call product) and the one danger colour used for
- * Exit, a muted microphone and the recording dot has an Ionic-variable
- * fallback and a legible default in both light and dark.
- */
 :host {
-  --_text: var(--sneat-meeting-room-color, var(--ion-text-color, CanvasText));
-  --_muted: var(--sneat-meeting-room-muted, var(--ion-color-medium, GrayText));
-  --_surface: var(
-    --sneat-meeting-room-surface,
-    var(--ion-item-background, Canvas)
-  );
-  --_line: var(--sneat-meeting-room-line, var(--ion-border-color, GrayText));
-  --_accent: var(
-    --sneat-meeting-room-accent,
-    var(--ion-color-primary, Highlight)
-  );
-  --_accent-text: var(
-    --sneat-meeting-room-accent-contrast,
-    var(--ion-color-primary-contrast, HighlightText)
-  );
-  --_danger: var(
-    --sneat-meeting-room-danger,
-    var(--ion-color-danger, var(--_danger-default))
-  );
-  --_danger-text: var(
-    --sneat-meeting-room-danger-contrast,
-    var(--ion-color-danger-contrast, var(--_danger-text-default))
-  );
-  --_stage: var(--sneat-meeting-room-stage, #0e0f12);
-  --_stage-text: var(--sneat-meeting-room-stage-color, #e9eaee);
-  --_radius: var(--sneat-meeting-room-radius, 12px);
-  --_gap: var(--sneat-meeting-room-gap, 16px);
-  --_danger-default: #c5221f;
-  --_danger-text-default: #fff;
-
   display: block;
   min-width: 0;
-  color: var(--_text);
+  container-type: inline-size;
+  color: var(--smr-text, CanvasText);
   font: inherit;
 }
-@media (prefers-color-scheme: dark) {
-  :host {
-    --_danger-default: #ff7a73;
-    --_danger-text-default: #2a0604;
-  }
-}
-
-.sprite {
+.sprite,
+.sr {
   position: absolute;
-  width: 0;
-  height: 0;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .icon {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
@@ -68,33 +28,17 @@
   width: 44px;
   height: 44px;
   stroke-width: 1.4;
+  opacity: 0.7;
 }
-.icon.flag {
-  width: 16px;
-  height: 16px;
-  color: var(--_danger);
-}
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.room {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--_gap) * 1.5);
-}
+.room,
 .main {
   display: flex;
   flex-direction: column;
-  gap: var(--_gap);
+  gap: var(--smr-gap, 16px);
   min-width: 0;
+}
+.room {
+  gap: 24px;
 }
 .aside {
   min-width: 0;
@@ -102,8 +46,7 @@
 .aside:empty {
   display: none;
 }
-
-@media (min-width: 900px) {
+@container (min-width: 900px) {
   .room {
     flex-direction: row;
     align-items: flex-start;
@@ -117,31 +60,22 @@
   }
 }
 
-.test-label {
-  align-self: flex-start;
-  margin: 0;
-  padding: 4px 12px;
-  border: 2px solid currentColor;
-  border-radius: 999px;
-  font-size: 0.8125rem;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-}
-
 .stage {
   position: relative;
-  aspect-ratio: 16 / 9;
-  max-height: 60vh;
-  overflow: hidden;
-  border-radius: var(--_radius);
-  background: var(--_stage);
-  color: var(--_stage-text);
-}
-:host([data-state='joining']) .stage,
-:host([data-state='joined']) .stage,
-:host([data-state='reconnecting']) .stage {
   aspect-ratio: 16 / 10;
   min-height: 220px;
+  overflow: hidden;
+  border: 1px solid var(--smr-line, GrayText);
+  border-radius: var(--smr-radius, 12px);
+  background: var(--smr-stage, #0e0f12);
+  color: var(--smr-stage-text, #e9eaee);
+}
+:host([data-view='invite']) .stage {
+  aspect-ratio: auto;
+  min-height: 0;
+}
+:host([data-view='ended']) .stage {
+  display: none;
 }
 :host([data-state='reconnecting']) .media {
   opacity: 0.5;
@@ -150,52 +84,84 @@
   position: absolute;
   inset: 0;
 }
-/* Whatever the adapter draws is not styled by this component's encapsulation. */
-:host ::ng-deep .media > * {
+:host ::ng-deep .media > .sneat-meeting-media-root,
+:host ::ng-deep .media > iframe,
+:host ::ng-deep .media > video {
   width: 100%;
   height: 100%;
   border: 0;
 }
-.placeholder {
+sneat-meeting-room-badges {
   position: absolute;
-  inset: 0;
+  z-index: 1;
+  inset: 10px 10px auto;
+}
+:host([data-view='ended']) sneat-meeting-room-badges {
+  position: static;
+}
+.overlay {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: var(--_gap);
+  gap: 12px;
+  min-height: 220px;
+  max-height: 40vh;
+  padding: 44px 16px 24px;
   text-align: center;
-  opacity: 0.75;
-  pointer-events: none;
 }
-.placeholder p {
+:host([data-state='joining']) .overlay {
+  position: absolute;
+  inset: 0;
+  max-height: none;
+  background: rgb(0 0 0 / 0.45);
+}
+.overlay p,
+.line,
+.note {
+  flex: none;
   margin: 0;
-  max-width: 28ch;
   line-height: 1.4;
 }
+.names {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+.note,
+.hint {
+  opacity: 0.8;
+}
 
-.status {
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.row .line {
+  flex: 1;
+}
+.line {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0;
-  min-height: 24px;
+  min-width: 0;
   font-size: 1rem;
+}
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--smr-radius, 12px);
+  background: color-mix(in srgb, currentColor 8%, transparent);
   line-height: 1.5;
 }
-.status[data-tone='problem'] {
-  align-items: flex-start;
-  padding: 12px 14px;
-  border-radius: var(--_radius);
-  background: color-mix(in srgb, var(--_danger) 12%, transparent);
-}
-.status[data-tone='problem'] .icon {
-  margin-top: 2px;
-  color: var(--_danger);
-}
-.status[data-tone='busy'] {
-  color: var(--_muted);
+.notice[data-tone='problem'] .icon {
+  margin-top: 1px;
+  stroke: var(--smr-danger-fg, #c5221f);
 }
 .spinner {
   flex: none;
@@ -206,33 +172,22 @@
   border-radius: 50%;
   animation: smr-spin 0.9s linear infinite;
 }
+.spinner.big {
+  width: 32px;
+  height: 32px;
+}
 @keyframes smr-spin {
   to {
     transform: rotate(360deg);
   }
-}
-.recording {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-weight: 600;
-}
-.dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--_danger);
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 12px;
-}
-.hint {
-  color: var(--_muted);
 }
 button {
   display: inline-flex;
@@ -241,202 +196,51 @@ button {
   gap: 8px;
   min-height: 48px;
   padding: 0 22px;
-  border-radius: var(--_radius);
+  border: 1px solid var(--smr-line, GrayText);
+  border-radius: var(--smr-radius, 12px);
+  background: var(--smr-surface, Canvas);
+  color: var(--smr-text, CanvasText);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
-button.primary {
-  min-width: 140px;
-  border: 1px solid var(--_accent);
-  background: var(--_accent);
-  color: var(--_accent-text);
+.btn.primary {
+  min-width: 160px;
+  border-color: var(--smr-accent, Highlight);
+  background: var(--smr-accent, Highlight);
+  color: var(--smr-accent-text, HighlightText);
 }
-button.secondary {
-  border: 1px solid var(--_line);
-  background: var(--_surface);
-  color: inherit;
-}
-button.toggle.off {
-  border-color: var(--_danger);
-  color: var(--_danger);
-}
-button.exit {
-  margin-inline-start: auto;
-  border-color: var(--_danger);
-  background: var(--_danger);
-  color: var(--_danger-text);
-}
-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.7;
-}
-button.primary:disabled {
+.btn.primary:disabled {
   border-color: transparent;
-  background: color-mix(in srgb, var(--_text) 10%, var(--_surface));
-  color: var(--_text);
+  background: color-mix(in srgb, currentColor 14%, var(--smr-surface, Canvas));
+  color: var(--smr-text, CanvasText);
   opacity: 1;
 }
-button:focus-visible,
-select:focus-visible {
-  outline: 3px solid var(--_text);
+button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+button:focus-visible {
+  outline: 3px solid var(--smr-text, CanvasText);
   outline-offset: 2px;
-  box-shadow: 0 0 0 5px var(--_surface);
+  box-shadow: 0 0 0 5px var(--smr-surface, Canvas);
 }
 
-.people {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-.strip {
-  display: flex;
-  gap: 8px;
-  margin: 0;
-  padding: 4px 2px;
-  list-style: none;
-  overflow-x: auto;
-  scroll-snap-type: x proximity;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
-}
-.strip li {
-  flex: 0 0 auto;
-  scroll-snap-align: start;
-}
-:host([data-strip='side']) .strip {
-  flex-wrap: wrap;
-  overflow: visible;
-  mask-image: none;
-}
-
-.tile {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 48px;
-  margin: 0;
-  padding: 6px 14px 6px 6px;
-  border: 1px solid var(--_line);
-  border-radius: 999px;
-  background: var(--_surface);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.tile.large {
-  align-self: flex-start;
-  border-color: transparent;
-  background: color-mix(in srgb, var(--_accent) 14%, var(--_surface));
-  font-weight: 600;
-}
-.tile[aria-pressed='true'] {
-  border-color: var(--_text);
-}
-.name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.initials {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--_text) 10%, transparent);
-  font-size: 0.8125rem;
-  font-weight: 700;
-}
-.tile.speaking .initials {
-  background: var(--_accent);
-  color: var(--_accent-text);
-  box-shadow:
-    0 0 0 2px var(--_surface),
-    0 0 0 4px var(--_accent);
-}
-
-.devices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.devices label {
-  display: flex;
-  flex: 1 1 200px;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  font-size: 0.875rem;
-  color: var(--_muted);
-}
-.devices select {
-  max-width: 100%;
-  min-height: 48px;
-  padding: 0 40px 0 12px;
-  border: 1px solid var(--_line);
-  border-radius: var(--_radius);
-  appearance: none;
-  background-color: var(--_surface);
-  background-image:
-    linear-gradient(45deg, transparent 50%, var(--_muted) 50%),
-    linear-gradient(135deg, var(--_muted) 50%, transparent 50%);
-  background-position:
-    calc(100% - 20px) 50%,
-    calc(100% - 14px) 50%;
-  background-size:
-    6px 6px,
-    6px 6px;
-  background-repeat: no-repeat;
-  color: var(--_text);
-  font: inherit;
-}
-
-@media (max-width: 480px) {
-  :host([data-state='joining']) .stage,
-  :host([data-state='joined']) .stage,
-  :host([data-state='reconnecting']) .stage {
+@container (max-width: 600px) {
+  .stage {
     aspect-ratio: 4 / 5;
     min-height: 0;
+    max-height: 70vh;
   }
-  .actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+  :host([data-view='invite']) .stage {
+    aspect-ratio: auto;
   }
-  .actions > button.primary,
-  .actions > .hint {
-    grid-column: 1 / -1;
-  }
-  button {
-    padding: 0 8px;
-    gap: 6px;
-    font-size: 0.875rem;
-  }
-  .icon {
-    width: 18px;
-    height: 18px;
-  }
-  button.exit {
-    margin-inline-start: 0;
-  }
-  .hint {
-    text-align: center;
-  }
-  .tile.large {
-    align-self: stretch;
+  .actions .btn {
+    flex: 1 1 100%;
   }
 }
-
 @media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none !important;
-    animation: none !important;
-    scroll-behavior: auto !important;
+  .spinner {
+    animation: none;
   }
 }

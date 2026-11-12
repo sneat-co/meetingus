@@ -1,333 +1,328 @@
+import { IMeetingMediaParticipant } from './meeting-media-adapter';
 import {
-  IMeetingMediaParticipant,
-  MeetingConnectionState,
-  MeetingMediaFailureReason,
-} from './meeting-media-adapter';
-import {
-  MEETING_NARROW_WIDTH,
+  MEETING_ROOM_LABELS_EN as L,
+  defaultRetryable,
   formatMeetingTime,
-  meetingEntryModel,
-  meetingRecovery,
-  meetingRoomLabels,
-  meetingStatusLine,
-  meetingTileLayout,
-  opensInText,
+  meetingActions,
+  meetingFailureText,
+  meetingNamesLine,
+  meetingPeople,
+  meetingRecordingText,
+  meetingStatus,
+  minutesUntilOpen,
+  withMeetingLabels,
+  IMeetingStatusInput,
 } from './meeting-room-view';
 
-const now = new Date('2027-03-24T18:40:00Z');
-const idle: MeetingConnectionState = { status: 'idle' };
-
-function p(
-  alias: string,
-  patch: Partial<IMeetingMediaParticipant> = {},
-): IMeetingMediaParticipant {
-  return {
-    alias,
-    displayName: alias,
-    isLocal: false,
-    audioOn: true,
-    videoOn: true,
-    isActiveSpeaker: false,
-    ...patch,
-  };
-}
-
-describe('formatMeetingTime', () => {
-  it('formats HH:MM in the zone, from a Date or a string', () => {
-    expect(formatMeetingTime('2027-03-24T18:55:00Z', 'UTC')).toBe('18:55');
-    expect(formatMeetingTime(new Date('2027-03-24T00:05:00Z'), 'UTC')).toBe(
-      '00:05',
-    );
-    expect(formatMeetingTime('2027-03-24T18:55:00Z', 'Asia/Tokyo')).toBe(
-      '03:55',
-    );
-  });
-  it('uses the viewer zone by default', () => {
-    expect(formatMeetingTime('2027-03-24T18:55:00Z')).toMatch(/^\d\d:\d\d$/);
-  });
+const NOW = new Date('2027-03-24T18:40:00Z');
+const base = (
+  over: Partial<IMeetingStatusInput> = {},
+): IMeetingStatusInput => ({
+  connection: { status: 'idle' },
+  now: NOW,
+  time: { timeZone: 'UTC', locale: 'en-GB', hourCycle: 'h23' },
+  labels: L,
+  ...over,
 });
 
-describe('opensInText', () => {
-  const at = (iso: string) => opensInText(iso, now);
-  it('is undefined once open', () => {
-    expect(at('2027-03-24T18:40:00Z')).toBeUndefined();
-    expect(at('2027-03-24T18:00:00Z')).toBeUndefined();
-  });
-  it('rounds up to whole minutes', () => {
-    expect(at('2027-03-24T18:40:01Z')).toBe('in 1 min');
-    expect(at('2027-03-24T18:52:00Z')).toBe('in 12 min');
-    expect(at('2027-03-24T18:52:30Z')).toBe('in 13 min');
-  });
-  it('switches to hours', () => {
-    expect(at('2027-03-24T19:40:00Z')).toBe('in 1 h');
-    expect(at('2027-03-24T20:45:00Z')).toBe('in 2 h 5 min');
-    expect(opensInText(new Date('2027-03-24T19:40:00Z'), now)).toBe('in 1 h');
-  });
-  it('honours label overrides', () => {
+describe('time', () => {
+  it('formats in the zone, locale and hour cycle given', () => {
+    const t = '2027-03-24T18:55:00Z';
     expect(
-      opensInText('2027-03-24T18:50:00Z', now, {
-        ...meetingRoomLabels(),
-        inMinutes: 'dans {minutes} min',
+      formatMeetingTime(t, {
+        timeZone: 'UTC',
+        locale: 'en-GB',
+        hourCycle: 'h23',
       }),
-    ).toBe('dans 10 min');
+    ).toBe('18:55');
+    expect(
+      formatMeetingTime(new Date(t), {
+        timeZone: 'UTC',
+        locale: 'en-US',
+        hourCycle: 'h12',
+      }).replace(/\s/g, ' '),
+    ).toMatch(/^6:55 PM$/);
+    expect(
+      formatMeetingTime(t, {
+        timeZone: 'Asia/Tokyo',
+        locale: 'en-GB',
+        hourCycle: 'h23',
+      }),
+    ).toBe('03:55');
+    expect(formatMeetingTime(t)).toMatch(/\d/);
+  });
+
+  it('counts whole minutes up, and is undefined once open', () => {
+    expect(minutesUntilOpen('2027-03-24T18:40:01Z', NOW)).toBe(1);
+    expect(minutesUntilOpen('2027-03-24T18:55:00Z', NOW)).toBe(15);
+    expect(minutesUntilOpen('2027-03-24T18:40:00Z', NOW)).toBeUndefined();
+    expect(
+      minutesUntilOpen(new Date('2027-03-24T18:00:00Z'), NOW),
+    ).toBeUndefined();
   });
 });
 
-describe('meetingEntryModel', () => {
-  const base = { now, timeZone: 'UTC', connection: idle };
+describe('labels', () => {
+  it('words counts and lists through functions', () => {
+    expect(L.opensIn(5)).toBe('in 5 min');
+    expect(L.opensIn(120)).toBe('in 2 h');
+    expect(L.opensIn(125)).toBe('in 2 h 5 min');
+    expect(L.peopleHere(1)).toBe('1 person is here');
+    expect(L.peopleHere(4)).toBe('4 people are here');
+    expect(L.peopleHereNamed(['Maria'], 0)).toBe('Maria is here');
+    expect(L.peopleHereNamed(['Maria', 'Daniel'], 0)).toBe(
+      'Maria and Daniel are here',
+    );
+    expect(L.peopleHereNamed(['Maria', 'Daniel'], 1)).toBe(
+      'Maria, Daniel and 1 more are here',
+    );
+    expect(
+      L.tileDescription({
+        name: 'A',
+        speaking: true,
+        micOff: true,
+        cameraOff: true,
+        pinned: true,
+      }),
+    ).toBe('A, speaking, microphone off, camera off, pinned');
+    expect(L.recordingWaiting(3)).toBe('Waiting for 3 to answer');
+  });
 
-  it('says Start when nobody is present, or the count is unknown', () => {
-    for (const presentCount of [0, undefined]) {
-      expect(meetingEntryModel({ ...base, presentCount })).toEqual({
-        kind: 'start',
-        label: 'Start',
-        disabled: false,
-        hidden: false,
+  it('builds a full set from another on purpose', () => {
+    const de = withMeetingLabels(L, { lang: 'de', exit: 'Verlassen' });
+    expect(de.exit).toBe('Verlassen');
+    expect(de.start).toBe('Start');
+  });
+});
+
+describe('meetingStatus', () => {
+  it('says nothing about a count that is not known, and names the known ones', () => {
+    expect(meetingStatus(base())).toEqual({ text: '', tone: 'calm' });
+    expect(meetingStatus(base({ presentCount: 0 })).text).toBe(
+      'Nobody is here yet',
+    );
+    expect(meetingStatus(base({ presentCount: 1 })).text).toBe(
+      '1 person is here',
+    );
+    expect(meetingStatus(base({ presentCount: 3 })).text).toBe(
+      '3 people are here',
+    );
+  });
+
+  it('shows the opening time without the countdown, and nothing once open', () => {
+    const s = meetingStatus(
+      base({ opensAt: '2027-03-24T18:55:00Z', presentCount: 2 }),
+    );
+    expect(s.text).toBe('Opens at 18:55');
+    expect(
+      meetingStatus(base({ opensAt: '2027-03-24T18:30:00Z', presentCount: 2 }))
+        .text,
+    ).toBe('2 people are here');
+  });
+
+  it('follows the connection', () => {
+    expect(meetingStatus(base({ connection: { status: 'joining' } }))).toEqual({
+      text: 'Joining…',
+      tone: 'busy',
+    });
+    expect(
+      meetingStatus(base({ connection: { status: 'reconnecting' } })).tone,
+    ).toBe('busy');
+    expect(meetingStatus(base({ connection: { status: 'joined' } })).text).toBe(
+      'Connected · you are the only one here',
+    );
+    expect(
+      meetingStatus(base({ connection: { status: 'joined' }, joinedCount: 5 }))
+        .text,
+    ).toBe('Connected · 5 people here');
+    expect(meetingStatus(base({ connection: { status: 'left' } })).text).toBe(
+      'You left the room',
+    );
+    expect(meetingStatus(base({ requesting: true })).text).toBe(
+      'Getting your entry…',
+    );
+  });
+
+  it('puts the host refusal and every failure in words', () => {
+    expect(meetingStatus(base({ refusal: 'No, sorry' }))).toEqual({
+      text: 'No, sorry',
+      tone: 'problem',
+    });
+    expect(
+      meetingStatus(
+        base({ connection: { status: 'failed', reason: 'room-full' } }),
+      ),
+    ).toEqual({ text: 'This room is full.', tone: 'problem' });
+  });
+
+  it('shows a failure message as given, and falls back calmly for an unknown reason', () => {
+    expect(
+      meetingFailureText({ reason: 'other', message: 'Closed by host' }, L),
+    ).toBe('Closed by host');
+    expect(meetingFailureText({ reason: 'other' }, L)).toBe(
+      'Something went wrong.',
+    );
+    expect(meetingFailureText({ reason: 'brand-new' as never }, L)).toBe(
+      'Something went wrong.',
+    );
+  });
+});
+
+describe('meetingActions', () => {
+  it('offers Start only for a known empty room, else Join', () => {
+    expect(meetingActions(base({ presentCount: 0 })).primary?.label).toBe(
+      'Start',
+    );
+    expect(meetingActions(base({ presentCount: 2 })).primary?.label).toBe(
+      'Join',
+    );
+    expect(meetingActions(base()).primary?.label).toBe('Join');
+  });
+
+  it('is busy and cancellable while the entry is requested', () => {
+    const a = meetingActions(base({ presentCount: 0, requesting: true }));
+    expect(a.primary).toMatchObject({
+      label: 'Start',
+      busy: true,
+      disabled: true,
+    });
+    expect(a.cancel).toBe(true);
+  });
+
+  it('has nothing to offer in the call, and a way back after leaving', () => {
+    for (const status of ['joining', 'joined', 'reconnecting'] as const) {
+      expect(meetingActions(base({ connection: { status } }))).toEqual({
+        cancel: false,
+        back: false,
       });
     }
+    const left = meetingActions(base({ connection: { status: 'left' } }));
+    expect(left.primary?.label).toBe('Join');
+    expect(left.back).toBe(true);
   });
-  it('says Join when someone is present', () => {
-    expect(meetingEntryModel({ ...base, presentCount: 2 })).toMatchObject({
-      kind: 'join',
-      label: 'Join',
-      disabled: false,
-    });
-  });
-  it('is disabled with the opening time and countdown before opening', () => {
-    expect(
-      meetingEntryModel({
-        ...base,
-        presentCount: 2,
-        opensAt: '2027-03-24T18:55:00Z',
-      }),
-    ).toEqual({
+
+  it('disables the entry before opening, with the countdown as a hint', () => {
+    const a = meetingActions(base({ opensAt: '2027-03-24T18:55:00Z' }));
+    expect(a.primary).toMatchObject({
       kind: 'opens-later',
       label: 'Opens at 18:55',
       disabled: true,
-      hidden: false,
-      hint: 'in 15 min',
+    });
+    expect(a.hint).toBe('in 15 min');
+  });
+
+  it('refuses without a button but with a way back', () => {
+    expect(meetingActions(base({ refusal: 'No' }))).toEqual({
+      cancel: false,
+      back: true,
     });
   });
-  it('is enabled once the opening time has passed', () => {
-    expect(
-      meetingEntryModel({
-        ...base,
-        opensAt: '2027-03-24T18:30:00Z',
-      }).kind,
-    ).toBe('start');
-  });
-  it('hides the button and shows the host refusal text', () => {
-    expect(
-      meetingEntryModel({
-        ...base,
-        refusal: 'This session is not available to you',
-        opensAt: '2027-03-24T18:55:00Z',
+
+  it('chooses the primary action for each failure', () => {
+    const fail = (
+      reason:
+        'no-camera' | 'permission-denied-camera' | 'room-closed' | 'network',
+      extra = {},
+    ) =>
+      meetingActions(
+        base({ connection: { status: 'failed', reason, ...extra } }),
+      );
+    expect(fail('no-camera').primary?.kind).toBe('audio-only');
+    expect(fail('no-camera').secondary?.kind).toBe('retry');
+    expect(fail('permission-denied-camera').primary?.kind).toBe('retry');
+    expect(fail('permission-denied-camera').secondary?.kind).toBe('audio-only');
+    expect(fail('network').secondary).toBeUndefined();
+    expect(fail('room-closed').primary).toBeUndefined();
+    expect(fail('network', { retryable: false }).primary).toBeUndefined();
+    expect(fail('room-closed', { retryable: true }).primary?.kind).toBe(
+      'retry',
+    );
+    expect(fail('network').back).toBe(true);
+    const off = meetingActions(
+      base({
+        allowAudioOnly: false,
+        connection: { status: 'failed', reason: 'no-camera' },
       }),
-    ).toEqual({
-      kind: 'refused',
-      label: '',
-      disabled: true,
-      hidden: true,
-      hint: 'This session is not available to you',
-    });
+    );
+    expect(off.primary?.kind).toBe('retry');
+    expect(off.secondary).toBeUndefined();
   });
-  it('offers Try again after a failure', () => {
-    expect(
-      meetingEntryModel({
-        ...base,
-        connection: { status: 'failed', reason: 'network' },
-      }),
-    ).toMatchObject({ kind: 'retry', label: 'Try again', disabled: false });
-  });
-  it('rejoins after leaving', () => {
-    expect(
-      meetingEntryModel({
-        ...base,
-        presentCount: 3,
-        connection: { status: 'left' },
-      }).label,
-    ).toBe('Join');
-  });
-  it('is hidden while in the room', () => {
-    for (const status of ['joining', 'joined', 'reconnecting'] as const) {
-      expect(
-        meetingEntryModel({ ...base, connection: { status } }),
-      ).toMatchObject({ kind: 'in-room', hidden: true });
-    }
-  });
-  it('takes label overrides', () => {
-    expect(
-      meetingEntryModel({ ...base, labels: { start: 'Commencer' } }).label,
-    ).toBe('Commencer');
+
+  it('knows which reasons are worth retrying', () => {
+    expect(defaultRetryable('network')).toBe(true);
+    expect(defaultRetryable('room-closed')).toBe(false);
+    expect(defaultRetryable('entry-refused')).toBe(false);
   });
 });
 
-describe('meetingRecovery', () => {
-  const cases: [MeetingMediaFailureReason, string, boolean][] = [
-    [
-      'permission-denied-camera',
-      'Camera blocked — allow it in your browser settings, then Try again',
-      false,
-    ],
-    [
-      'permission-denied-microphone',
-      'Microphone blocked — allow it in your browser settings, then Try again',
-      false,
-    ],
-    ['no-camera', 'No camera found — join with audio only', true],
-    [
-      'no-microphone',
-      'No microphone found — connect one, then Try again',
-      false,
-    ],
-    ['room-full', 'This room is full', false],
-    ['token-rejected', 'Your entry has expired. Try again', false],
-    [
-      'network',
-      'Connection problem. Check your network, then Try again',
-      false,
-    ],
-    ['entry-refused', "You can't enter right now", false],
-  ];
-  it.each(cases)('%s', (reason, message, audio) => {
-    expect(meetingRecovery(reason)).toEqual({
-      reason,
-      message,
-      offerAudioOnly: audio,
-    });
+describe('names and recording', () => {
+  it('names at most two people and counts the rest, never inventing any', () => {
+    expect(meetingNamesLine(undefined, 3, L)).toBe('');
+    expect(meetingNamesLine([], 3, L)).toBe('');
+    expect(meetingNamesLine(['A', 'B', 'C'], 5, L)).toBe(
+      'A, B and 3 more are here',
+    );
+    expect(meetingNamesLine(['A'], undefined, L)).toBe('A is here');
   });
-  it('prefers the host refusal text for entry-refused', () => {
-    expect(meetingRecovery('entry-refused', {}, 'Top up to join').message).toBe(
-      'Top up to join',
+
+  it('words every recording state, and nothing when off', () => {
+    expect(meetingRecordingText(undefined, L)).toBe('');
+    expect(meetingRecordingText({ state: 'off' }, L)).toBe('');
+    expect(meetingRecordingText({ state: 'waiting' }, L)).toBe(
+      'Waiting for 0 to answer',
+    );
+    expect(meetingRecordingText({ state: 'stopping' }, L)).toBe(
+      'Recording is stopping…',
     );
   });
 });
 
-describe('meetingStatusLine', () => {
-  const base = { now, timeZone: 'UTC', connection: idle };
-  const line = (patch: object) => meetingStatusLine({ ...base, ...patch });
+describe('meetingPeople', () => {
+  const p = (
+    alias: string,
+    o: Partial<IMeetingMediaParticipant> = {},
+  ): IMeetingMediaParticipant => ({
+    alias,
+    displayName: alias === 'me' ? 'Sam Hughes' : `${alias} Person`,
+    isLocal: alias === 'me',
+    audioOn: true,
+    videoOn: true,
+    isActiveSpeaker: false,
+    ...o,
+  });
 
-  it('describes the idle room', () => {
-    expect(line({})).toBe('Nobody is here yet');
-    expect(line({ presentCount: 1 })).toBe('1 person is here');
-    expect(line({ presentCount: 4 })).toBe('4 people are here');
-  });
-  it('shows the opening before it opens', () => {
-    expect(line({ opensAt: '2027-03-24T18:55:00Z' })).toBe(
-      'Opens at 18:55 · in 15 min',
-    );
-    expect(line({ opensAt: '2027-03-24T18:00:00Z', presentCount: 1 })).toBe(
-      '1 person is here',
-    );
-  });
-  it('shows the refusal', () => {
-    expect(line({ refusal: 'Not booked' })).toBe('Not booked');
-  });
-  it('covers every connection state', () => {
-    expect(line({ connection: { status: 'joining' } })).toBe('Joining…');
-    expect(line({ connection: { status: 'joined' } })).toBe(
-      'Connected · you are the only one here',
-    );
-    expect(line({ connection: { status: 'joined' }, joinedCount: 3 })).toBe(
-      'Connected · 3 people here',
-    );
-    expect(line({ connection: { status: 'reconnecting' } })).toBe(
-      'Connection lost. Reconnecting…',
-    );
-    expect(line({ connection: { status: 'left' } })).toBe('You left the room');
-    expect(
-      line({ connection: { status: 'failed', reason: 'room-full' } }),
-    ).toBe('This room is full');
-  });
-  it('lets a refusal show after leaving', () => {
-    expect(line({ connection: { status: 'left' }, refusal: 'Closed' })).toBe(
-      'Closed',
-    );
-  });
-  it('does not change second to second', () => {
-    const a = line({ opensAt: '2027-03-24T18:55:00Z' });
-    const b = meetingStatusLine({
-      ...base,
-      now: new Date(now.getTime() + 20000),
-      opensAt: '2027-03-24T18:55:00Z',
+  it('keeps order, names you "You", and describes state in words', () => {
+    const tiles = meetingPeople({
+      participants: [
+        p('me'),
+        p('ann', { isActiveSpeaker: true, audioOn: false }),
+        p('bob', { videoOn: false }),
+      ],
+      pinnedAlias: 'bob',
+      labels: L,
     });
-    expect(b).toBe(a);
-  });
-});
-
-describe('meetingTileLayout', () => {
-  const people = [
-    p('me', { isLocal: true, displayName: 'Ann Lee' }),
-    p('b', { displayName: 'Bo' }),
-    p('c', { displayName: 'Cy', isActiveSpeaker: true, audioOn: false }),
-    p('d', { displayName: 'Di', videoOn: false }),
-  ];
-
-  it('is empty without people', () => {
-    expect(meetingTileLayout({ participants: [] })).toEqual({
-      large: undefined,
-      strip: [],
-      stripMode: 'side',
+    expect(tiles.map((t) => t.name)).toEqual([
+      'You',
+      'ann Person',
+      'bob Person',
+    ]);
+    expect(tiles.map((t) => t.initials)).toEqual(['SH', 'AP', 'BP']);
+    expect(tiles[1].description).toBe('ann Person, speaking, microphone off');
+    expect(tiles[2]).toMatchObject({
+      pinned: true,
+      description: 'bob Person, camera off, pinned',
     });
   });
-  it('puts the active speaker large, the rest in stable order', () => {
-    const l = meetingTileLayout({ participants: people });
-    expect(l.large?.alias).toBe('c');
-    expect(l.strip.map((t) => t.alias)).toEqual(['me', 'b', 'd']);
-  });
-  it('prefers a pinned participant over the speaker', () => {
-    const l = meetingTileLayout({ participants: people, pinnedAlias: 'd' });
-    expect(l.large?.alias).toBe('d');
-    expect(l.strip.map((t) => t.alias)).toEqual(['me', 'b', 'c']);
-  });
-  it('without a speaker shows the first other person, else you', () => {
-    const quiet = people.map((x) => ({ ...x, isActiveSpeaker: false }));
-    expect(meetingTileLayout({ participants: quiet }).large?.alias).toBe('b');
-    expect(meetingTileLayout({ participants: [quiet[0]] }).large?.alias).toBe(
-      'me',
-    );
-  });
-  it('ignores an unknown pin', () => {
-    expect(
-      meetingTileLayout({ participants: people, pinnedAlias: 'zzz' }).large
-        ?.alias,
-    ).toBe('c');
-  });
-  it('labels your tile "You" and describes state in words', () => {
-    const l = meetingTileLayout({ participants: people });
-    const me = l.strip[0];
-    expect(me).toMatchObject({ name: 'You', initials: 'AL', isLocal: true });
-    expect(me.description).toBe('You');
-    expect(l.large?.description).toBe('Cy, speaking, microphone off');
-    expect(l.strip[2].description).toBe('Di, camera off');
-  });
-  it('translates the local label', () => {
-    const l = meetingTileLayout({
-      participants: [p('me', { isLocal: true })],
-      labels: { you: 'Vous' },
-    });
-    expect(l.large?.name).toBe('Vous');
-  });
-  it('scrolls the strip at 390px and below, only', () => {
-    const mode = (width?: number) =>
-      meetingTileLayout({ participants: people, width }).stripMode;
-    expect(mode(MEETING_NARROW_WIDTH)).toBe('scroll');
-    expect(mode(320)).toBe('scroll');
-    expect(mode(391)).toBe('side');
-    expect(mode(undefined)).toBe('side');
-  });
-  it('makes initials from one name, two names and odd input', () => {
-    const initials = (displayName: string) =>
-      meetingTileLayout({ participants: [p('x', { displayName })] }).large
-        ?.initials;
-    expect(initials('ann')).toBe('A');
-    expect(initials('ann marie lee')).toBe('AL');
-    expect(initials('  ')).toBe('?');
-    expect(initials('éva')).toBe('É');
-  });
-  it('lays out seven people: one large and six in the strip', () => {
-    const seven = Array.from({ length: 7 }, (_, i) => p(`p${i}`));
-    const l = meetingTileLayout({ participants: seven, width: 390 });
-    expect(1 + l.strip.length).toBe(7);
+
+  it('makes initials from the first letters, however odd the name', () => {
+    const one = (name: string) =>
+      meetingPeople({
+        participants: [p('x', { displayName: name })],
+        labels: L,
+      })[0].initials;
+    expect(one('  ')).toBe('?');
+    expect(one('madonna')).toBe('M');
+    expect(one('Игорь Петров')).toBe('ИП');
+    expect(one('Ann B. Cee')).toBe('AC');
   });
 });

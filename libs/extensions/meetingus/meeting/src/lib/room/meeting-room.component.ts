@@ -1,9 +1,11 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
   ElementRef,
   Injector,
+  LOCALE_ID,
   afterNextRender,
   computed,
   effect,
@@ -14,19 +16,28 @@ import {
   viewChild,
 } from '@angular/core';
 import {
+  IMeetingFailure,
   MEETING_MEDIA_ADAPTER,
+  MEETING_MEDIA_ADAPTER_FACTORY,
   MeetingConnectionState,
   MeetingDeviceKind,
+  MeetingMediaAdapter,
   MeetingMediaFailureReason,
 } from './meeting-media-adapter';
 import {
+  IMeetingRecording,
   IMeetingRoomLabels,
-  meetingEntryModel,
-  meetingRecovery,
-  meetingRoomLabels,
-  meetingStatusLine,
-  meetingTileLayout,
+  IMeetingStatusInput,
+  meetingActions,
+  meetingNamesLine,
+  meetingPeople,
+  meetingRecordingText,
+  meetingStatus,
 } from './meeting-room-view';
+import { MeetingRoomBadgesComponent } from './meeting-room-badges.component';
+import { MeetingRoomControlsComponent } from './meeting-room-controls.component';
+import { MeetingRoomPeopleComponent } from './meeting-room-people.component';
+import { MeetingRoomSettingsComponent } from './meeting-room-settings.component';
 
 /** What the host's entry call returns for the person who pressed Start or Join. */
 export interface IMeetingRoomEntry {
@@ -36,26 +47,86 @@ export interface IMeetingRoomEntry {
   readonly roomRef?: string;
 }
 
+const KNOWN_REASONS: readonly MeetingMediaFailureReason[] = [
+  'permission-denied-camera',
+  'permission-denied-microphone',
+  'no-camera',
+  'no-microphone',
+  'room-full',
+  'room-closed',
+  'token-rejected',
+  'network',
+  'offline',
+  'timeout',
+  'provider-unavailable',
+  'authority-unavailable',
+  'entry-refused',
+  'other',
+];
+
+/** What a rejected entry call means: its own typed refusal, else "network". */
+function failureFromRejection(error: unknown): IMeetingFailure {
+  const e = error as Partial<IMeetingFailure> | null;
+  if (e && KNOWN_REASONS.includes(e.reason as MeetingMediaFailureReason)) {
+    return {
+      reason: e.reason as MeetingMediaFailureReason,
+      message: e.message || undefined,
+      retryable: e.retryable,
+    };
+  }
+  const offline =
+    typeof navigator !== 'undefined' && navigator.onLine === false;
+  return { reason: offline ? 'offline' : 'network' };
+}
+
+const abortError = () => new Error('aborted');
+
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(abortError());
+    signal.addEventListener('abort', () => reject(abortError()), {
+      once: true,
+    });
+    promise.then(resolve, reject);
+  });
+}
+
+const IN_CALL = ['joining', 'joined', 'reconnecting'];
+const NOT_IN_CALL = ['idle', 'left', 'failed'];
+
 /**
- * The in-app video room: a media area the adapter draws into, the two
- * primary actions (Start or Join before entry, Exit after), microphone and
- * camera toggles, one polite status line and the people in the room.
+ * The in-app video room. Before entry it is an invitation inside the stage
+ * (who is here, one Start or Join button); in the call it is the stage, one
+ * row of Mute, Stop video and Exit, and the people; after a failure it is a
+ * calm notice with the next action and a way back.
  *
- * Provider-neutral: the call is carried by the `MEETING_MEDIA_ADAPTER`
- * provided by the host. The host decides who may enter (`requestEntry`
+ * Provider-neutral: the call is carried by an adapter. Provide
+ * `MEETING_MEDIA_ADAPTER_FACTORY` and the room creates and destroys its own
+ * adapter per mount; an adapter given as `MEETING_MEDIA_ADAPTER` is only
+ * left, never destroyed. The host decides who may enter (`requestEntry`
  * calls its authenticated endpoint; the credential never touches a signal,
- * a template, a URL, storage or a log) and what the room looks like around
- * it: agenda or side content is projected and never remounts the media.
+ * a template, a URL, storage or a log) and what surrounds the room: side
+ * content is projected and never remounts the media; `[roomPrejoin]` content
+ * shows in the invitation.
  *
- * Colours come from `--sneat-meeting-room-*` custom properties, falling
- * back to Ionic's theme variables and then to the browser's system colours.
+ * Colours come from `--sneat-meeting-room-*` custom properties, mapped by
+ * `meeting-room-theme.css` (see the README); without it the room falls back
+ * to the browser's system colours.
  */
 @Component({
   selector: 'sneat-meeting-room',
+  imports: [
+    NgTemplateOutlet,
+    MeetingRoomBadgesComponent,
+    MeetingRoomControlsComponent,
+    MeetingRoomPeopleComponent,
+    MeetingRoomSettingsComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '[attr.data-state]': 'connection().status',
-    '[attr.data-strip]': 'layout().stripMode',
+    '[attr.data-view]': 'view()',
+    '[attr.lang]': 'text().lang',
   },
   template: `
     <svg class="sprite" aria-hidden="true" focusable="false">
@@ -82,237 +153,164 @@ export interface IMeetingRoomEntry {
       <symbol id="smr-info" viewBox="0 0 24 24">
         <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-10v5m0-8v.01" />
       </symbol>
+      <symbol id="smr-gear" viewBox="0 0 24 24">
+        <path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 4v6M8 14v6" />
+      </symbol>
+      <symbol id="smr-pin" viewBox="0 0 24 24">
+        <path d="M9 4h6l-1 6 3 3H7l3-3-1-6Zm3 9v7" />
+      </symbol>
+      <symbol id="smr-leave" viewBox="0 0 24 24">
+        <path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9" />
+      </symbol>
     </svg>
+
+    <ng-template #actionsTpl>
+      <div class="actions">
+        @for (a of actionList(); track a.kind) {
+          <button
+            type="button"
+            [class]="$first ? 'btn primary' : 'btn secondary'"
+            [attr.data-testid]="
+              a.kind === 'audio-only' ? 'audio-only' : 'entry'
+            "
+            [attr.data-kind]="a.kind"
+            [attr.aria-busy]="a.busy ? 'true' : null"
+            [disabled]="a.disabled"
+            (click)="run(a.kind)"
+          >
+            @if (a.busy) {
+              <span class="spinner" aria-hidden="true"></span>
+            }
+            {{ a.label }}
+          </button>
+        }
+        @if (actions().cancel) {
+          <button
+            type="button"
+            class="btn secondary"
+            data-testid="cancel"
+            (click)="cancel()"
+          >
+            {{ text().cancel }}
+          </button>
+        }
+        @if (actions().back && showBack()) {
+          <button
+            type="button"
+            class="btn secondary"
+            data-testid="back"
+            (click)="back.emit()"
+          >
+            {{ text().backToSession }}
+          </button>
+        }
+        @if (actions().hint) {
+          <span class="hint" data-testid="hint">{{ actions().hint }}</span>
+        }
+      </div>
+    </ng-template>
+
     <div class="room">
       <div class="main">
-        @if (testLabel()) {
-          <p class="test-label">{{ testLabel() }}</p>
-        }
         <div class="stage">
           <div #media class="media" data-testid="room-media"></div>
-          @if (!inRoom()) {
-            <div class="placeholder">
+          <sneat-meeting-room-badges
+            [recording]="recordingText()"
+            [state]="recording()?.state"
+            [test]="testLabel()"
+          />
+          @if (view() === 'invite') {
+            <div class="overlay" data-testid="invite">
               <svg class="icon big" aria-hidden="true" focusable="false">
                 <use href="#smr-cam" />
               </svg>
-              @if (
-                connection().status === 'idle' && entry().kind !== 'refused'
-              ) {
-                <p>{{ text().noVideoYet }}</p>
+              @if (namesLine()) {
+                <p class="names">{{ namesLine() }}</p>
               }
+              @if (status().text && actions().primary?.kind !== 'opens-later') {
+                <p class="line" aria-hidden="true">{{ status().text }}</p>
+              }
+              @if (statusNote()) {
+                <p class="note" aria-hidden="true">{{ statusNote() }}</p>
+              }
+              <ng-container [ngTemplateOutlet]="actionsTpl" />
+              <ng-content select="[roomPrejoin]" />
+            </div>
+          } @else if (connection().status === 'joining') {
+            <div class="overlay" data-testid="joining">
+              <span class="spinner big" aria-hidden="true"></span>
+              <p class="line" aria-hidden="true">{{ text().joining }}</p>
             </div>
           }
         </div>
 
-        <p
-          class="status"
-          [attr.data-tone]="tone()"
-          [class.visually-hidden]="entry().kind === 'opens-later'"
-          aria-live="polite"
-          role="status"
-        >
-          @if (tone() === 'busy') {
-            <span class="spinner" aria-hidden="true"></span>
-          } @else if (tone() === 'problem') {
-            <svg class="icon" aria-hidden="true" focusable="false">
-              <use href="#smr-info" />
-            </svg>
-          }
-          <span>{{ statusLine() }}</span>
-        </p>
-        @if (recordingLabel()) {
-          <p class="recording">
-            <span class="dot" aria-hidden="true"></span>{{ recordingLabel() }}
-          </p>
-        }
-
-        <div class="actions">
-          @if (inRoom()) {
-            <button
-              type="button"
-              class="secondary toggle"
-              [class.off]="!micOn()"
-              data-testid="mic-toggle"
-              (click)="toggleMic()"
-            >
-              <svg class="icon" aria-hidden="true" focusable="false">
-                <use [attr.href]="micOn() ? '#smr-mic' : '#smr-mic-off'" />
-              </svg>
-              {{ micOn() ? text().microphoneOn : text().microphoneOff }}
-            </button>
-            <button
-              type="button"
-              class="secondary toggle"
-              [class.off]="!cameraOn()"
-              data-testid="camera-toggle"
-              (click)="toggleCamera()"
-            >
-              <svg class="icon" aria-hidden="true" focusable="false">
-                <use [attr.href]="cameraOn() ? '#smr-cam' : '#smr-cam-off'" />
-              </svg>
-              {{ cameraOn() ? text().cameraOn : text().cameraOff }}
-            </button>
-            <button
-              type="button"
-              class="primary exit"
-              data-testid="exit"
-              (click)="exit()"
-            >
-              {{ text().exit }}
-            </button>
-          } @else {
-            @if (!entry().hidden) {
-              <button
-                type="button"
-                class="primary"
-                data-testid="entry"
-                [disabled]="entry().disabled || starting()"
-                (click)="enter(false)"
-              >
-                {{ entry().label }}
-              </button>
-            }
-            @if (recovery()?.offerAudioOnly) {
-              <button
-                type="button"
-                class="secondary"
-                data-testid="audio-only"
-                [disabled]="starting()"
-                (click)="enter(true)"
-              >
-                {{ text().joinWithAudioOnly }}
-              </button>
-            }
-            @if (entry().hint && entry().kind === 'opens-later') {
-              <span class="hint">{{ entry().hint }}</span>
-            }
-          }
+        <div class="sr" role="status" aria-live="polite" data-testid="live">
+          <span>{{ announcement() }}</span>
+          <span>{{ recordingText() }}</span>
+          <span>{{ statusNote() }}</span>
         </div>
 
-        @if (inRoom() && layout().large; as large) {
-          <section class="people" [attr.aria-label]="text().participants">
-            <button
-              type="button"
-              class="tile large"
-              [class.speaking]="large.isActiveSpeaker"
-              [attr.aria-label]="large.description"
-              [attr.aria-pressed]="pinned() === large.alias"
-              (click)="pin(large.alias)"
+        @if (view() === 'call') {
+          <div class="row">
+            <p
+              class="line"
+              aria-hidden="true"
+              [attr.data-tone]="status().tone"
+              data-testid="status"
             >
-              <span class="initials" aria-hidden="true">{{
-                large.initials
-              }}</span>
-              <span class="name">{{ large.name }}</span>
-              @if (!large.audioOn) {
-                <svg class="icon flag" aria-hidden="true" focusable="false">
-                  <use href="#smr-mic-off" />
-                </svg>
-              }
-              @if (!large.videoOn) {
-                <svg class="icon flag" aria-hidden="true" focusable="false">
-                  <use href="#smr-cam-off" />
-                </svg>
-              }
-            </button>
-            @if (layout().strip.length) {
-              <ul class="strip">
-                @for (tile of layout().strip; track tile.alias) {
-                  <li>
-                    <button
-                      type="button"
-                      class="tile"
-                      [class.speaking]="tile.isActiveSpeaker"
-                      [attr.aria-label]="tile.description"
-                      [attr.aria-pressed]="pinned() === tile.alias"
-                      (click)="pin(tile.alias)"
-                    >
-                      <span class="initials" aria-hidden="true">{{
-                        tile.initials
-                      }}</span>
-                      <span class="name">{{ tile.name }}</span>
-                      @if (!tile.audioOn) {
-                        <svg
-                          class="icon flag"
-                          aria-hidden="true"
-                          focusable="false"
-                        >
-                          <use href="#smr-mic-off" />
-                        </svg>
-                      }
-                      @if (!tile.videoOn) {
-                        <svg
-                          class="icon flag"
-                          aria-hidden="true"
-                          focusable="false"
-                        >
-                          <use href="#smr-cam-off" />
-                        </svg>
-                      }
-                    </button>
-                  </li>
+              @if (connection().status !== 'joining') {
+                @if (status().tone === 'busy') {
+                  <span class="spinner" aria-hidden="true"></span>
                 }
-              </ul>
-            }
-          </section>
-        }
-
-        @if (inRoom() && hasDeviceChoice()) {
-          <div class="devices">
-            @if (devices().cameras.length > 1) {
-              <label
-                >{{ text().camera }}
-                <select
-                  data-testid="camera-select"
-                  (change)="selectDevice('camera', $event)"
-                >
-                  @for (d of devices().cameras; track d.id) {
-                    <option
-                      [value]="d.id"
-                      [selected]="d.id === devices().selectedCameraId"
-                    >
-                      {{ d.label }}
-                    </option>
-                  }
-                </select>
-              </label>
-            }
-            @if (devices().microphones.length > 1) {
-              <label
-                >{{ text().microphone }}
-                <select
-                  data-testid="microphone-select"
-                  (change)="selectDevice('microphone', $event)"
-                >
-                  @for (d of devices().microphones; track d.id) {
-                    <option
-                      [value]="d.id"
-                      [selected]="d.id === devices().selectedMicrophoneId"
-                    >
-                      {{ d.label }}
-                    </option>
-                  }
-                </select>
-              </label>
-            }
-            @if (devices().speakers.length > 1) {
-              <label
-                >{{ text().speakers }}
-                <select
-                  data-testid="speaker-select"
-                  (change)="selectDevice('speaker', $event)"
-                >
-                  @for (d of devices().speakers; track d.id) {
-                    <option
-                      [value]="d.id"
-                      [selected]="d.id === devices().selectedSpeakerId"
-                    >
-                      {{ d.label }}
-                    </option>
-                  }
-                </select>
-              </label>
+                {{ status().text }}
+              }
+            </p>
+            @if (hasDeviceChoice()) {
+              <sneat-meeting-room-settings
+                [devices]="devices()"
+                [labels]="text()"
+                (selected)="selectDevice($event.kind, $event.id)"
+              />
             }
           </div>
+          @if (statusNote()) {
+            <p class="note" aria-hidden="true">{{ statusNote() }}</p>
+          }
+          <sneat-meeting-room-controls
+            [labels]="text()"
+            [micOn]="micOn()"
+            [cameraOn]="cameraOn()"
+            [ownControls]="!!adapter().drawsOwnControls"
+            [exiting]="exiting()"
+            (micToggle)="toggleMic()"
+            (cameraToggle)="toggleCamera()"
+            (exit)="exit()"
+          />
+          @if (showRoster()) {
+            <sneat-meeting-room-people
+              [tiles]="people()"
+              [label]="text().participants"
+              (pin)="pin($event)"
+            />
+          }
+        } @else if (view() === 'ended') {
+          <p
+            class="notice"
+            aria-hidden="true"
+            [attr.data-tone]="status().tone"
+            data-testid="status"
+          >
+            @if (status().tone === 'problem') {
+              <svg class="icon" aria-hidden="true" focusable="false">
+                <use href="#smr-info" />
+              </svg>
+            }
+            <span>{{ status().text }}</span>
+          </p>
+          @if (statusNote()) {
+            <p class="note" aria-hidden="true">{{ statusNote() }}</p>
+          }
+          <ng-container [ngTemplateOutlet]="actionsTpl" />
         }
       </div>
       <div class="aside"><ng-content /></div>
@@ -321,107 +319,161 @@ export interface IMeetingRoomEntry {
   styleUrl: './meeting-room.component.scss',
 })
 export class MeetingRoomComponent {
-  private readonly adapter = inject(MEETING_MEDIA_ADAPTER);
+  private readonly factory = inject(MEETING_MEDIA_ADAPTER_FACTORY, {
+    optional: true,
+  });
+  private readonly shared = inject(MEETING_MEDIA_ADAPTER, { optional: true });
+  /** The surface made this adapter, so it destroys it. */
+  private readonly ownsAdapter = !!this.factory;
+  protected readonly adapter = signal<MeetingMediaAdapter>(
+    this.createAdapter(),
+  );
 
   /**
-   * Called when Start or Join is pressed: ask the host's authenticated
-   * endpoint for the entry. A rejection is shown as a refusal.
+   * Called when Start, Join or Try again is pressed: ask the host's
+   * authenticated endpoint for the entry. The signal aborts on timeout,
+   * Cancel and destroy. Reject with `{ reason, message?, retryable? }` (or a
+   * `MeetingEntryError`) to say exactly why; anything else reads as a network
+   * problem.
    */
-  readonly requestEntry = input.required<() => Promise<IMeetingRoomEntry>>();
-  /** People in the room now, from the server: "Start" when none, else "Join". */
+  readonly requestEntry =
+    input.required<(signal: AbortSignal) => Promise<IMeetingRoomEntry>>();
+  /** Every word, a complete set (see `MEETING_ROOM_LABELS_EN`). */
+  readonly labels = input.required<IMeetingRoomLabels>();
+  /** How long the entry call may take. */
+  readonly entryTimeoutMs = input(20000);
+  /** People in the room now, from the server: "Start" only when 0, else "Join". Unknown shows no count. */
   readonly presentCount = input<number | undefined>(undefined);
+  /** Names of people present, only as supplied by the host. */
+  readonly presentNames = input<readonly string[] | undefined>(undefined);
   /** When the room opens; before it the entry is disabled with a countdown. */
   readonly opensAt = input<Date | string | undefined>(undefined);
-  /** The current time, from the host; left out, the room ticks each 30 s. */
+  /** The current time, from the host; left out, the room ticks by itself. */
   readonly now = input<Date | undefined>(undefined);
-  /** IANA zone for "Opens at HH:MM"; default: the viewer's own. */
   readonly timeZone = input<string | undefined>(undefined);
+  /** Time locale; default: the label set's language. */
+  readonly locale = input<string | undefined>(undefined);
+  readonly hourCycle = input<'h12' | 'h23' | undefined>(undefined);
   /** The host's own words when this person may not enter. */
   readonly refusal = input<string | undefined>(undefined);
+  /** A host line such as "Waiting for Daniel…". */
+  readonly statusNote = input<string | undefined>(undefined);
   /** A prominent label such as "TEST" for simulated media. */
   readonly testLabel = input<string | undefined>(undefined);
-  /** Recording indicator text from the host, shown while it is set. */
-  readonly recordingLabel = input<string | undefined>(undefined);
-  /** Product decision pending: the default is camera on. */
+  readonly recording = input<IMeetingRecording | undefined>(undefined);
+  /** Offer audio-only when the camera is missing or blocked. */
+  readonly allowAudioOnly = input(true);
+  /** `auto`: the list of people is hidden when the provider writes names on tiles. */
+  readonly roster = input<'auto' | 'always' | 'never'>('auto');
+  /** Offer "Back to session" in the failed, refused and left states. */
+  readonly showBack = input(true);
   readonly startCameraOn = input(true);
   readonly startMicOn = input(true);
-  readonly labels = input<Partial<IMeetingRoomLabels>>({});
 
   /** The person is in the room. */
   readonly entered = output<void>();
-  /** The person left (pressed Exit, or the room ended their session). */
+  /** The call ended, for any reason: Exit, the room, a failure. */
   readonly exited = output<void>();
-  readonly failed = output<MeetingMediaFailureReason>();
+  readonly failed = output<IMeetingFailure>();
+  /** "Back to session" was pressed; the host decides where that goes. */
+  readonly back = output<void>();
 
   private readonly media = viewChild.required<ElementRef<HTMLElement>>('media');
   private readonly ticked = signal(new Date());
   private readonly inBrowser = signal(false);
-  private readonly starting = signal(false);
-  private readonly entryFailure = signal<MeetingMediaFailureReason | undefined>(
-    undefined,
-  );
+  protected readonly requesting = signal(false);
+  protected readonly exiting = signal(false);
+  private readonly entryError = signal<IMeetingFailure | undefined>(undefined);
+  /** The call was ended here although the adapter did not say so. */
+  private readonly localEnd = signal(false);
   protected readonly pinned = signal<string | undefined>(undefined);
-  private readonly width = signal<number | undefined>(undefined);
-  private lastStatus: string | undefined;
+  private destroyed = false;
+  private joinStarted = false;
+  private cancelled = false;
+  private timedOut = false;
+  private abort: AbortController | undefined;
+  private lastConnection: MeetingConnectionState | undefined;
+  private wasInCall = false;
+  /** Settles when teardown after destroy has finished. */
+  teardown: Promise<void> = Promise.resolve();
 
-  protected readonly text = computed(() => meetingRoomLabels(this.labels()));
+  protected readonly text = computed(() => this.labels());
   private readonly clock = computed(() => this.now() ?? this.ticked());
 
   protected readonly connection = computed<MeetingConnectionState>(() => {
-    const reason = this.entryFailure();
-    return reason ? { status: 'failed', reason } : this.adapter.connection();
+    const a = this.adapter().connection();
+    if (this.localEnd()) return { status: 'left' };
+    const failure = this.entryError();
+    return failure && NOT_IN_CALL.includes(a.status)
+      ? { status: 'failed', ...failure }
+      : a;
   });
-  /** Look of the status line: calm text, busy (spinner) or a problem. */
-  protected readonly tone = computed<'calm' | 'busy' | 'problem'>(() => {
-    const status = this.connection().status;
-    if (status === 'joining' || status === 'reconnecting') return 'busy';
-    return status === 'failed' || this.entry().kind === 'refused'
-      ? 'problem'
-      : 'calm';
-  });
-  protected readonly inRoom = computed(() =>
-    ['joining', 'joined', 'reconnecting'].includes(this.connection().status),
+  private readonly inCall = computed(() =>
+    IN_CALL.includes(this.connection().status),
   );
-  protected readonly entry = computed(() =>
-    meetingEntryModel({
-      presentCount: this.presentCount(),
-      opensAt: this.opensAt(),
-      now: this.clock(),
+  /** invite: before entry; call: joining or in the room; ended: failed, refused, left. */
+  protected readonly view = computed<'invite' | 'call' | 'ended'>(() => {
+    const s = this.connection().status;
+    if (this.inCall()) return 'call';
+    if (
+      s === 'failed' ||
+      s === 'left' ||
+      (this.refusal() && !this.requesting())
+    )
+      return 'ended';
+    return 'invite';
+  });
+  private readonly statusInput = computed<IMeetingStatusInput>(() => ({
+    connection: this.connection(),
+    presentCount: this.presentCount(),
+    joinedCount: this.adapter().participants().length,
+    requesting: this.requesting(),
+    opensAt: this.opensAt(),
+    now: this.clock(),
+    time: {
       timeZone: this.timeZone(),
-      refusal: this.refusal(),
-      connection: this.connection(),
-      labels: this.labels(),
-    }),
+      locale: this.locale() ?? this.text().lang ?? this.localeId,
+      hourCycle: this.hourCycle(),
+    },
+    refusal: this.refusal(),
+    allowAudioOnly: this.allowAudioOnly(),
+    labels: this.text(),
+  }));
+  private readonly localeId = inject(LOCALE_ID);
+  protected readonly status = computed(() => meetingStatus(this.statusInput()));
+  protected readonly actions = computed(() =>
+    meetingActions(this.statusInput()),
   );
-  protected readonly recovery = computed(() => {
-    const c = this.connection();
-    return c.status === 'failed'
-      ? meetingRecovery(c.reason, this.labels(), this.refusal())
-      : undefined;
+  protected readonly actionList = computed(() => {
+    const a = this.actions();
+    return [a.primary, a.secondary].filter((x) => !!x);
   });
-  protected readonly statusLine = computed(() =>
-    meetingStatusLine({
-      connection: this.connection(),
-      presentCount: this.presentCount(),
-      joinedCount: this.adapter.participants().length,
-      opensAt: this.opensAt(),
-      now: this.clock(),
-      timeZone: this.timeZone(),
-      refusal: this.refusal(),
-      labels: this.labels(),
-    }),
+  /** What is said aloud: the status without the minute-by-minute countdown. */
+  protected readonly announcement = computed(() => this.status().text);
+  protected readonly namesLine = computed(() =>
+    meetingNamesLine(this.presentNames(), this.presentCount(), this.text()),
   );
-  protected readonly layout = computed(() =>
-    meetingTileLayout({
-      participants: this.adapter.participants(),
+  protected readonly recordingText = computed(() =>
+    meetingRecordingText(this.recording(), this.text()),
+  );
+  protected readonly people = computed(() =>
+    meetingPeople({
+      participants: this.adapter().participants(),
       pinnedAlias: this.pinned(),
-      width: this.width(),
-      labels: this.labels(),
+      labels: this.text(),
     }),
   );
-  protected readonly micOn = this.adapter.micOn;
-  protected readonly cameraOn = this.adapter.cameraOn;
-  protected readonly devices = this.adapter.devices;
+  protected readonly showRoster = computed(() => {
+    const mode = this.roster();
+    if (mode === 'never') return false;
+    return (
+      this.people().length > 0 &&
+      (mode === 'always' || !this.adapter().drawsParticipantNames)
+    );
+  });
+  protected readonly micOn = computed(() => this.adapter().micOn());
+  protected readonly cameraOn = computed(() => this.adapter().cameraOn());
+  protected readonly devices = computed(() => this.adapter().devices());
   protected readonly hasDeviceChoice = computed(() => {
     const d = this.devices();
     return (
@@ -433,55 +485,75 @@ export class MeetingRoomComponent {
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
     const destroyRef = inject(DestroyRef);
     const injector = inject(Injector);
-    destroyRef.onDestroy(() => this.adapter.destroy());
 
-    afterNextRender(() => {
-      this.inBrowser.set(true);
-      if (typeof ResizeObserver === 'undefined') return;
-      const ro = new ResizeObserver((entries) => {
-        this.width.set(entries[0]?.contentRect.width);
-      });
-      ro.observe(host);
-      destroyRef.onDestroy(() => ro.disconnect());
+    destroyRef.onDestroy(() => {
+      this.destroyed = true;
+      this.abort?.abort();
+      // A join in flight finishes first; `enter()` then tears down.
+      if (!this.joinStarted) this.teardown = this.release();
     });
 
-    // Tick (every 30 s) only while a future opening is on show and the host
-    // supplies no clock; the text changes by the minute at most.
+    afterNextRender(() => this.inBrowser.set(true));
+
+    // Tick each 30 s and at the opening instant while a future opening is on
+    // show and the host supplies no clock.
     effect((onCleanup) => {
-      if (!this.inBrowser() || this.now() || !this.opensAt()) return;
-      const timer = setInterval(() => this.ticked.set(new Date()), 30000);
-      onCleanup(() => clearInterval(timer));
+      const opens = this.opensAt();
+      if (!this.inBrowser() || this.now() || !opens) return;
+      const tick = () => this.ticked.set(new Date());
+      const interval = setInterval(tick, 30000);
+      const wait = new Date(opens).getTime() - Date.now();
+      const once =
+        wait > 0 ? setTimeout(tick, Math.min(wait, 2 ** 31 - 1)) : undefined;
+      onCleanup(() => {
+        clearInterval(interval);
+        clearTimeout(once);
+      });
     });
 
     // Report arrivals, failures and departures once each.
     effect(() => {
       const c = this.connection();
-      if (c.status === this.lastStatus) return;
-      const before = this.lastStatus;
-      this.lastStatus = c.status;
-      // The button that was pressed is replaced by the next step: keep the
-      // keyboard where the person is (focus is not stolen from elsewhere).
-      if (before !== undefined && c.status !== 'reconnecting') {
+      if (c === this.lastConnection) return;
+      const before = this.lastConnection?.status;
+      this.lastConnection = c;
+      // The pressed button is replaced by the next step: keep the keyboard
+      // where the person is (focus is not stolen from elsewhere).
+      if (
+        before !== undefined &&
+        before !== c.status &&
+        c.status !== 'reconnecting'
+      ) {
         afterNextRender(
           () => {
             const active = host.ownerDocument.activeElement;
             if (active && active !== host.ownerDocument.body) return;
             host
               .querySelector<HTMLElement>(
-                '[data-testid="mic-toggle"], [data-testid="entry"]',
+                '[data-testid="mic-toggle"], [data-testid="entry"], [data-testid="exit"]',
               )
               ?.focus();
           },
           { injector },
         );
       }
-      if (c.status === 'joined' && before !== 'reconnecting') {
+      if (
+        c.status === 'joined' &&
+        before !== 'joined' &&
+        before !== 'reconnecting'
+      ) {
         this.entered.emit();
-      } else if (c.status === 'failed') {
-        this.failed.emit(c.reason);
-      } else if (c.status === 'left') {
-        this.exited.emit();
       }
+      if (c.status === 'failed') {
+        this.failed.emit({
+          reason: c.reason,
+          message: c.message,
+          retryable: c.retryable,
+        });
+      }
+      const inCall = IN_CALL.includes(c.status);
+      if (this.wasInCall && !inCall) this.exited.emit();
+      this.wasInCall = inCall;
     });
 
     // Keep the pin only while that person is still in the room.
@@ -489,29 +561,70 @@ export class MeetingRoomComponent {
       const alias = this.pinned();
       if (
         alias !== undefined &&
-        !this.adapter.participants().some((p) => p.alias === alias)
+        !this.adapter()
+          .participants()
+          .some((p) => p.alias === alias)
       ) {
         this.pinned.set(undefined);
-        this.adapter.focusParticipant?.(undefined);
+        this.adapter().focusParticipant?.(undefined);
       }
     });
   }
 
+  private createAdapter(): MeetingMediaAdapter {
+    const adapter = this.factory ? this.factory() : this.shared;
+    if (!adapter) {
+      throw new Error(
+        'sneat-meeting-room needs MEETING_MEDIA_ADAPTER_FACTORY (or MEETING_MEDIA_ADAPTER) to be provided',
+      );
+    }
+    return adapter;
+  }
+
+  /** Leaves the call if there is one, then destroys an adapter this room made. */
+  private async release(): Promise<void> {
+    const adapter = this.adapter();
+    if (IN_CALL.includes(adapter.connection().status) || this.joinStarted) {
+      await adapter.leave().catch(() => undefined);
+    }
+    if (this.ownsAdapter) adapter.destroy();
+  }
+
+  protected run(kind: string): Promise<void> {
+    return this.enter(kind === 'audio-only');
+  }
+
   protected async enter(audioOnly: boolean): Promise<void> {
-    if (this.starting()) return;
-    this.starting.set(true);
-    this.entryFailure.set(undefined);
+    if (this.requesting() || this.destroyed) return;
+    this.requesting.set(true);
+    this.entryError.set(undefined);
+    this.localEnd.set(false);
+    this.cancelled = false;
+    this.timedOut = false;
+    const ac = new AbortController();
+    this.abort = ac;
+    const timer = setTimeout(() => {
+      this.timedOut = true;
+      ac.abort();
+    }, this.entryTimeoutMs());
     try {
       let entry: IMeetingRoomEntry;
       try {
-        entry = await this.requestEntry()();
-      } catch {
-        this.entryFailure.set('entry-refused');
+        entry = await abortable(this.requestEntry()(ac.signal), ac.signal);
+      } catch (e) {
+        if (this.destroyed || this.cancelled) return;
+        this.entryError.set(
+          this.timedOut ? { reason: 'timeout' } : failureFromRejection(e),
+        );
         return;
       }
+      if (this.destroyed || this.cancelled) return;
+      const adapter = this.adapter();
+      this.joinStarted = true;
+      let joinError = false;
       try {
         // The credential goes straight to the adapter, held in no field.
-        await this.adapter.join({
+        await adapter.join({
           credential: entry.credential,
           roomUrl: entry.roomUrl,
           roomRef: entry.roomRef,
@@ -520,34 +633,72 @@ export class MeetingRoomComponent {
           container: this.media().nativeElement,
         });
       } catch {
-        if (this.adapter.connection().status !== 'failed') {
-          this.entryFailure.set('network');
+        joinError = true;
+      } finally {
+        this.joinStarted = false;
+      }
+      if (this.destroyed) {
+        this.teardown = this.release();
+        await this.teardown;
+        return;
+      }
+      if (joinError) {
+        // Whatever the adapter managed to start must not keep running.
+        await adapter.leave().catch(() => undefined);
+        if (adapter.connection().status !== 'failed') {
+          this.entryError.set({ reason: 'network' });
         }
       }
     } finally {
-      this.starting.set(false);
+      clearTimeout(timer);
+      this.abort = undefined;
+      if (!this.destroyed) this.requesting.set(false);
     }
   }
 
+  /** Stops waiting for the entry (or, once joining began, leaves). */
+  protected cancel(): void {
+    if (this.joinStarted) {
+      void this.exit();
+      return;
+    }
+    this.cancelled = true;
+    this.abort?.abort();
+    this.requesting.set(false);
+  }
+
   protected async exit(): Promise<void> {
-    await this.adapter.leave();
+    if (this.exiting()) return;
+    this.exiting.set(true);
+    try {
+      await this.adapter().leave();
+    } catch {
+      // Leaving failed: tear down here so nothing keeps capturing.
+      this.localEnd.set(true);
+      if (this.ownsAdapter) {
+        this.adapter().destroy();
+        this.adapter.set(this.createAdapter());
+      }
+    } finally {
+      this.exiting.set(false);
+    }
   }
 
   protected toggleMic(): void {
-    this.adapter.setMicOn(!this.adapter.micOn());
+    this.adapter().setMicOn(!this.adapter().micOn());
   }
 
   protected toggleCamera(): void {
-    this.adapter.setCameraOn(!this.adapter.cameraOn());
+    this.adapter().setCameraOn(!this.adapter().cameraOn());
   }
 
   protected pin(alias: string): void {
     const next = this.pinned() === alias ? undefined : alias;
     this.pinned.set(next);
-    this.adapter.focusParticipant?.(next);
+    this.adapter().focusParticipant?.(next);
   }
 
-  protected selectDevice(kind: MeetingDeviceKind, event: Event): void {
-    this.adapter.selectDevice(kind, (event.target as HTMLSelectElement).value);
+  protected selectDevice(kind: MeetingDeviceKind, id: string): void {
+    this.adapter().selectDevice(kind, id);
   }
 }

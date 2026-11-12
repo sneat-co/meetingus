@@ -1,308 +1,443 @@
 import {
+  IMeetingFailure,
   IMeetingMediaParticipant,
   MeetingConnectionState,
   MeetingMediaFailureReason,
 } from './meeting-media-adapter';
 
 /**
- * Pure view-model functions for the room surface: what the entry button
- * says, what the status line says, how the people are laid out. No Angular,
- * no DOM, no clock of their own; the component only renders them.
- *
- * Words are generic defaults; the host app can reword any of them, and
- * supplies its own text for refusals (`refusal`).
+ * Pure view-model functions for the room surface: what the buttons say, what
+ * the status line says, how the people are listed. No Angular, no DOM, no
+ * clock of their own; the component only renders them.
  */
 
+export type MeetingRecordingState =
+  | 'off'
+  | 'asking'
+  | 'waiting'
+  | 'starting'
+  | 'recording'
+  | 'stopping'
+  | 'unknown';
+
+export interface IMeetingRecording {
+  readonly state: MeetingRecordingState;
+  /** People still to answer, while `waiting`. */
+  readonly waitingCount?: number;
+}
+
+/**
+ * Every word the surface says. A COMPLETE set per language: there is no
+ * silent English fallback. Counts and names go through functions, so each
+ * language can plural and order them itself, screen-reader strings included.
+ * `MEETING_ROOM_LABELS_EN` is the English set; `withMeetingLabels` builds a
+ * full set from another one on purpose.
+ */
 export interface IMeetingRoomLabels {
+  /** BCP 47 tag; set on the surface as `lang`, and the default time locale. */
+  lang: string;
   start: string;
   join: string;
   tryAgain: string;
+  cancel: string;
   exit: string;
-  /** `{time}` is the opening time, e.g. "18:55". */
-  opensAt: string;
-  /** `{when}` is the countdown, e.g. "in 12 min". */
-  opensIn: string;
-  /** `{minutes}` */
-  inMinutes: string;
-  /** `{hours}`, `{minutes}` */
-  inHoursMinutes: string;
-  /** `{hours}` */
-  inHours: string;
-  nobodyHere: string;
-  /** `{count}` */
-  onePersonHere: string;
-  somePeopleHere: string;
+  leaving: string;
+  backToSession: string;
+  joinWithAudioOnly: string;
+  requesting: string;
   joining: string;
-  /** `{count}`: how many are in the room, you included. */
-  connectedOne: string;
-  connectedMany: string;
   reconnecting: string;
   left: string;
+  /** "Opens at 18:55" */
+  opensAt: (time: string) => string;
+  /** "in 15 min"; given whole minutes, at least 1. */
+  opensIn: (minutes: number) => string;
+  nobodyHere: string;
+  /** "3 people are here" */
+  peopleHere: (count: number) => string;
+  /** "Maria, Daniel and 1 more are here"; `more` may be 0. */
+  peopleHereNamed: (names: readonly string[], more: number) => string;
+  connectedAlone: string;
+  connected: (count: number) => string;
   you: string;
-  speaking: string;
-  microphoneOn: string;
-  microphoneOff: string;
-  cameraOn: string;
-  cameraOff: string;
-  joinWithAudioOnly: string;
-  recoverCameraBlocked: string;
-  recoverMicrophoneBlocked: string;
-  recoverNoCamera: string;
-  recoverNoMicrophone: string;
-  roomFull: string;
-  tokenRejected: string;
-  network: string;
-  entryRefused: string;
-  noVideoYet: string;
-  participants: string;
+  mute: string;
+  unmute: string;
+  stopVideo: string;
+  startVideo: string;
+  settings: string;
   camera: string;
   microphone: string;
   speakers: string;
+  participants: string;
+  /** Full spoken description of one person's tile. */
+  tileDescription: (d: {
+    name: string;
+    speaking: boolean;
+    micOff: boolean;
+    cameraOff: boolean;
+    pinned: boolean;
+  }) => string;
+  noVideoYet: string;
   testMode: string;
+  recordingAsking: string;
+  recordingWaiting: (count: number) => string;
+  recordingStarting: string;
+  recordingOn: string;
+  recordingStopping: string;
+  recordingUnknown: string;
+  cameraBlocked: string;
+  microphoneBlocked: string;
+  noCamera: string;
+  noMicrophone: string;
+  roomFull: string;
+  roomClosed: string;
+  tokenRejected: string;
+  network: string;
+  offline: string;
+  timeout: string;
+  providerUnavailable: string;
+  authorityUnavailable: string;
+  entryRefused: string;
+  otherFailure: string;
 }
 
-export const MEETING_ROOM_LABELS: IMeetingRoomLabels = {
+const listEn = (items: string[]) =>
+  new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(
+    items,
+  );
+
+export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
+  lang: 'en',
   start: 'Start',
   join: 'Join',
   tryAgain: 'Try again',
+  cancel: 'Cancel',
   exit: 'Exit',
-  opensAt: 'Opens at {time}',
-  opensIn: '{when}',
-  inMinutes: 'in {minutes} min',
-  inHoursMinutes: 'in {hours} h {minutes} min',
-  inHours: 'in {hours} h',
-  nobodyHere: 'Nobody is here yet',
-  onePersonHere: '1 person is here',
-  somePeopleHere: '{count} people are here',
+  leaving: 'Leaving…',
+  backToSession: 'Back to session',
+  joinWithAudioOnly: 'Join with audio only',
+  requesting: 'Getting your entry…',
   joining: 'Joining…',
-  connectedOne: 'Connected · you are the only one here',
-  connectedMany: 'Connected · {count} people here',
   reconnecting: 'Connection lost. Reconnecting…',
   left: 'You left the room',
+  opensAt: (time) => `Opens at ${time}`,
+  opensIn: (m) =>
+    m < 60
+      ? `in ${m} min`
+      : m % 60
+        ? `in ${Math.floor(m / 60)} h ${m % 60} min`
+        : `in ${m / 60} h`,
+  nobodyHere: 'Nobody is here yet',
+  peopleHere: (n) => (n === 1 ? '1 person is here' : `${n} people are here`),
+  peopleHereNamed: (names, more) =>
+    `${listEn([...names, ...(more > 0 ? [`${more} more`] : [])])} ${
+      names.length + more === 1 ? 'is' : 'are'
+    } here`,
+  connectedAlone: 'Connected · you are the only one here',
+  connected: (n) => `Connected · ${n} people here`,
   you: 'You',
-  speaking: 'speaking',
-  microphoneOn: 'Microphone: on',
-  microphoneOff: 'Microphone: off',
-  cameraOn: 'Camera: on',
-  cameraOff: 'Camera: off',
-  joinWithAudioOnly: 'Join with audio only',
-  recoverCameraBlocked:
-    'Camera blocked — allow it in your browser settings, then Try again',
-  recoverMicrophoneBlocked:
-    'Microphone blocked — allow it in your browser settings, then Try again',
-  recoverNoCamera: 'No camera found — join with audio only',
-  recoverNoMicrophone: 'No microphone found — connect one, then Try again',
-  roomFull: 'This room is full',
-  tokenRejected: 'Your entry has expired. Try again',
-  network: 'Connection problem. Check your network, then Try again',
-  entryRefused: "You can't enter right now",
-  noVideoYet: 'Video appears here when you join',
-  participants: 'People in the room',
+  mute: 'Mute',
+  unmute: 'Unmute',
+  stopVideo: 'Stop video',
+  startVideo: 'Start video',
+  settings: 'Settings',
   camera: 'Camera',
   microphone: 'Microphone',
   speakers: 'Speakers',
+  participants: 'People in the room',
+  tileDescription: ({ name, speaking, micOff, cameraOff, pinned }) => {
+    const state = [
+      speaking ? 'speaking' : '',
+      micOff ? 'microphone off' : '',
+      cameraOff ? 'camera off' : '',
+      pinned ? 'pinned' : '',
+    ].filter(Boolean);
+    return state.length ? `${name}, ${state.join(', ')}` : name;
+  },
+  noVideoYet: 'Video appears here when you join',
   testMode: 'TEST',
+  recordingAsking: 'Asking to record',
+  recordingWaiting: (n) => `Waiting for ${n} to answer`,
+  recordingStarting: 'Recording is starting…',
+  recordingOn: 'Recording',
+  recordingStopping: 'Recording is stopping…',
+  recordingUnknown: 'Recording status unknown',
+  cameraBlocked: 'Camera blocked. Allow it in your browser settings.',
+  microphoneBlocked: 'Microphone blocked. Allow it in your browser settings.',
+  noCamera: 'No camera found. You can join with audio only.',
+  noMicrophone: 'No microphone found. Connect one to join.',
+  roomFull: 'This room is full.',
+  roomClosed: 'This room is closed.',
+  tokenRejected: 'Your entry has expired.',
+  network: 'Connection problem. Check your network.',
+  offline: 'You are offline. Reconnect to the internet.',
+  timeout: 'This is taking too long.',
+  providerUnavailable: 'The video service is not available right now.',
+  authorityUnavailable: 'We could not check your entry right now.',
+  entryRefused: "You can't enter right now.",
+  otherFailure: 'Something went wrong.',
 };
 
-export function meetingRoomLabels(
-  overrides?: Partial<IMeetingRoomLabels>,
+/** A full set built from another full set: the override is explicit. */
+export function withMeetingLabels(
+  base: IMeetingRoomLabels,
+  overrides: Partial<IMeetingRoomLabels>,
 ): IMeetingRoomLabels {
-  return { ...MEETING_ROOM_LABELS, ...overrides };
+  return { ...base, ...overrides };
 }
 
-function fill(template: string, values: Record<string, string | number>) {
-  return template.replace(/\{(\w+)\}/g, (m, k: string) =>
-    k in values ? String(values[k]) : m,
-  );
+export interface IMeetingTimeFormat {
+  /** IANA zone; default: the viewer's own. */
+  timeZone?: string;
+  /** BCP 47 locale; default: the label set's `lang`. */
+  locale?: string;
+  /** `h12` / `h23`; default: the locale's own. */
+  hourCycle?: 'h12' | 'h23';
+}
+
+/** The time of an instant, in the locale, zone and hour cycle of the host. */
+export function formatMeetingTime(
+  instant: Date | string,
+  format: IMeetingTimeFormat = {},
+): string {
+  return new Intl.DateTimeFormat(format.locale, {
+    hour: format.hourCycle === 'h23' ? '2-digit' : 'numeric',
+    minute: '2-digit',
+    hourCycle: format.hourCycle,
+    timeZone: format.timeZone,
+  }).format(toDate(instant));
 }
 
 function toDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
-/** "HH:MM" (24-hour) of an instant, in the given IANA zone or the viewer's own. */
-export function formatMeetingTime(
-  instant: Date | string,
-  timeZone?: string,
-): string {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-    timeZone,
-  }).formatToParts(toDate(instant));
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
-  return `${get('hour')}:${get('minute')}`;
-}
-
 /**
- * How long until the room opens, to the minute (rounded up, so it never says
- * "in 0 min" before it opens). Undefined when it is open already. Whole
- * minutes only: nothing here changes every second.
+ * Whole minutes until the room opens, rounded up so it never says "in 0
+ * min" before it opens; undefined when it is open already.
  */
-export function opensInText(
+export function minutesUntilOpen(
   opensAt: Date | string,
   now: Date,
-  labels: IMeetingRoomLabels = MEETING_ROOM_LABELS,
-): string | undefined {
+): number | undefined {
   const ms = toDate(opensAt).getTime() - now.getTime();
-  if (!(ms > 0)) return undefined;
-  const total = Math.ceil(ms / 60000);
-  if (total < 60) return fill(labels.inMinutes, { minutes: total });
-  const hours = Math.floor(total / 60);
-  const minutes = total % 60;
-  return minutes
-    ? fill(labels.inHoursMinutes, { hours, minutes })
-    : fill(labels.inHours, { hours });
+  return ms > 0 ? Math.ceil(ms / 60000) : undefined;
 }
 
-export type MeetingEntryKind =
-  'start' | 'join' | 'opens-later' | 'retry' | 'refused' | 'in-room';
+export type MeetingActionKind =
+  'start' | 'join' | 'retry' | 'audio-only' | 'opens-later';
 
-export interface IMeetingEntryInput {
-  /** People present now, from the server. Unknown counts as nobody. */
-  presentCount?: number;
-  opensAt?: Date | string;
-  now: Date;
-  timeZone?: string;
-  /** The host's own words for why this person cannot enter. */
-  refusal?: string;
-  connection: MeetingConnectionState;
-  labels?: Partial<IMeetingRoomLabels>;
-}
-
-export interface IMeetingEntryModel {
-  kind: MeetingEntryKind;
+export interface IMeetingAction {
+  kind: MeetingActionKind;
   label: string;
   disabled: boolean;
-  /** No entry button at all (in the room, or refused). */
-  hidden: boolean;
-  /** Countdown or refusal text shown beside the button. */
+  /** A spinner shows in the button. */
+  busy: boolean;
+}
+
+export interface IMeetingActions {
+  primary?: IMeetingAction;
+  secondary?: IMeetingAction;
+  /** Countdown beside a button that is not yet enabled (not announced). */
   hint?: string;
-}
-
-export function meetingEntryModel(
-  input: IMeetingEntryInput,
-): IMeetingEntryModel {
-  const l = meetingRoomLabels(input.labels);
-  const status = input.connection.status;
-  if (
-    status === 'joining' ||
-    status === 'joined' ||
-    status === 'reconnecting'
-  ) {
-    return { kind: 'in-room', label: '', disabled: true, hidden: true };
-  }
-  if (input.refusal) {
-    return {
-      kind: 'refused',
-      label: '',
-      disabled: true,
-      hidden: true,
-      hint: input.refusal,
-    };
-  }
-  const opensIn = input.opensAt
-    ? opensInText(input.opensAt, input.now, l)
-    : undefined;
-  if (input.opensAt && opensIn) {
-    return {
-      kind: 'opens-later',
-      label: fill(l.opensAt, {
-        time: formatMeetingTime(input.opensAt, input.timeZone),
-      }),
-      disabled: true,
-      hidden: false,
-      hint: fill(l.opensIn, { when: opensIn }),
-    };
-  }
-  if (status === 'failed') {
-    return { kind: 'retry', label: l.tryAgain, disabled: false, hidden: false };
-  }
-  return (input.presentCount ?? 0) > 0
-    ? { kind: 'join', label: l.join, disabled: false, hidden: false }
-    : { kind: 'start', label: l.start, disabled: false, hidden: false };
-}
-
-export interface IMeetingRecovery {
-  reason: MeetingMediaFailureReason;
-  message: string;
-  /** Whether "Join with audio only" is offered next to Try again. */
-  offerAudioOnly: boolean;
-}
-
-/** The words and the next action for each way entry can fail. */
-export function meetingRecovery(
-  reason: MeetingMediaFailureReason,
-  labels?: Partial<IMeetingRoomLabels>,
-  refusal?: string,
-): IMeetingRecovery {
-  const l = meetingRoomLabels(labels);
-  const messages: Record<MeetingMediaFailureReason, string> = {
-    'permission-denied-camera': l.recoverCameraBlocked,
-    'permission-denied-microphone': l.recoverMicrophoneBlocked,
-    'no-camera': l.recoverNoCamera,
-    'no-microphone': l.recoverNoMicrophone,
-    'room-full': l.roomFull,
-    'token-rejected': l.tokenRejected,
-    network: l.network,
-    'entry-refused': refusal || l.entryRefused,
-  };
-  return {
-    reason,
-    message: messages[reason],
-    offerAudioOnly: reason === 'no-camera',
-  };
+  cancel: boolean;
+  /** "Back to session" is offered (failed, refused and left states). */
+  back: boolean;
 }
 
 export interface IMeetingStatusInput {
   connection: MeetingConnectionState;
+  /** People present now, from the server. Undefined: not known (yet). */
   presentCount?: number;
   /** Everyone in the room now, you included; used once joined. */
   joinedCount?: number;
+  /** Entry is being requested from the host. */
+  requesting?: boolean;
   opensAt?: Date | string;
   now: Date;
-  timeZone?: string;
+  time?: IMeetingTimeFormat;
+  /** The host's own words for why this person cannot enter. */
   refusal?: string;
-  labels?: Partial<IMeetingRoomLabels>;
+  allowAudioOnly?: boolean;
+  labels: IMeetingRoomLabels;
 }
 
-/**
- * The one line of status text. It changes only on real events (state,
- * arrivals, the minute), never on a clock tick, so it is safe to announce.
- */
-export function meetingStatusLine(input: IMeetingStatusInput): string {
-  const l = meetingRoomLabels(input.labels);
+export type MeetingStatusTone = 'calm' | 'busy' | 'problem';
+
+export interface IMeetingStatus {
+  /** Said and shown; changes only on real events, never on a clock tick. */
+  text: string;
+  tone: MeetingStatusTone;
+}
+
+/** The usual answer to "can trying again help?" for each reason. */
+export function defaultRetryable(reason: MeetingMediaFailureReason): boolean {
+  return reason !== 'room-closed' && reason !== 'entry-refused';
+}
+
+export function meetingFailureText(
+  failure: IMeetingFailure,
+  l: IMeetingRoomLabels,
+): string {
+  if (failure.message) return failure.message;
+  const messages: Record<MeetingMediaFailureReason, string> = {
+    'permission-denied-camera': l.cameraBlocked,
+    'permission-denied-microphone': l.microphoneBlocked,
+    'no-camera': l.noCamera,
+    'no-microphone': l.noMicrophone,
+    'room-full': l.roomFull,
+    'room-closed': l.roomClosed,
+    'token-rejected': l.tokenRejected,
+    network: l.network,
+    offline: l.offline,
+    timeout: l.timeout,
+    'provider-unavailable': l.providerUnavailable,
+    'authority-unavailable': l.authorityUnavailable,
+    'entry-refused': l.entryRefused,
+    other: l.otherFailure,
+  };
+  return messages[failure.reason] ?? l.otherFailure;
+}
+
+export function meetingStatus(input: IMeetingStatusInput): IMeetingStatus {
+  const l = input.labels;
   const c = input.connection;
   switch (c.status) {
     case 'failed':
-      return meetingRecovery(c.reason, input.labels, input.refusal).message;
+      return { text: meetingFailureText(c, l), tone: 'problem' };
     case 'joining':
-      return l.joining;
+      return { text: l.joining, tone: 'busy' };
+    case 'reconnecting':
+      return { text: l.reconnecting, tone: 'busy' };
     case 'joined': {
       const n = input.joinedCount ?? 1;
-      return n > 1 ? fill(l.connectedMany, { count: n }) : l.connectedOne;
+      return {
+        text: n > 1 ? l.connected(n) : l.connectedAlone,
+        tone: 'calm',
+      };
     }
-    case 'reconnecting':
-      return l.reconnecting;
     default:
       break;
   }
-  if (input.refusal) return input.refusal;
-  if (c.status === 'left') return l.left;
-  if (input.opensAt) {
-    const opensIn = opensInText(input.opensAt, input.now, l);
-    if (opensIn) {
-      return `${fill(l.opensAt, {
-        time: formatMeetingTime(input.opensAt, input.timeZone),
-      })} · ${fill(l.opensIn, { when: opensIn })}`;
-    }
+  if (input.requesting) return { text: l.requesting, tone: 'busy' };
+  if (input.refusal) return { text: input.refusal, tone: 'problem' };
+  if (c.status === 'left') return { text: l.left, tone: 'calm' };
+  if (input.opensAt && minutesUntilOpen(input.opensAt, input.now)) {
+    return {
+      text: l.opensAt(formatMeetingTime(input.opensAt, input.time)),
+      tone: 'calm',
+    };
   }
-  const present = input.presentCount ?? 0;
-  if (present <= 0) return l.nobodyHere;
-  return present === 1
-    ? l.onePersonHere
-    : fill(l.somePeopleHere, { count: present });
+  const present = input.presentCount;
+  if (present === undefined) return { text: '', tone: 'calm' };
+  return {
+    text: present <= 0 ? l.nobodyHere : l.peopleHere(present),
+    tone: 'calm',
+  };
+}
+
+/** Which buttons the surface offers outside the room, and how. */
+export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
+  const l = input.labels;
+  const c = input.connection;
+  const none = { cancel: false, back: false } satisfies IMeetingActions;
+  if (c.status === 'joining' || c.status === 'joined') return none;
+  if (c.status === 'reconnecting') return none;
+  // "Start" only when the count is known to be zero; "Join" otherwise.
+  const entryKind = input.presentCount === 0 ? 'start' : 'join';
+  const entry = (busy = false): IMeetingAction => ({
+    kind: entryKind,
+    label: entryKind === 'start' ? l.start : l.join,
+    disabled: busy,
+    busy,
+  });
+  if (input.requesting) {
+    return { primary: entry(true), cancel: true, back: false };
+  }
+  if (input.refusal) return { cancel: false, back: true };
+  const mins = input.opensAt
+    ? minutesUntilOpen(input.opensAt, input.now)
+    : undefined;
+  if (input.opensAt && mins) {
+    return {
+      primary: {
+        kind: 'opens-later',
+        label: l.opensAt(formatMeetingTime(input.opensAt, input.time)),
+        disabled: true,
+        busy: false,
+      },
+      hint: l.opensIn(mins),
+      cancel: false,
+      back: false,
+    };
+  }
+  if (c.status === 'failed') {
+    const retry: IMeetingAction = {
+      kind: 'retry',
+      label: l.tryAgain,
+      disabled: false,
+      busy: false,
+    };
+    const audio: IMeetingAction = {
+      kind: 'audio-only',
+      label: l.joinWithAudioOnly,
+      disabled: false,
+      busy: false,
+    };
+    const canRetry = c.retryable ?? defaultRetryable(c.reason);
+    const audioOk =
+      input.allowAudioOnly !== false &&
+      (c.reason === 'no-camera' || c.reason === 'permission-denied-camera');
+    if (audioOk && c.reason === 'no-camera') {
+      return {
+        primary: audio,
+        secondary: canRetry ? retry : undefined,
+        cancel: false,
+        back: true,
+      };
+    }
+    return {
+      primary: canRetry ? retry : undefined,
+      secondary: audioOk ? audio : undefined,
+      cancel: false,
+      back: true,
+    };
+  }
+  return { primary: entry(), cancel: false, back: c.status === 'left' };
+}
+
+/** The line naming who is here, from names the host supplied. */
+export function meetingNamesLine(
+  names: readonly string[] | undefined,
+  presentCount: number | undefined,
+  l: IMeetingRoomLabels,
+): string {
+  const shown = (names ?? []).filter(Boolean).slice(0, 2);
+  if (!shown.length) return '';
+  const more = Math.max(0, (presentCount ?? shown.length) - shown.length);
+  return l.peopleHereNamed(shown, more);
+}
+
+export function meetingRecordingText(
+  recording: IMeetingRecording | undefined,
+  l: IMeetingRoomLabels,
+): string {
+  switch (recording?.state) {
+    case 'asking':
+      return l.recordingAsking;
+    case 'waiting':
+      return l.recordingWaiting(recording.waitingCount ?? 0);
+    case 'starting':
+      return l.recordingStarting;
+    case 'recording':
+      return l.recordingOn;
+    case 'stopping':
+      return l.recordingStopping;
+    case 'unknown':
+      return l.recordingUnknown;
+    default:
+      return '';
+  }
 }
 
 export interface IMeetingTile {
@@ -314,65 +449,39 @@ export interface IMeetingTile {
   audioOn: boolean;
   videoOn: boolean;
   isActiveSpeaker: boolean;
+  pinned: boolean;
   /** Full spoken description, state included (never colour alone). */
   description: string;
 }
 
-export interface IMeetingTileLayout {
-  /** The viewed participant, or undefined when nobody is in the room. */
-  large: IMeetingTile | undefined;
-  /** Everyone else, in stable order (it does not reshuffle as people speak). */
-  strip: IMeetingTile[];
-  /** `scroll`: one large tile and a horizontally scrollable strip. */
-  stripMode: 'side' | 'scroll';
-}
-
-/** At or below this width there is one large tile and a scrolling strip. */
-export const MEETING_NARROW_WIDTH = 390;
-
-export function meetingTileLayout(input: {
+/** Everyone, in stable order (it does not reshuffle as people speak). */
+export function meetingPeople(input: {
   participants: readonly IMeetingMediaParticipant[];
-  /** The viewer picked this one; wins over the active speaker. */
   pinnedAlias?: string;
-  /** Width of the room area in CSS pixels; unknown counts as wide. */
-  width?: number;
-  labels?: Partial<IMeetingRoomLabels>;
-}): IMeetingTileLayout {
-  const l = meetingRoomLabels(input.labels);
-  const tiles = input.participants.map((p) => toTile(p, l));
-  const stripMode =
-    input.width !== undefined && input.width <= MEETING_NARROW_WIDTH
-      ? 'scroll'
-      : 'side';
-  const large =
-    tiles.find((t) => t.alias === input.pinnedAlias) ??
-    tiles.find((t) => t.isActiveSpeaker) ??
-    tiles.find((t) => !t.isLocal) ??
-    tiles[0];
-  return {
-    large,
-    strip: tiles.filter((t) => t !== large),
-    stripMode,
-  };
-}
-
-function toTile(p: IMeetingMediaParticipant, l: IMeetingRoomLabels) {
-  const name = p.isLocal ? l.you : p.displayName;
-  const state = [
-    p.isActiveSpeaker ? l.speaking : '',
-    p.audioOn ? '' : 'microphone off',
-    p.videoOn ? '' : 'camera off',
-  ].filter(Boolean);
-  return {
-    alias: p.alias,
-    name,
-    initials: initialsOf(p.displayName),
-    isLocal: p.isLocal,
-    audioOn: p.audioOn,
-    videoOn: p.videoOn,
-    isActiveSpeaker: p.isActiveSpeaker,
-    description: state.length ? `${name}, ${state.join(', ')}` : name,
-  } satisfies IMeetingTile;
+  labels: IMeetingRoomLabels;
+}): IMeetingTile[] {
+  const l = input.labels;
+  return input.participants.map((p) => {
+    const name = p.isLocal ? l.you : p.displayName;
+    const pinned = p.alias === input.pinnedAlias;
+    return {
+      alias: p.alias,
+      name,
+      initials: initialsOf(p.displayName),
+      isLocal: p.isLocal,
+      audioOn: p.audioOn,
+      videoOn: p.videoOn,
+      isActiveSpeaker: p.isActiveSpeaker,
+      pinned,
+      description: l.tileDescription({
+        name,
+        speaking: p.isActiveSpeaker,
+        micOff: !p.audioOn,
+        cameraOff: !p.videoOn,
+        pinned,
+      }),
+    };
+  });
 }
 
 function initialsOf(name: string): string {

@@ -1,4 +1,4 @@
-import { FakeMeetingMediaAdapter } from './fake-meeting-media-adapter';
+import { FakeMeetingMediaAdapter } from '@sneat/ext-meeting/testing';
 
 describe('FakeMeetingMediaAdapter', () => {
   const container = document.createElement('div');
@@ -78,5 +78,57 @@ describe('FakeMeetingMediaAdapter', () => {
       selectedMicrophoneId: 'm2',
       selectedSpeakerId: 's2',
     });
+  });
+
+  it('keeps no credential and refuses join after destroy', async () => {
+    const a = new FakeMeetingMediaAdapter();
+    let seen = '';
+    a.onJoin = (r) => (seen = r.credential);
+    await a.join(request({ credential: 'SECRET' }));
+    expect(seen).toBe('SECRET');
+    expect(JSON.stringify(a.joinRequests[0].credential)).toBe('"[redacted]"');
+    expect(a.lastContainer?.className).toBe('sneat-meeting-media-root');
+    a.destroy();
+    await expect(a.join(request())).rejects.toThrow('destroyed');
+    expect(a.joinRequests.length).toBe(1);
+  });
+
+  it('can hold a join at a gate, fail a leave once and carry failure details', async () => {
+    const a = new FakeMeetingMediaAdapter();
+    let open: () => void = () => undefined;
+    a.joinGate = new Promise<void>((r) => (open = r));
+    const joining = a.join(request());
+    expect(a.connection().status).toBe('joining');
+    open();
+    await joining;
+    expect(a.connection().status).toBe('joined');
+    a.failNextLeave = true;
+    await expect(a.leave()).rejects.toThrow('leave failed');
+    await a.leave();
+    expect(a.leaveCount).toBe(2);
+    a.failConnection('other', { message: 'M', retryable: false });
+    expect(a.connection()).toEqual({
+      status: 'failed',
+      reason: 'other',
+      message: 'M',
+      retryable: false,
+    });
+    a.setDevices({ cameras: [], microphones: [], speakers: [] });
+    expect(a.devices().cameras).toEqual([]);
+    a.addRemote({
+      alias: 'x',
+      displayName: 'X',
+      isLocal: false,
+      audioOn: true,
+      videoOn: true,
+      isActiveSpeaker: false,
+    });
+    a.focusParticipant('x');
+    expect(a.focusedAlias).toBe('x');
+    a.kick();
+    expect(a.connection().status).toBe('left');
+    a.dropConnection();
+    a.restoreConnection();
+    a.holdJoin();
   });
 });

@@ -1,0 +1,56 @@
+/*
+ * Theme tokens for <sneat-meeting-room>. Include this file once in the host
+ * app's global styles, for example in angular.json:
+ *   "styles": ["node_modules/@sneat/ext-meeting/styles/meeting-room-theme.css"]
+ * (inside this monorepo: libs/meeting/styles/meeting-room-theme.css).
+ *
+ * Each token reads --sneat-meeting-room-<name> first, then Ionic's variable,
+ * then a system colour. Without this file the room still works and falls back
+ * to the browser's system colours.
+ *
+ * Dark mode: follows prefers-color-scheme, an Ionic dark palette, or a host
+ * toggle that sets data-theme="dark" or class="dark" on <html> or <body>.
+ * A host that is explicitly light can set data-theme="light".
+ */
+sneat-meeting-room {
+  --smr-text: var(
+    --sneat-meeting-room-color,
+    var(--ion-text-color, CanvasText)
+  );
+  --smr-muted: var(
+    --sneat-meeting-room-muted,
+    var(--ion-color-medium, GrayText)
+  );
+  --smr-surface: var(
+    --sneat-meeting-room-surface,
+    var(--ion-item-background, Canvas)
+  );
+  --smr-line: var(--sneat-meeting-room-line, var(--ion-border-color, GrayText));
+  --smr-accent: var(
+    --sneat-meeting-room-accent,
+    var(--ion-color-primary, Highlight)
+  );
+  --smr-accent-text: var(
+    --sneat-meeting-room-accent-contrast,
+    var(--ion-color-primary-contrast, HighlightText)
+  );
+  --smr-danger: var(
+    --sneat-meeting-room-danger,
+    var(--ion-color-danger, #c5221f)
+  );
+  --smr-danger-fg: var(--sneat-meeting-room-danger-text, #c5221f);
+  --smr-radius: var(--sneat-meeting-room-radius, 12px);
+  --smr-gap: var(--sneat-meeting-room-gap, 16px);
+  --smr-stage: var(--sneat-meeting-room-stage, #0e0f12);
+  --smr-stage-text: var(--sneat-meeting-room-stage-color, #e9eaee);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) sneat-meeting-room {
+    --smr-danger-fg: var(--sneat-meeting-room-danger-text, #ff8a80);
+  }
+}
+:root[data-theme='dark'] sneat-meeting-room,
+.dark sneat-meeting-room,
+.ion-palette-dark sneat-meeting-room {
+  --smr-danger-fg: var(--sneat-meeting-room-danger-text, #ff8a80);
+}
