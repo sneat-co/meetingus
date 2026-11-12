@@ -3,6 +3,7 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
   afterNextRender,
   computed,
   effect,
@@ -57,6 +58,31 @@ export interface IMeetingRoomEntry {
     '[attr.data-strip]': 'layout().stripMode',
   },
   template: `
+    <svg class="sprite" aria-hidden="true" focusable="false">
+      <symbol id="smr-mic" viewBox="0 0 24 24">
+        <path
+          d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0M12 16v4m-3 0h6"
+        />
+      </symbol>
+      <symbol id="smr-mic-off" viewBox="0 0 24 24">
+        <path
+          d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0M12 16v4m-3 0h6M4 4l16 16"
+        />
+      </symbol>
+      <symbol id="smr-cam" viewBox="0 0 24 24">
+        <path
+          d="M3 7.5A1.5 1.5 0 0 1 4.5 6h9A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 16.5v-9ZM15 10l6-3v10l-6-3"
+        />
+      </symbol>
+      <symbol id="smr-cam-off" viewBox="0 0 24 24">
+        <path
+          d="M3 7.5A1.5 1.5 0 0 1 4.5 6h9A1.5 1.5 0 0 1 15 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 3 16.5v-9ZM15 10l6-3v10l-6-3M4 4l16 16"
+        />
+      </symbol>
+      <symbol id="smr-info" viewBox="0 0 24 24">
+        <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-10v5m0-8v.01" />
+      </symbol>
+    </svg>
     <div class="room">
       <div class="main">
         @if (testLabel()) {
@@ -65,12 +91,34 @@ export interface IMeetingRoomEntry {
         <div class="stage">
           <div #media class="media" data-testid="room-media"></div>
           @if (!inRoom()) {
-            <p class="placeholder">{{ text().noVideoYet }}</p>
+            <div class="placeholder">
+              <svg class="icon big" aria-hidden="true" focusable="false">
+                <use href="#smr-cam" />
+              </svg>
+              @if (
+                connection().status === 'idle' && entry().kind !== 'refused'
+              ) {
+                <p>{{ text().noVideoYet }}</p>
+              }
+            </div>
           }
         </div>
 
-        <p class="status" aria-live="polite" role="status">
-          {{ statusLine() }}
+        <p
+          class="status"
+          [attr.data-tone]="tone()"
+          [class.visually-hidden]="entry().kind === 'opens-later'"
+          aria-live="polite"
+          role="status"
+        >
+          @if (tone() === 'busy') {
+            <span class="spinner" aria-hidden="true"></span>
+          } @else if (tone() === 'problem') {
+            <svg class="icon" aria-hidden="true" focusable="false">
+              <use href="#smr-info" />
+            </svg>
+          }
+          <span>{{ statusLine() }}</span>
         </p>
         @if (recordingLabel()) {
           <p class="recording">
@@ -78,61 +126,30 @@ export interface IMeetingRoomEntry {
           </p>
         }
 
-        @if (inRoom() && layout().large; as large) {
-          <section class="people" [attr.aria-label]="text().participants">
-            <button
-              type="button"
-              class="tile large"
-              [class.speaking]="large.isActiveSpeaker"
-              [attr.aria-label]="large.description"
-              [attr.aria-pressed]="pinned() === large.alias"
-              (click)="pin(large.alias)"
-            >
-              <span class="initials" aria-hidden="true">{{
-                large.initials
-              }}</span>
-              <span class="name">{{ large.name }}</span>
-            </button>
-            @if (layout().strip.length) {
-              <ul class="strip">
-                @for (tile of layout().strip; track tile.alias) {
-                  <li>
-                    <button
-                      type="button"
-                      class="tile"
-                      [class.speaking]="tile.isActiveSpeaker"
-                      [attr.aria-label]="tile.description"
-                      [attr.aria-pressed]="pinned() === tile.alias"
-                      (click)="pin(tile.alias)"
-                    >
-                      <span class="initials" aria-hidden="true">{{
-                        tile.initials
-                      }}</span>
-                      <span class="name">{{ tile.name }}</span>
-                    </button>
-                  </li>
-                }
-              </ul>
-            }
-          </section>
-        }
-
         <div class="actions">
           @if (inRoom()) {
             <button
               type="button"
-              class="secondary"
+              class="secondary toggle"
+              [class.off]="!micOn()"
               data-testid="mic-toggle"
               (click)="toggleMic()"
             >
+              <svg class="icon" aria-hidden="true" focusable="false">
+                <use [attr.href]="micOn() ? '#smr-mic' : '#smr-mic-off'" />
+              </svg>
               {{ micOn() ? text().microphoneOn : text().microphoneOff }}
             </button>
             <button
               type="button"
-              class="secondary"
+              class="secondary toggle"
+              [class.off]="!cameraOn()"
               data-testid="camera-toggle"
               (click)="toggleCamera()"
             >
+              <svg class="icon" aria-hidden="true" focusable="false">
+                <use [attr.href]="cameraOn() ? '#smr-cam' : '#smr-cam-off'" />
+              </svg>
               {{ cameraOn() ? text().cameraOn : text().cameraOff }}
             </button>
             <button
@@ -166,11 +183,78 @@ export interface IMeetingRoomEntry {
                 {{ text().joinWithAudioOnly }}
               </button>
             }
-            @if (entry().hint) {
+            @if (entry().hint && entry().kind === 'opens-later') {
               <span class="hint">{{ entry().hint }}</span>
             }
           }
         </div>
+
+        @if (inRoom() && layout().large; as large) {
+          <section class="people" [attr.aria-label]="text().participants">
+            <button
+              type="button"
+              class="tile large"
+              [class.speaking]="large.isActiveSpeaker"
+              [attr.aria-label]="large.description"
+              [attr.aria-pressed]="pinned() === large.alias"
+              (click)="pin(large.alias)"
+            >
+              <span class="initials" aria-hidden="true">{{
+                large.initials
+              }}</span>
+              <span class="name">{{ large.name }}</span>
+              @if (!large.audioOn) {
+                <svg class="icon flag" aria-hidden="true" focusable="false">
+                  <use href="#smr-mic-off" />
+                </svg>
+              }
+              @if (!large.videoOn) {
+                <svg class="icon flag" aria-hidden="true" focusable="false">
+                  <use href="#smr-cam-off" />
+                </svg>
+              }
+            </button>
+            @if (layout().strip.length) {
+              <ul class="strip">
+                @for (tile of layout().strip; track tile.alias) {
+                  <li>
+                    <button
+                      type="button"
+                      class="tile"
+                      [class.speaking]="tile.isActiveSpeaker"
+                      [attr.aria-label]="tile.description"
+                      [attr.aria-pressed]="pinned() === tile.alias"
+                      (click)="pin(tile.alias)"
+                    >
+                      <span class="initials" aria-hidden="true">{{
+                        tile.initials
+                      }}</span>
+                      <span class="name">{{ tile.name }}</span>
+                      @if (!tile.audioOn) {
+                        <svg
+                          class="icon flag"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <use href="#smr-mic-off" />
+                        </svg>
+                      }
+                      @if (!tile.videoOn) {
+                        <svg
+                          class="icon flag"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <use href="#smr-cam-off" />
+                        </svg>
+                      }
+                    </button>
+                  </li>
+                }
+              </ul>
+            }
+          </section>
+        }
 
         @if (inRoom() && hasDeviceChoice()) {
           <div class="devices">
@@ -287,6 +371,14 @@ export class MeetingRoomComponent {
     const reason = this.entryFailure();
     return reason ? { status: 'failed', reason } : this.adapter.connection();
   });
+  /** Look of the status line: calm text, busy (spinner) or a problem. */
+  protected readonly tone = computed<'calm' | 'busy' | 'problem'>(() => {
+    const status = this.connection().status;
+    if (status === 'joining' || status === 'reconnecting') return 'busy';
+    return status === 'failed' || this.entry().kind === 'refused'
+      ? 'problem'
+      : 'calm';
+  });
   protected readonly inRoom = computed(() =>
     ['joining', 'joined', 'reconnecting'].includes(this.connection().status),
   );
@@ -340,6 +432,7 @@ export class MeetingRoomComponent {
   constructor() {
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
     const destroyRef = inject(DestroyRef);
+    const injector = inject(Injector);
     destroyRef.onDestroy(() => this.adapter.destroy());
 
     afterNextRender(() => {
@@ -366,6 +459,22 @@ export class MeetingRoomComponent {
       if (c.status === this.lastStatus) return;
       const before = this.lastStatus;
       this.lastStatus = c.status;
+      // The button that was pressed is replaced by the next step: keep the
+      // keyboard where the person is (focus is not stolen from elsewhere).
+      if (before !== undefined && c.status !== 'reconnecting') {
+        afterNextRender(
+          () => {
+            const active = host.ownerDocument.activeElement;
+            if (active && active !== host.ownerDocument.body) return;
+            host
+              .querySelector<HTMLElement>(
+                '[data-testid="mic-toggle"], [data-testid="entry"]',
+              )
+              ?.focus();
+          },
+          { injector },
+        );
+      }
       if (c.status === 'joined' && before !== 'reconnecting') {
         this.entered.emit();
       } else if (c.status === 'failed') {

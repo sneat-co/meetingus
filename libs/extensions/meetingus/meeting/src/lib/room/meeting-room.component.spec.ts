@@ -163,6 +163,8 @@ describe('MeetingRoomComponent', () => {
     expect(btn?.disabled).toBe(true);
     expect(q('.hint')?.textContent).toBe('in 15 min');
     expect(status()).toBe('Opens at 18:55 · in 15 min');
+    // The button and the countdown are what is seen; the status stays for readers.
+    expect(q('.status')?.classList.contains('visually-hidden')).toBe(true);
     host.now.set(new Date('2027-03-24T18:55:00Z'));
     fixture.detectChanges();
     expect(q<HTMLButtonElement>('[data-testid="entry"]')?.disabled).toBe(false);
@@ -173,7 +175,23 @@ describe('MeetingRoomComponent', () => {
     fixture.detectChanges();
     expect(q('[data-testid="entry"]')).toBeNull();
     expect(status()).toBe("This session isn't available to you");
-    expect(q('.hint')?.textContent).toBe("This session isn't available to you");
+    // Said once: the status line carries it, no second copy beside the button.
+    expect(q('.hint')).toBeNull();
+    expect(q('.status')?.getAttribute('data-tone')).toBe('problem');
+    expect(q('.placeholder p')).toBeNull();
+  });
+
+  it('moves focus to the next step when the pressed button is replaced', async () => {
+    document.body.appendChild(el);
+    q('[data-testid="entry"]')?.focus();
+    await enter();
+    expect(document.activeElement).toBe(q('[data-testid="mic-toggle"]'));
+    q('[data-testid="exit"]')?.focus();
+    await click('exit');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(q('[data-testid="entry"]'));
+    el.remove();
   });
 
   describe('failures', () => {

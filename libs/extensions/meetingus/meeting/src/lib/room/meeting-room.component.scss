@@ -1,6 +1,9 @@
 /*
  * Colours: --sneat-meeting-room-* first, then Ionic's theme variables, then
- * the browser's system colours. No palette of its own.
+ * the browser's system colours. No palette of its own. The video stage is
+ * always dark (as in every call product) and the one danger colour used for
+ * Exit, a muted microphone and the recording dot has an Ionic-variable
+ * fallback and a legible default in both light and dark.
  */
 :host {
   --_text: var(--sneat-meeting-room-color, var(--ion-text-color, CanvasText));
@@ -18,13 +21,68 @@
     --sneat-meeting-room-accent-contrast,
     var(--ion-color-primary-contrast, HighlightText)
   );
+  --_danger: var(
+    --sneat-meeting-room-danger,
+    var(--ion-color-danger, var(--_danger-default))
+  );
+  --_danger-text: var(
+    --sneat-meeting-room-danger-contrast,
+    var(--ion-color-danger-contrast, var(--_danger-text-default))
+  );
+  --_stage: var(--sneat-meeting-room-stage, #0e0f12);
+  --_stage-text: var(--sneat-meeting-room-stage-color, #e9eaee);
   --_radius: var(--sneat-meeting-room-radius, 12px);
   --_gap: var(--sneat-meeting-room-gap, 16px);
+  --_danger-default: #c5221f;
+  --_danger-text-default: #fff;
 
   display: block;
   min-width: 0;
   color: var(--_text);
   font: inherit;
+}
+@media (prefers-color-scheme: dark) {
+  :host {
+    --_danger-default: #ff7a73;
+    --_danger-text-default: #2a0604;
+  }
+}
+
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon.big {
+  width: 44px;
+  height: 44px;
+  stroke-width: 1.4;
+}
+.icon.flag {
+  width: 16px;
+  height: 16px;
+  color: var(--_danger);
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .room {
@@ -62,29 +120,38 @@
 .test-label {
   align-self: flex-start;
   margin: 0;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border: 2px solid currentColor;
-  border-radius: 6px;
+  border-radius: 999px;
   font-size: 0.8125rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-weight: 800;
+  letter-spacing: 0.1em;
 }
 
 .stage {
   position: relative;
-  aspect-ratio: 16 / 10;
-  min-height: 220px;
+  aspect-ratio: 16 / 9;
   max-height: 60vh;
   overflow: hidden;
-  border: 1px solid var(--_line);
   border-radius: var(--_radius);
-  background: var(--_surface);
+  background: var(--_stage);
+  color: var(--_stage-text);
+}
+:host([data-state='joining']) .stage,
+:host([data-state='joined']) .stage,
+:host([data-state='reconnecting']) .stage {
+  aspect-ratio: 16 / 10;
+  min-height: 220px;
+}
+:host([data-state='reconnecting']) .media {
+  opacity: 0.5;
 }
 .media {
   position: absolute;
   inset: 0;
 }
-.media > * {
+/* Whatever the adapter draws is not styled by this component's encapsulation. */
+:host ::ng-deep .media > * {
   width: 100%;
   height: 100%;
   border: 0;
@@ -92,20 +159,57 @@
 .placeholder {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   padding: var(--_gap);
-  color: var(--_muted);
   text-align: center;
+  opacity: 0.75;
   pointer-events: none;
+}
+.placeholder p {
+  margin: 0;
+  max-width: 28ch;
+  line-height: 1.4;
 }
 
 .status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
-  min-height: 1.5em;
+  min-height: 24px;
   font-size: 1rem;
   line-height: 1.5;
+}
+.status[data-tone='problem'] {
+  align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: var(--_radius);
+  background: color-mix(in srgb, var(--_danger) 12%, transparent);
+}
+.status[data-tone='problem'] .icon {
+  margin-top: 2px;
+  color: var(--_danger);
+}
+.status[data-tone='busy'] {
+  color: var(--_muted);
+}
+.spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: smr-spin 0.9s linear infinite;
+}
+@keyframes smr-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .recording {
   display: flex;
@@ -118,69 +222,7 @@
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: currentColor;
-}
-
-.people {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-.strip {
-  display: flex;
-  gap: 8px;
-  margin: 0;
-  padding: 0 0 4px;
-  list-style: none;
-  overflow-x: auto;
-  scroll-snap-type: x proximity;
-  -webkit-overflow-scrolling: touch;
-}
-.strip li {
-  flex: 0 0 auto;
-  scroll-snap-align: start;
-}
-:host([data-strip='side']) .strip {
-  flex-wrap: wrap;
-  overflow: visible;
-}
-
-.tile {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  margin: 0;
-  padding: 8px 14px;
-  border: 1px solid var(--_line);
-  border-radius: var(--_radius);
-  background: var(--_surface);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.tile.large {
-  width: 100%;
-  padding: 14px 16px;
-  font-size: 1.125rem;
-}
-.tile[aria-pressed='true'] {
-  border-style: dashed;
-}
-.tile.speaking {
-  border: 2px solid var(--_accent);
-  font-weight: 700;
-}
-.initials {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--_line);
-  border-radius: 50%;
-  font-size: 0.8125rem;
-  font-weight: 700;
+  background: var(--_danger);
 }
 
 .actions {
@@ -193,35 +235,131 @@
   color: var(--_muted);
 }
 button {
-  min-height: 44px;
-  padding: 0 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 22px;
   border-radius: var(--_radius);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
 button.primary {
-  min-width: 120px;
+  min-width: 140px;
   border: 1px solid var(--_accent);
   background: var(--_accent);
   color: var(--_accent-text);
 }
 button.secondary {
   border: 1px solid var(--_line);
-  background: transparent;
+  background: var(--_surface);
   color: inherit;
+}
+button.toggle.off {
+  border-color: var(--_danger);
+  color: var(--_danger);
 }
 button.exit {
   margin-inline-start: auto;
+  border-color: var(--_danger);
+  background: var(--_danger);
+  color: var(--_danger-text);
 }
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.7;
+}
+button.primary:disabled {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--_text) 10%, var(--_surface));
+  color: var(--_text);
+  opacity: 1;
 }
 button:focus-visible,
 select:focus-visible {
-  outline: 3px solid var(--_accent);
-  outline-offset: 3px;
+  outline: 3px solid var(--_text);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--_surface);
+}
+
+.people {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.strip {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 2px;
+  list-style: none;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.strip li {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+}
+:host([data-strip='side']) .strip {
+  flex-wrap: wrap;
+  overflow: visible;
+  mask-image: none;
+}
+
+.tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 6px 14px 6px 6px;
+  border: 1px solid var(--_line);
+  border-radius: 999px;
+  background: var(--_surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tile.large {
+  align-self: flex-start;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--_accent) 14%, var(--_surface));
+  font-weight: 600;
+}
+.tile[aria-pressed='true'] {
+  border-color: var(--_text);
+}
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.initials {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--_text) 10%, transparent);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+.tile.speaking .initials {
+  background: var(--_accent);
+  color: var(--_accent-text);
+  box-shadow:
+    0 0 0 2px var(--_surface),
+    0 0 0 4px var(--_accent);
 }
 
 .devices {
@@ -231,6 +369,7 @@ select:focus-visible {
 }
 .devices label {
   display: flex;
+  flex: 1 1 200px;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
@@ -239,21 +378,58 @@ select:focus-visible {
 }
 .devices select {
   max-width: 100%;
-  min-height: 44px;
+  min-height: 48px;
+  padding: 0 40px 0 12px;
+  border: 1px solid var(--_line);
+  border-radius: var(--_radius);
+  appearance: none;
+  background-color: var(--_surface);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--_muted) 50%),
+    linear-gradient(135deg, var(--_muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 20px) 50%,
+    calc(100% - 14px) 50%;
+  background-size:
+    6px 6px,
+    6px 6px;
+  background-repeat: no-repeat;
+  color: var(--_text);
   font: inherit;
 }
 
-@media (max-width: 420px) {
-  .stage {
+@media (max-width: 480px) {
+  :host([data-state='joining']) .stage,
+  :host([data-state='joined']) .stage,
+  :host([data-state='reconnecting']) .stage {
     aspect-ratio: 4 / 5;
     min-height: 0;
   }
-  .actions button {
-    flex: 1 1 auto;
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .actions > button.primary,
+  .actions > .hint {
+    grid-column: 1 / -1;
+  }
+  button {
+    padding: 0 8px;
+    gap: 6px;
+    font-size: 0.875rem;
+  }
+  .icon {
+    width: 18px;
+    height: 18px;
   }
   button.exit {
     margin-inline-start: 0;
-    flex-basis: 100%;
+  }
+  .hint {
+    text-align: center;
+  }
+  .tile.large {
+    align-self: stretch;
   }
 }
 
