@@ -40,7 +40,7 @@ button.reading:focus-visible {
   letter-spacing: -0.01em;
 }
 :host(.sneat-meeting-clock-urgent) .value {
-  color: var(--sneat-meeting-clock-urgent, #c2410c);
+  color: var(--sneat-meeting-clock-urgent, light-dark(#c2410c, #fb923c));
 }
 .track {
   display: block;
@@ -57,10 +57,14 @@ button.reading:focus-visible {
   transition: width 1s linear;
 }
 :host(.sneat-meeting-clock-urgent) .fill {
-  background: var(--sneat-meeting-clock-urgent, #c2410c);
+  background: var(--sneat-meeting-clock-urgent, light-dark(#c2410c, #fb923c));
 }
 @media (prefers-reduced-motion: reduce) {
   .fill {
     transition: none;
   }
+}
+
+:host(.sneat-meeting-clock-paused) .value {
+  opacity: 0.6;
 }

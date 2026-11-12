@@ -20,17 +20,20 @@ choice through the two-way `mode`.
 <sneat-meeting-clock [startsAt]="session.startsAt" [plannedSeconds]="session.minutes * 60" [(mode)]="clockMode" />
 ```
 
-| Input            | Meaning                                                                 |
-| ---------------- | ----------------------------------------------------------------------- |
-| `startsAt`       | A `Date` or ISO-8601 instant.                                           |
-| `plannedSeconds` | Planned length.                                                         |
-| `mode`           | `'remaining'` (count down, default) or `'elapsed'` (count up). Two-way. |
-| `switchable`     | `false` fixes the mode. Default `true`.                                 |
-| `now`            | The host's clock. Left out, the component ticks every second.           |
-| `labels`         | Replace any of "Starts in", "Time left", "Elapsed", "Over by".          |
+| Input            | Meaning                                                                                                                                                                     |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `startsAt`       | A `Date` or ISO-8601 instant. Give strings an offset or `Z`; without one they are read in the device's time zone.                                                           |
+| `plannedSeconds` | Planned length.                                                                                                                                                             |
+| `mode`           | `'remaining'` (count down, default) or `'elapsed'` (count up). Two-way.                                                                                                     |
+| `switchable`     | `false` fixes the mode. Default `true`.                                                                                                                                     |
+| `now`            | The host's clock. Left out, the component ticks on each second in the browser (no timer runs on a server or when `now` is given).                                           |
+| `pausedAt`       | Holds the clock still at that instant. A server timer "N seconds elapsed, stopped at T" is `startsAt = T − N s`, `pausedAt = T`.                                            |
+| `urgentSeconds`  | How close to the planned end the clock turns urgent. Default 60, never more than a fifth of the plan. Overtime is always urgent.                                            |
+| `labels`         | Every word it says: the four labels, "Paused", the two switch hints, the units (`s`, `min`, `h`, `d`) and `phrase(label, value)` for languages that order them differently. |
 
 Style it with `--sneat-meeting-clock-color`, `-accent`, `-urgent`, `-track`,
-`-track-height`, `-label-size`, `-value-size` and `-radius`. It uses plain
+`-track-height`, `-label-size`, `-value-size` and `-radius`. The urgent colour defaults to an orange that follows the page's
+`color-scheme`. It uses plain
 Angular and CSS, no UI kit.
 
 This library was generated with [Nx](https://nx.dev).

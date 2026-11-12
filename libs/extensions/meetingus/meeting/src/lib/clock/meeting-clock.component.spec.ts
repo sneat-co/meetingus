@@ -12,6 +12,7 @@ import { MeetingClockMode } from './meeting-clock';
       [now]="now()"
       [(mode)]="mode"
       [switchable]="switchable()"
+      [pausedAt]="pausedAt()"
       [labels]="labels()"
     />
   `,
@@ -20,6 +21,7 @@ class HostComponent {
   readonly now = signal<Date | undefined>(new Date('2027-03-24T10:07:26Z'));
   readonly mode = signal<MeetingClockMode>('remaining');
   readonly switchable = signal(true);
+  readonly pausedAt = signal<string | undefined>(undefined);
   readonly labels = signal({});
 }
 
@@ -43,23 +45,26 @@ describe('MeetingClockComponent', () => {
     const { fixture, host, el, text } = create();
     expect(text()).toBe('Time left 17:34');
     expect(el.getAttribute('role')).toBe('timer');
-    expect(el.getAttribute('aria-label')).toBe('Time left 17:34');
+    expect(el.hasAttribute('aria-label')).toBe(false); // the text is the name
     expect(el.getAttribute('data-phase')).toBe('running');
     const fill = () => (el.querySelector('.fill') as HTMLElement).style.width;
     expect(parseFloat(fill())).toBeCloseTo(100 - (446 / 1500) * 100, 1);
 
     const button = el.querySelector('button') as HTMLButtonElement;
-    expect(button.getAttribute('aria-label')).toBe(
-      'Time left 17:34. Show time elapsed',
-    );
+    // The button says what it does, and does not change every second.
+    expect(button.getAttribute('aria-label')).toBe('Show time elapsed');
+    expect(button.hasAttribute('title')).toBe(false);
+    const outer = vi.fn();
+    el.parentElement?.addEventListener('click', outer);
     button.click();
+    expect(outer).not.toHaveBeenCalled(); // safe inside a clickable row
     fixture.detectChanges();
     expect(host.mode()).toBe('elapsed'); // the host can remember the choice
     expect(text()).toBe('Elapsed 7:26');
     expect(parseFloat(fill())).toBeCloseTo((446 / 1500) * 100, 1);
     expect(
       (el.querySelector('button') as HTMLElement).getAttribute('aria-label'),
-    ).toBe('Elapsed 7:26. Show time left');
+    ).toBe('Show time left');
   });
 
   it('follows the host clock through start, last minute and overtime', () => {
@@ -79,7 +84,7 @@ describe('MeetingClockComponent', () => {
     host.now.set(new Date('2027-03-24T10:26:12Z'));
     fixture.detectChanges();
     expect(text()).toBe('Over by 1:12');
-    expect(el.classList.contains('sneat-meeting-clock-urgent')).toBe(false);
+    expect(el.classList.contains('sneat-meeting-clock-urgent')).toBe(true);
     expect(el.getAttribute('data-phase')).toBe('over');
   });
 
@@ -92,16 +97,46 @@ describe('MeetingClockComponent', () => {
     expect(text()).toBe('Remaining 17:34');
   });
 
-  it('ticks by itself when the host gives no clock, and stops when destroyed', () => {
+  it('stands still while paused and rewords the switch', () => {
+    const { fixture, host, el, text } = create();
+    host.pausedAt.set('2027-03-24T10:05:00Z');
+    host.labels.set({ showElapsed: 'Count up' });
+    fixture.detectChanges();
+    expect(text()).toBe('Paused · Time left 20:00');
+    expect(el.classList.contains('sneat-meeting-clock-paused')).toBe(true);
+    expect(el.querySelector('button')?.getAttribute('aria-label')).toBe(
+      'Count up',
+    );
+  });
+
+  it('ticks by itself on the second when the host gives no clock, and stops when destroyed or given one', () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2027-03-24T10:00:00Z'));
+    vi.setSystemTime(new Date('2027-03-24T10:00:00.300Z'));
     const { fixture, host, text } = create();
+    // Runs pending effects and render hooks, then re-renders: what the
+    // framework does by itself between events.
+    const settle = () => {
+      TestBed.tick();
+      fixture.detectChanges();
+    };
+    settle();
+    expect(vi.getTimerCount()).toBe(0); // host clock: no timer of its own
     host.now.set(undefined);
-    fixture.detectChanges();
+    settle();
     expect(text()).toBe('Time left 25:00');
-    vi.advanceTimersByTime(3000);
-    fixture.detectChanges();
+    // The next tick lands just after the second boundary, not 1 s later.
+    vi.advanceTimersByTime(710);
+    settle();
+    expect(text()).toBe('Time left 24:59');
+    vi.advanceTimersByTime(2000);
+    settle();
     expect(text()).toBe('Time left 24:57');
+    host.now.set(new Date('2027-03-24T10:07:26Z'));
+    settle();
+    expect(vi.getTimerCount()).toBe(0);
+    host.now.set(undefined);
+    settle();
+    expect(vi.getTimerCount()).toBe(1);
     fixture.destroy();
     expect(vi.getTimerCount()).toBe(0);
   });
