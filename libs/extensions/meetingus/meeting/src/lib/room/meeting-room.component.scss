@@ -1,0 +1,266 @@
+/*
+ * Colours: --sneat-meeting-room-* first, then Ionic's theme variables, then
+ * the browser's system colours. No palette of its own.
+ */
+:host {
+  --_text: var(--sneat-meeting-room-color, var(--ion-text-color, CanvasText));
+  --_muted: var(--sneat-meeting-room-muted, var(--ion-color-medium, GrayText));
+  --_surface: var(
+    --sneat-meeting-room-surface,
+    var(--ion-item-background, Canvas)
+  );
+  --_line: var(--sneat-meeting-room-line, var(--ion-border-color, GrayText));
+  --_accent: var(
+    --sneat-meeting-room-accent,
+    var(--ion-color-primary, Highlight)
+  );
+  --_accent-text: var(
+    --sneat-meeting-room-accent-contrast,
+    var(--ion-color-primary-contrast, HighlightText)
+  );
+  --_radius: var(--sneat-meeting-room-radius, 12px);
+  --_gap: var(--sneat-meeting-room-gap, 16px);
+
+  display: block;
+  min-width: 0;
+  color: var(--_text);
+  font: inherit;
+}
+
+.room {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--_gap) * 1.5);
+}
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--_gap);
+  min-width: 0;
+}
+.aside {
+  min-width: 0;
+}
+.aside:empty {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  .room {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+  .main {
+    flex: 1 1 60%;
+  }
+  .aside {
+    flex: 1 1 320px;
+    max-width: 420px;
+  }
+}
+
+.test-label {
+  align-self: flex-start;
+  margin: 0;
+  padding: 4px 10px;
+  border: 2px solid currentColor;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.stage {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  min-height: 220px;
+  max-height: 60vh;
+  overflow: hidden;
+  border: 1px solid var(--_line);
+  border-radius: var(--_radius);
+  background: var(--_surface);
+}
+.media {
+  position: absolute;
+  inset: 0;
+}
+.media > * {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: var(--_gap);
+  color: var(--_muted);
+  text-align: center;
+  pointer-events: none;
+}
+
+.status {
+  margin: 0;
+  min-height: 1.5em;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+.recording {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 600;
+}
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.people {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.strip {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 4px;
+  list-style: none;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+.strip li {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+}
+:host([data-strip='side']) .strip {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+.tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0;
+  padding: 8px 14px;
+  border: 1px solid var(--_line);
+  border-radius: var(--_radius);
+  background: var(--_surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tile.large {
+  width: 100%;
+  padding: 14px 16px;
+  font-size: 1.125rem;
+}
+.tile[aria-pressed='true'] {
+  border-style: dashed;
+}
+.tile.speaking {
+  border: 2px solid var(--_accent);
+  font-weight: 700;
+}
+.initials {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--_line);
+  border-radius: 50%;
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.hint {
+  color: var(--_muted);
+}
+button {
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: var(--_radius);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button.primary {
+  min-width: 120px;
+  border: 1px solid var(--_accent);
+  background: var(--_accent);
+  color: var(--_accent-text);
+}
+button.secondary {
+  border: 1px solid var(--_line);
+  background: transparent;
+  color: inherit;
+}
+button.exit {
+  margin-inline-start: auto;
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+button:focus-visible,
+select:focus-visible {
+  outline: 3px solid var(--_accent);
+  outline-offset: 3px;
+}
+
+.devices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.devices label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.875rem;
+  color: var(--_muted);
+}
+.devices select {
+  max-width: 100%;
+  min-height: 44px;
+  font: inherit;
+}
+
+@media (max-width: 420px) {
+  .stage {
+    aspect-ratio: 4 / 5;
+    min-height: 0;
+  }
+  .actions button {
+    flex: 1 1 auto;
+  }
+  button.exit {
+    margin-inline-start: 0;
+    flex-basis: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
