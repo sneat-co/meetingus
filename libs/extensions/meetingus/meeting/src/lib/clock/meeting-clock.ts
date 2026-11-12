@@ -23,18 +23,24 @@ export interface IMeetingInterval {
    * offset or "Z"; without one they are read in the device's time zone.
    */
   readonly startsAt: Date | string;
-  /** Its planned length, in seconds. */
+  /**
+   * Its planned length, in seconds. Not a positive finite number (also
+   * `Infinity`): zero length, so the clock reads "over" from the start;
+   * use the elapsed mode for open-ended meetings.
+   */
   readonly plannedSeconds: number;
   /**
    * When it was paused, if it is: the clock stands still at this instant.
    * A server timer that reports "N seconds elapsed, stopped at T" is
-   * `{ startsAt: T - N seconds, pausedAt: T }`.
+   * `{ startsAt: T - N seconds, pausedAt: T }`. To resume, drop `pausedAt`
+   * and set `startsAt` to now minus the elapsed time. A pause before the
+   * start, or later than `now`, is ignored.
    */
   readonly pausedAt?: Date | string;
   /**
    * How close to the planned end the clock becomes urgent, in seconds.
-   * Default 60, and never more than a fifth of the plan, so a short turn
-   * is not urgent from its first second.
+   * Left out: 60, or a fifth of the plan when that is less, so a short
+   * turn is not urgent from its first second. A value given is used as is.
    */
   readonly urgentSeconds?: number;
 }
@@ -84,8 +90,9 @@ export function meetingClock(
     interval.pausedAt === undefined
       ? Number.NaN
       : new Date(interval.pausedAt).getTime();
-  const paused = pausedAt >= start; // false when either is not a valid instant
-  const at = paused ? Math.min(pausedAt, now.getTime()) : now.getTime();
+  // False when either is not a valid instant, or the pause is still ahead.
+  const paused = pausedAt >= start && pausedAt <= now.getTime();
+  const at = paused ? pausedAt : now.getTime();
   const sinceStart = (at - start) / 1000;
   if (!(sinceStart >= 0)) {
     return {
@@ -114,10 +121,10 @@ export function meetingClock(
     };
   const elapsed = Math.floor(sinceStart);
   const remaining = planned - elapsed;
-  const threshold = Math.min(
-    wholeSeconds(interval.urgentSeconds, MEETING_CLOCK_URGENT_SECONDS),
-    Math.floor(planned / 5),
-  );
+  const threshold =
+    interval.urgentSeconds === undefined
+      ? Math.min(MEETING_CLOCK_URGENT_SECONDS, Math.floor(planned / 5))
+      : wholeSeconds(interval.urgentSeconds, 0);
   return {
     phase: 'running',
     plannedSeconds: planned,

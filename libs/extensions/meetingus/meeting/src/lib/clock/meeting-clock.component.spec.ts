@@ -37,7 +37,11 @@ describe('MeetingClockComponent', () => {
     const el = (fixture.nativeElement as HTMLElement).querySelector(
       'sneat-meeting-clock',
     ) as HTMLElement;
-    const text = () => (el.textContent || '').replace(/\s+/g, ' ').trim();
+    // What a sighted viewer sees: the reading, without the hidden copy.
+    const text = () =>
+      (el.querySelector('.reading')?.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim();
     return { fixture, host: fixture.componentInstance, el, text };
   }
 
@@ -52,7 +56,11 @@ describe('MeetingClockComponent', () => {
 
     const button = el.querySelector('button') as HTMLButtonElement;
     // The button says what it does, and does not change every second.
-    expect(button.getAttribute('aria-label')).toBe('Show time elapsed');
+    expect(button.getAttribute('aria-label')).toBe(
+      'Time left, show time elapsed',
+    );
+    // Assistive technology reads the time from the hidden text.
+    expect(el.querySelector('.sr-only')?.textContent).toBe('Time left 17:34');
     expect(button.hasAttribute('title')).toBe(false);
     const outer = vi.fn();
     el.parentElement?.addEventListener('click', outer);
@@ -64,7 +72,7 @@ describe('MeetingClockComponent', () => {
     expect(parseFloat(fill())).toBeCloseTo((446 / 1500) * 100, 1);
     expect(
       (el.querySelector('button') as HTMLElement).getAttribute('aria-label'),
-    ).toBe('Show time left');
+    ).toBe('Elapsed, show time left');
   });
 
   it('follows the host clock through start, last minute and overtime', () => {
@@ -105,7 +113,7 @@ describe('MeetingClockComponent', () => {
     expect(text()).toBe('Paused · Time left 20:00');
     expect(el.classList.contains('sneat-meeting-clock-paused')).toBe(true);
     expect(el.querySelector('button')?.getAttribute('aria-label')).toBe(
-      'Count up',
+      'Paused · Time left, count up',
     );
   });
 

@@ -41,6 +41,7 @@ import {
     '[class.sneat-meeting-clock-paused]': 'reading().paused',
   },
   template: `
+    <span class="sr-only">{{ reading().text }}</span>
     @if (canSwitch()) {
       <button
         type="button"
@@ -53,7 +54,7 @@ import {
         <span class="value">{{ reading().value }}</span>
       </button>
     } @else {
-      <span class="reading">
+      <span class="reading" aria-hidden="true">
         <span class="label">{{ reading().label }}</span
         >{{ ' ' }}
         <span class="value">{{ reading().value }}</span>
@@ -80,7 +81,10 @@ export class MeetingClockComponent {
   readonly now = input<Date | undefined>(undefined);
   /** When it was paused, if it is: the clock stands still there. */
   readonly pausedAt = input<Date | string | undefined>(undefined);
-  /** Seconds before the planned end at which the clock turns urgent. */
+  /**
+   * Seconds before the planned end at which the clock turns urgent.
+   * Default: 60, or a fifth of a plan shorter than five minutes.
+   */
   readonly urgentSeconds = input<number | undefined>(undefined);
   /** Words around the numbers, to translate or reword. */
   readonly labels = input<Partial<IMeetingClockLabels>>({});
@@ -111,15 +115,22 @@ export class MeetingClockComponent {
   protected readonly canSwitch = computed(
     () => this.switchable() && this.clock().phase !== 'upcoming',
   );
-  /** What pressing does. It does not change every second, on purpose. */
+  /**
+   * The button's name: what it shows and what pressing does ("Time left,
+   * show time elapsed"). It contains the visible label and, on purpose, not
+   * the running time, which would be re-announced every second; the time is
+   * in the visually hidden text beside the button.
+   */
   protected readonly switchLabel = computed(() => {
     const l = { ...MEETING_CLOCK_LABELS, ...this.labels() };
-    return this.mode() === 'remaining' ? l.showElapsed : l.showLeft;
+    const hint = this.mode() === 'remaining' ? l.showElapsed : l.showLeft;
+    return `${this.reading().label}, ${hint.charAt(0).toLowerCase()}${hint.slice(1)}`;
   });
 
   constructor() {
-    // Tick only in the browser, only without a host clock, and on the
-    // second boundary so no displayed second is skipped or shown twice.
+    // Tick only in the browser and only without a host clock, just after
+    // each wall-clock second so ticks do not drift. (The effect must not
+    // read anything derived from `ticked`, which it writes.)
     afterNextRender(() => this.inBrowser.set(true));
     effect((onCleanup) => {
       if (!this.inBrowser() || this.now()) return;

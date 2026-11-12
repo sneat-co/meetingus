@@ -109,6 +109,11 @@ describe('urgency and pausing', () => {
     expect(read('2027-03-24T10:19:59Z', { urgentSeconds: 300 }).urgent).toBe(
       false,
     );
+    // …and a value given is used as is, even above a fifth of the plan.
+    const short = (iso: string) =>
+      read(iso, { urgentSeconds: 120 }, 300).urgent;
+    expect(short('2027-03-24T10:03:00Z')).toBe(true);
+    expect(short('2027-03-24T10:02:59Z')).toBe(false);
   });
 
   it('stands still while paused, and shows a server timer given as elapsed + stopped-at', () => {
@@ -132,6 +137,11 @@ describe('urgency and pausing', () => {
         new Date('2027-03-24T12:10:00Z'),
       ),
     ).toMatchObject({ elapsedSeconds: 90, remainingSeconds: 30, paused: true });
+    // A pause that is still ahead (clock skew) is not a pause yet.
+    expect(read('2027-03-24T10:04:00Z', paused)).toMatchObject({
+      paused: false,
+      elapsedSeconds: 240,
+    });
     // A pause before the start, or an invalid one, is ignored.
     expect(
       read('2027-03-24T10:09:00Z', { pausedAt: '2027-03-24T09:00:00Z' }).paused,

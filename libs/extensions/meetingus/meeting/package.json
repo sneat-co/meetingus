@@ -7,11 +7,11 @@
   "peerDependencies": {
     "@angular/common": ">=22.0.0 <23.0.0",
     "@angular/core": ">=22.0.0 <23.0.0",
-    "@sneat/api": "^0.27.23",
-    "@sneat/core": "^0.27.23",
-    "@sneat/dto": "^0.27.23",
+    "@sneat/api": "^0.26.1 || ^0.27.0",
+    "@sneat/core": "^0.26.1 || ^0.27.0",
+    "@sneat/dto": "^0.26.1 || ^0.27.0",
     "@sneat/extension-contactus-contract": "^0.12.10",
-    "@sneat/space-models": "^0.27.23",
+    "@sneat/space-models": "^0.26.1 || ^0.27.0",
     "rxjs": "^7.8.0"
   },
   "dependencies": {
