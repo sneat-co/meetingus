@@ -19,9 +19,7 @@ export enum TimerOperationEnum {
 }
 
 export type TimerOperation =
-  | TimerOperationEnum.start
-  | TimerOperationEnum.stop
-  | TimerOperationEnum.pause;
+  TimerOperationEnum.start | TimerOperationEnum.stop | TimerOperationEnum.pause;
 
 export enum TimerStatusEnum {
   active = 'active',
@@ -33,9 +31,7 @@ export enum TimerStatusEnum {
 
 // TODO(StackOverflow): does it make sense to have both `type` && `enum`?
 export type TimerStatus =
-  | TimerStatusEnum.active
-  | TimerStatusEnum.stopped
-  | TimerStatusEnum.paused;
+  TimerStatusEnum.active | TimerStatusEnum.stopped | TimerStatusEnum.paused;
 
 export interface ITimerState {
   status?: TimerStatus;

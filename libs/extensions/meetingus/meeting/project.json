@@ -7,9 +7,7 @@
   "targets": {
     "build": {
       "executor": "@nx/angular:ng-packagr-lite",
-      "outputs": [
-        "{workspaceRoot}/dist/libs/meeting"
-      ],
+      "outputs": ["{workspaceRoot}/dist/libs/meeting"],
       "options": {
         "project": "libs/meeting/ng-package.json",
         "tsConfig": "libs/meeting/tsconfig.lib.json"
@@ -24,9 +22,7 @@
     },
     "test": {
       "executor": "nx:run-commands",
-      "outputs": [
-        "{workspaceRoot}/coverage/libs/meeting"
-      ],
+      "outputs": ["{workspaceRoot}/coverage/libs/meeting"],
       "options": {
         "command": "pnpm exec vitest run --config libs/meeting/vite.config.mts"
       }
