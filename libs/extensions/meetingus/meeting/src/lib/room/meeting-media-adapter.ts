@@ -9,6 +9,12 @@ import { InjectionToken, Signal } from '@angular/core';
  * Rules every adapter follows:
  * - `join` after `destroy` rejects without touching a camera or microphone.
  * - `failed` means the media has been released: nothing is capturing.
+ * - Do not touch `window`, devices or the network before `join`: the surface
+ *   creates the adapter only in the browser, after its first render, but a
+ *   host-provided instance may be built earlier.
+ * - If `leave` rejects, release the media anyway: the surface cannot tell.
+ * - A failure that arrives after `join` resolved is shown as it is; one that
+ *   `join` itself resolves with (`entry-expired`) may be retried once.
  * - Draw ONE root element that fills the container and give it the class
  *   `sneat-meeting-media-root` (the surface also sizes a bare `iframe` or
  *   `video`). The surface sizes nothing else.
@@ -26,7 +32,8 @@ export type MeetingMediaFailureReason =
   | 'no-microphone'
   | 'room-full'
   | 'room-closed'
-  | 'token-rejected'
+  /** The short-lived entry expired; the surface retries once, silently. */
+  | 'entry-expired'
   | 'network'
   | 'offline'
   | 'timeout'
@@ -64,9 +71,17 @@ export class MeetingEntryError extends Error implements IMeetingFailure {
 export type MeetingConnectionStatus =
   'idle' | 'joining' | 'joined' | 'reconnecting' | 'left' | 'failed';
 
+/** Why the call ended without the person pressing Exit. */
+export type MeetingLeftCause = 'ended' | 'removed';
+
 export type MeetingConnectionState =
   | {
-      readonly status: Exclude<MeetingConnectionStatus, 'failed'>;
+      readonly status: Exclude<MeetingConnectionStatus, 'failed' | 'left'>;
+    }
+  | {
+      readonly status: 'left';
+      /** Left out: `ended`. */
+      readonly cause?: MeetingLeftCause;
     }
   | ({
       readonly status: 'failed';

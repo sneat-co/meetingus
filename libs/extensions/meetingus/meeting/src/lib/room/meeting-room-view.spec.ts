@@ -138,9 +138,7 @@ describe('meetingStatus', () => {
     expect(meetingStatus(base({ connection: { status: 'left' } })).text).toBe(
       'You left the room',
     );
-    expect(meetingStatus(base({ requesting: true })).text).toBe(
-      'Getting your entry…',
-    );
+    expect(meetingStatus(base({ requesting: true })).text).toBe('Connecting…');
   });
 
   it('puts the host refusal and every failure in words', () => {
@@ -197,8 +195,26 @@ describe('meetingActions', () => {
       });
     }
     const left = meetingActions(base({ connection: { status: 'left' } }));
-    expect(left.primary?.label).toBe('Join');
-    expect(left.back).toBe(true);
+    expect(left.primary).toMatchObject({
+      kind: 'back',
+      label: 'Back to session',
+    });
+    expect(left.secondary).toMatchObject({ kind: 'rejoin', label: 'Rejoin' });
+    const noBack = meetingActions(
+      base({ connection: { status: 'left' }, showBack: false }),
+    );
+    expect(noBack.primary?.label).toBe('Rejoin');
+    expect(noBack.secondary).toBeUndefined();
+  });
+
+  it('says it could not confirm the leave when the adapter would not let go', () => {
+    const s = meetingStatus(
+      base({ connection: { status: 'left' }, leaveUnconfirmed: true }),
+    );
+    expect(s).toEqual({
+      text: 'We could not confirm you left. Close this tab to be sure.',
+      tone: 'problem',
+    });
   });
 
   it('disables the entry before opening, with the countdown as a hint', () => {

@@ -25,15 +25,19 @@ button {
   max-width: 220px;
   min-height: 48px;
   padding: 6px 14px 6px 6px;
-  border: 1px solid var(--smr-line, GrayText);
+  border: 1px solid
+    var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
   border-radius: 999px;
-  background: var(--smr-surface, Canvas);
+  background: var(
+    --smr-surface,
+    color-mix(in srgb, currentColor 6%, transparent)
+  );
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
 button[aria-pressed='true'] {
-  border-color: var(--smr-text, CanvasText);
+  border-color: currentColor;
 }
 .name {
   min-width: 0;
@@ -56,7 +60,7 @@ button[aria-pressed='true'] {
   background: var(--smr-accent, Highlight);
   color: var(--smr-accent-text, HighlightText);
   box-shadow:
-    0 0 0 2px var(--smr-surface, Canvas),
+    0 0 0 2px transparent,
     0 0 0 4px var(--smr-accent, Highlight);
 }
 .icon {
@@ -73,6 +77,6 @@ button[aria-pressed='true'] {
   stroke: currentColor;
 }
 button:focus-visible {
-  outline: 3px solid var(--smr-text, CanvasText);
+  outline: 3px solid currentColor;
   outline-offset: 2px;
 }

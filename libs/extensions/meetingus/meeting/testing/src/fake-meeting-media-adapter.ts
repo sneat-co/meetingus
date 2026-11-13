@@ -6,6 +6,7 @@ import {
   MEETING_MEDIA_ROOT_CLASS,
   MeetingConnectionState,
   MeetingDeviceKind,
+  MeetingLeftCause,
   MeetingMediaAdapter,
   MeetingMediaFailureReason,
 } from '@sneat/ext-meeting';
@@ -42,6 +43,7 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     selectedSpeakerId: 'spk-1',
   });
   private nextFailure: MeetingMediaFailureReason | undefined;
+  private failuresLeft = 0;
   private autoComplete = true;
   private destroyed = false;
 
@@ -71,8 +73,13 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   remoteParticipants: IMeetingMediaParticipant[] = [];
   localDisplayName = 'Local';
 
-  failNextJoinWith(reason: MeetingMediaFailureReason | undefined): void {
+  /** Fail the next `times` joins (default one) with this reason. */
+  failNextJoinWith(
+    reason: MeetingMediaFailureReason | undefined,
+    times = 1,
+  ): void {
     this.nextFailure = reason;
+    this.failuresLeft = reason ? times : 0;
   }
 
   /** Stay in `joining` until `completeJoin()` is called. */
@@ -120,8 +127,8 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   }
 
   /** The room ends the local user's session (removed, room closed). */
-  kick(): void {
-    this.connectionState.set({ status: 'left' });
+  kick(cause: MeetingLeftCause = 'removed'): void {
+    this.connectionState.set({ status: 'left', cause });
     this.participantList.set([]);
   }
 
@@ -138,7 +145,7 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     this.lastContainer = root;
     if (this.nextFailure) {
       const reason = this.nextFailure;
-      this.nextFailure = undefined;
+      if (--this.failuresLeft <= 0) this.nextFailure = undefined;
       this.connectionState.set({ status: 'failed', reason });
       return;
     }

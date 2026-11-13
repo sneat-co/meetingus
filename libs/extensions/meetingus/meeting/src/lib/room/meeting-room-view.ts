@@ -43,6 +43,9 @@ export interface IMeetingRoomLabels {
   exit: string;
   leaving: string;
   backToSession: string;
+  rejoin: string;
+  /** The call may still be running (a host-provided adapter would not let go). */
+  leaveUnconfirmed: string;
   joinWithAudioOnly: string;
   requesting: string;
   joining: string;
@@ -91,7 +94,7 @@ export interface IMeetingRoomLabels {
   noMicrophone: string;
   roomFull: string;
   roomClosed: string;
-  tokenRejected: string;
+  entryExpired: string;
   network: string;
   offline: string;
   timeout: string;
@@ -115,8 +118,10 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   exit: 'Exit',
   leaving: 'Leaving…',
   backToSession: 'Back to session',
+  rejoin: 'Rejoin',
+  leaveUnconfirmed: 'We could not confirm you left. Close this tab to be sure.',
   joinWithAudioOnly: 'Join with audio only',
-  requesting: 'Getting your entry…',
+  requesting: 'Connecting…',
   joining: 'Joining…',
   reconnecting: 'Connection lost. Reconnecting…',
   left: 'You left the room',
@@ -168,7 +173,7 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   noMicrophone: 'No microphone found. Connect one to join.',
   roomFull: 'This room is full.',
   roomClosed: 'This room is closed.',
-  tokenRejected: 'Your entry has expired.',
+  entryExpired: 'Your entry has expired.',
   network: 'Connection problem. Check your network.',
   offline: 'You are offline. Reconnect to the internet.',
   timeout: 'This is taking too long.',
@@ -178,11 +183,31 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   otherFailure: 'Something went wrong.',
 };
 
-/** A full set built from another full set: the override is explicit. */
+declare const ngDevMode: boolean | object | undefined;
+
+/**
+ * A full set built from another full set: the override is explicit. In dev
+ * mode, a different-language override of the English set warns about every
+ * word it leaves in English.
+ */
 export function withMeetingLabels(
   base: IMeetingRoomLabels,
   overrides: Partial<IMeetingRoomLabels>,
 ): IMeetingRoomLabels {
+  if (
+    typeof ngDevMode !== 'undefined' &&
+    ngDevMode &&
+    base === MEETING_ROOM_LABELS_EN &&
+    overrides.lang &&
+    !overrides.lang.startsWith('en')
+  ) {
+    const missing = Object.keys(base).filter((k) => !(k in overrides));
+    if (missing.length) {
+      console.warn(
+        `sneat-meeting-room: labels for "${overrides.lang}" leave ${missing.length} words in English: ${missing.join(', ')}`,
+      );
+    }
+  }
   return { ...base, ...overrides };
 }
 
@@ -225,7 +250,7 @@ export function minutesUntilOpen(
 }
 
 export type MeetingActionKind =
-  'start' | 'join' | 'retry' | 'audio-only' | 'opens-later';
+  'start' | 'join' | 'retry' | 'audio-only' | 'opens-later' | 'back' | 'rejoin';
 
 export interface IMeetingAction {
   kind: MeetingActionKind;
@@ -259,6 +284,10 @@ export interface IMeetingStatusInput {
   /** The host's own words for why this person cannot enter. */
   refusal?: string;
   allowAudioOnly?: boolean;
+  /** Offer "Back to session" (default true). */
+  showBack?: boolean;
+  /** A host-provided adapter would not confirm it left. */
+  leaveUnconfirmed?: boolean;
   labels: IMeetingRoomLabels;
 }
 
@@ -268,6 +297,8 @@ export interface IMeetingStatus {
   /** Said and shown; changes only on real events, never on a clock tick. */
   text: string;
   tone: MeetingStatusTone;
+  /** The text is the "who is here" count line. */
+  isCount?: boolean;
 }
 
 /** The usual answer to "can trying again help?" for each reason. */
@@ -287,7 +318,7 @@ export function meetingFailureText(
     'no-microphone': l.noMicrophone,
     'room-full': l.roomFull,
     'room-closed': l.roomClosed,
-    'token-rejected': l.tokenRejected,
+    'entry-expired': l.entryExpired,
     network: l.network,
     offline: l.offline,
     timeout: l.timeout,
@@ -321,7 +352,11 @@ export function meetingStatus(input: IMeetingStatusInput): IMeetingStatus {
   }
   if (input.requesting) return { text: l.requesting, tone: 'busy' };
   if (input.refusal) return { text: input.refusal, tone: 'problem' };
-  if (c.status === 'left') return { text: l.left, tone: 'calm' };
+  if (c.status === 'left') {
+    return input.leaveUnconfirmed
+      ? { text: l.leaveUnconfirmed, tone: 'problem' }
+      : { text: l.left, tone: 'calm' };
+  }
   if (input.opensAt && minutesUntilOpen(input.opensAt, input.now)) {
     return {
       text: l.opensAt(formatMeetingTime(input.opensAt, input.time)),
@@ -333,6 +368,7 @@ export function meetingStatus(input: IMeetingStatusInput): IMeetingStatus {
   return {
     text: present <= 0 ? l.nobodyHere : l.peopleHere(present),
     tone: 'calm',
+    isCount: true,
   };
 }
 
@@ -403,7 +439,28 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
       back: true,
     };
   }
-  return { primary: entry(), cancel: false, back: c.status === 'left' };
+  if (c.status === 'left') {
+    const rejoin: IMeetingAction = {
+      ...entry(),
+      kind: 'rejoin',
+      label: l.rejoin,
+    };
+    if (input.showBack === false) {
+      return { primary: rejoin, cancel: false, back: false };
+    }
+    return {
+      primary: {
+        kind: 'back',
+        label: l.backToSession,
+        disabled: false,
+        busy: false,
+      },
+      secondary: rejoin,
+      cancel: false,
+      back: false,
+    };
+  }
+  return { primary: entry(), cancel: false, back: false };
 }
 
 /** The line naming who is here, from names the host supplied. */

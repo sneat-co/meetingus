@@ -75,12 +75,23 @@ works without them, in the browser's system colours):
 
 (inside this monorepo: `libs/meeting/styles/meeting-room-theme.css`). Tokens:
 `--sneat-meeting-room-color`, `-muted`, `-surface`, `-line`, `-accent`,
-`-accent-contrast`, `-danger`, `-danger-text`, `-stage`, `-stage-color`,
-`-radius`, `-gap`; each falls back to Ionic's variable. Dark mode follows
-`prefers-color-scheme`, an Ionic dark palette, or `data-theme="dark"` /
-`class="dark"` on `<html>`.
+`-accent-contrast`, `-danger`, `-danger-contrast` (text on the solid danger
+of Exit and the recording pill; must reach 4.5:1 on `-danger`), `-danger-text`,
+`-stage`, `-stage-color`,
+`-radius`, `-gap`; each falls back to Ionic's variable. Ionic's dark palette
+is used as it is; the room's own dark danger text follows `color-scheme`, or
+`data-theme="dark"` / `class="dark"` / `class="ion-palette-dark"`. Without the
+theme file the room inherits the page's text colour and tints from it.
 
-Adapter rules: `join` after `destroy` rejects; `failed` means media has been
+Outputs: `(exited)` carries `{ cause: 'user' | 'ended' | 'failed' | 'removed' }`
+and fires only after the call was joined (a failure while joining is only
+`(failed)`). Navigate away on `exited` when the cause is `user`. After Exit
+the room offers "Back to session" (primary, `(back)`) and "Rejoin". The
+entry is requested again once, silently, when it comes back `entry-expired`.
+
+Adapter rules: do not touch `window`, devices or the network before `join`
+(the room creates a factory adapter only in the browser, after its first
+render); `join` after `destroy` rejects; `failed` means media has been
 released; draw one root element with class `sneat-meeting-media-root` that
 fills the container. `drawsParticipantNames` hides the people strip
 (`roster="auto"`); `drawsOwnControls` hides Mute and Stop video.

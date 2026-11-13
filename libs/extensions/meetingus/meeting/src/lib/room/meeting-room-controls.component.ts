@@ -15,7 +15,6 @@ import { IMeetingRoomLabels } from './meeting-room-view';
       <button
         type="button"
         [class.off]="!micOn()"
-        [attr.aria-pressed]="!micOn()"
         data-testid="mic-toggle"
         (click)="micToggle.emit()"
       >
@@ -27,7 +26,6 @@ import { IMeetingRoomLabels } from './meeting-room-view';
       <button
         type="button"
         [class.off]="!cameraOn()"
-        [attr.aria-pressed]="!cameraOn()"
         data-testid="camera-toggle"
         (click)="cameraToggle.emit()"
       >

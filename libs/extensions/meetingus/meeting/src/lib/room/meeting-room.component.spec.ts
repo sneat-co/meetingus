@@ -42,7 +42,7 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       [entryTimeoutMs]="timeoutMs()"
       [labels]="labels()"
       (entered)="events.push('entered')"
-      (exited)="events.push('exited')"
+      (exited)="events.push('exited:' + $event.cause)"
       (failed)="events.push('failed:' + $event.reason)"
       (back)="events.push('back')"
     >
@@ -211,7 +211,7 @@ describe('MeetingRoomComponent', () => {
       expect(busy?.disabled).toBe(true);
       expect(busy?.getAttribute('aria-busy')).toBe('true');
       expect(busy?.querySelector('.spinner')).not.toBeNull();
-      expect(live()).toBe('Getting your entry…');
+      expect(live()).toBe('Connecting…');
       expect(q('[data-testid="cancel"]')).not.toBeNull();
       resolve({ credential: SECRET });
       await settle();
@@ -262,7 +262,7 @@ describe('MeetingRoomComponent', () => {
       ['no-microphone', 'No microphone found. Connect one to join.'],
       ['room-full', 'This room is full.'],
       ['room-closed', 'This room is closed.'],
-      ['token-rejected', 'Your entry has expired.'],
+      ['entry-expired', 'Your entry has expired.'],
       ['network', 'Connection problem. Check your network.'],
       ['offline', 'You are offline. Reconnect to the internet.'],
       ['timeout', 'This is taking too long.'],
@@ -272,12 +272,43 @@ describe('MeetingRoomComponent', () => {
       ['other', 'Something went wrong.'],
     ];
     it.each(cases)('says what happened for %s, once', async (reason, text) => {
-      adapter.failNextJoinWith(reason);
+      adapter.failNextJoinWith(reason, reason === 'entry-expired' ? 2 : 1);
       await enter();
       expect(live()).toBe(text);
       expect(q('[data-testid="status"]')?.textContent?.trim()).toBe(text);
       expect(view()).toBe('ended');
       expect(host.events).toEqual([`failed:${reason}`]);
+    });
+
+    it('retries an expired entry once, silently, and then joins', async () => {
+      adapter.failNextJoinWith('entry-expired', 1);
+      await enter();
+      expect(host.entryCalls).toBe(2);
+      expect(view()).toBe('call');
+      expect(host.events).toEqual(['entered']);
+    });
+
+    it('retries an expired entry rejected by the host, only once per press', async () => {
+      host.entryResult = async () => {
+        throw { reason: 'entry-expired' };
+      };
+      await enter();
+      expect(host.entryCalls).toBe(2);
+      expect(q('[data-testid="status"]')?.textContent?.trim()).toBe(
+        'Your entry has expired.',
+      );
+      expect(host.events).toEqual(['failed:entry-expired']);
+    });
+
+    it('reads a reason it does not know as other, keeping the host message', async () => {
+      host.entryResult = async () => {
+        throw { reason: 'quota-exceeded', message: 'Too many rooms' };
+      };
+      await enter();
+      expect(host.events).toEqual(['failed:other']);
+      expect(q('[data-testid="status"]')?.textContent?.trim()).toBe(
+        'Too many rooms',
+      );
     });
 
     it('never says "Try again" inside a message that sits above a Try again button', () => {
@@ -368,7 +399,7 @@ describe('MeetingRoomComponent', () => {
       expect(host.events).toEqual([
         'entered',
         'failed:provider-unavailable',
-        'exited',
+        'exited:failed',
       ]);
       expect(view()).toBe('ended');
     });
@@ -422,11 +453,65 @@ describe('MeetingRoomComponent', () => {
     it('does not destroy an adapter the host provided, but leaves the call', async () => {
       TestBed.resetTestingModule();
       const external = new FakeMeetingMediaAdapter();
-      setup([{ provide: MEETING_MEDIA_ADAPTER, useValue: external }]);
+      await setup([{ provide: MEETING_MEDIA_ADAPTER, useValue: external }]);
       await enter();
       fixture.destroy();
       await vi.waitFor(() => expect(external.leaveCount).toBe(1));
       expect(external.destroyCount).toBe(0);
+    });
+
+    it('does not claim "You left" when a host adapter would not leave', async () => {
+      TestBed.resetTestingModule();
+      const external = new FakeMeetingMediaAdapter();
+      await setup([{ provide: MEETING_MEDIA_ADAPTER, useValue: external }]);
+      await enter();
+      external.failNextLeave = true;
+      await click('exit');
+      expect(q('[data-testid="status"]')?.textContent?.trim()).toBe(
+        'We could not confirm you left. Close this tab to be sure.',
+      );
+      expect(external.destroyCount).toBe(0);
+    });
+
+    it('offers Back to session first and Rejoin second after Exit', async () => {
+      await enter();
+      await click('exit');
+      const buttons = all('.actions button');
+      expect(buttons.map((b) => b.textContent?.trim())).toEqual([
+        'Back to session',
+        'Rejoin',
+      ]);
+      expect(buttons[0].className).toContain('primary');
+      expect(host.events).toEqual(['entered', 'exited:user']);
+    });
+
+    it('creates the adapter from the factory only after the first render', async () => {
+      TestBed.resetTestingModule();
+      let made = 0;
+      TestBed.configureTestingModule({
+        providers: [
+          {
+            provide: MEETING_MEDIA_ADAPTER_FACTORY,
+            useValue: () => {
+              made++;
+              return new FakeMeetingMediaAdapter();
+            },
+          },
+        ],
+      });
+      const f = TestBed.createComponent(HostComponent);
+      expect(made).toBe(0);
+      f.detectChanges();
+      await f.whenStable();
+      expect(made).toBe(1);
+    });
+
+    it('says who is here once: names, not names plus a count', () => {
+      host.presentCount.set(2);
+      host.presentNames.set(['Ann', 'Bob']);
+      fixture.detectChanges();
+      expect(q('[data-testid="names"]')).not.toBeNull();
+      expect(q('.overlay .line')).toBeNull();
     });
 
     it('fails clearly when no adapter is provided', () => {
@@ -444,7 +529,7 @@ describe('MeetingRoomComponent', () => {
       const mic = q('[data-testid="mic-toggle"]');
       const cam = q('[data-testid="camera-toggle"]');
       expect(mic?.textContent?.trim()).toBe('Mute');
-      expect(mic?.getAttribute('aria-pressed')).toBe('false');
+      expect(mic?.hasAttribute('aria-pressed')).toBe(false);
       expect(cam?.textContent?.trim()).toBe('Stop video');
       expect(q('[data-testid="exit"]')?.textContent?.trim()).toBe('Exit');
       expect(all('sneat-meeting-room-controls button').length).toBe(3);
@@ -454,8 +539,8 @@ describe('MeetingRoomComponent', () => {
         'Unmute',
       );
       expect(
-        q('[data-testid="mic-toggle"]')?.getAttribute('aria-pressed'),
-      ).toBe('true');
+        q('[data-testid="mic-toggle"]')?.hasAttribute('aria-pressed'),
+      ).toBe(false);
       await click('camera-toggle');
       expect(q('[data-testid="camera-toggle"]')?.textContent?.trim()).toBe(
         'Start video',
@@ -504,7 +589,7 @@ describe('MeetingRoomComponent', () => {
       await settle();
       expect(adapter.leaveCount).toBe(1);
       expect(live()).toBe('You left the room');
-      expect(host.events).toEqual(['entered', 'exited']);
+      expect(host.events).toEqual(['entered', 'exited:user']);
       expect(q('[data-testid="back"]')).not.toBeNull();
     });
 
@@ -514,14 +599,22 @@ describe('MeetingRoomComponent', () => {
       await click('exit');
       expect(live()).toBe('You left the room');
       expect(adapter.destroyCount).toBe(1);
-      expect(host.events).toEqual(['entered', 'exited']);
+      expect(host.events).toEqual(['entered', 'exited:user']);
     });
 
     it('lets the room end the session: exited without pressing Exit', async () => {
       await enter();
       adapter.kick();
       await settle();
-      expect(host.events).toEqual(['entered', 'exited']);
+      expect(host.events).toEqual(['entered', 'exited:removed']);
+      adapter.kick('ended');
+    });
+
+    it('says the room ended when the provider closes it', async () => {
+      await enter();
+      adapter.kick('ended');
+      await settle();
+      expect(host.events).toEqual(['entered', 'exited:ended']);
     });
 
     it('keeps the media container mounted through every state', async () => {
@@ -549,7 +642,7 @@ describe('MeetingRoomComponent', () => {
       q('[data-testid="exit"]')?.focus();
       await click('exit');
       await settle();
-      expect(document.activeElement).toBe(q('[data-testid="entry"]'));
+      expect(document.activeElement).toBe(q('.notice'));
       el.remove();
     });
   });
@@ -592,7 +685,7 @@ describe('MeetingRoomComponent', () => {
       expect(q<HTMLButtonElement>('[data-testid="entry"]')?.disabled).toBe(
         true,
       );
-      await vi.advanceTimersByTimeAsync(7001);
+      await vi.advanceTimersByTimeAsync(7100);
       fixture.detectChanges();
       expect(q<HTMLButtonElement>('[data-testid="entry"]')?.disabled).toBe(
         false,
@@ -764,7 +857,7 @@ describe('MeetingRoomComponent', () => {
       fixture.detectChanges();
       const gear = q('[data-testid="settings"]') as HTMLButtonElement;
       expect(gear.getAttribute('aria-expanded')).toBe('false');
-      expect(gear.getAttribute('aria-label')).toBe('Settings');
+      expect(gear.textContent?.trim()).toBe('Settings');
       expect(q('select')).toBeNull();
       gear.click();
       fixture.detectChanges();
@@ -780,6 +873,33 @@ describe('MeetingRoomComponent', () => {
       gear.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
       );
+      fixture.detectChanges();
+      expect(q('select')).toBeNull();
+    });
+
+    it('closes on a tap outside, and names its panel uniquely', async () => {
+      await enter();
+      adapter.setDevices({
+        cameras: [
+          { id: 'c1', label: 'One' },
+          { id: 'c2', label: 'Two' },
+        ],
+        microphones: [],
+        speakers: [],
+      });
+      fixture.detectChanges();
+      const gear = q<HTMLButtonElement>('[data-testid="settings"]');
+      gear?.click();
+      fixture.detectChanges();
+      const id = gear?.getAttribute('aria-controls');
+      expect(id).toMatch(/^smr-settings-\d+$/);
+      expect(q(`#${id}`)).not.toBeNull();
+      q('sneat-meeting-room-settings select')?.dispatchEvent(
+        new Event('pointerdown', { bubbles: true }),
+      );
+      fixture.detectChanges();
+      expect(q('select')).not.toBeNull();
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
       fixture.detectChanges();
       expect(q('select')).toBeNull();
     });

@@ -15,30 +15,33 @@ import {
 } from './meeting-media-adapter';
 import { IMeetingRoomLabels } from './meeting-room-view';
 
+let nextId = 0;
+
 /** The Settings button and the device pickers behind it; internal to the room. */
 @Component({
   selector: 'sneat-meeting-room-settings',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(keydown.escape)': 'close(true)', '(focusout)': 'leave($event)' },
+  host: {
+    '(keydown.escape)': 'close()',
+    '(document:pointerdown)': 'outside($event)',
+  },
   template: `
     <button
-      #toggle
       type="button"
-      class="gear"
+      class="toggle"
       data-testid="settings"
       [attr.aria-expanded]="open()"
-      aria-controls="smr-settings-panel"
-      [attr.aria-label]="labels().settings"
-      [title]="labels().settings"
+      [attr.aria-controls]="panelId"
       (click)="open.set(!open())"
     >
       <svg class="icon" aria-hidden="true" focusable="false">
         <use href="#smr-gear" />
       </svg>
+      {{ labels().settings }}
     </button>
     @if (open()) {
       <div
-        id="smr-settings-panel"
+        [id]="panelId"
         class="panel"
         role="group"
         [attr.aria-label]="labels().settings"
@@ -70,6 +73,8 @@ export class MeetingRoomSettingsComponent {
   readonly labels = input.required<IMeetingRoomLabels>();
   readonly selected = output<{ kind: MeetingDeviceKind; id: string }>();
   protected readonly open = signal(false);
+  /** Unique per instance, so two rooms on a page never share an id. */
+  protected readonly panelId = `smr-settings-${nextId++}`;
 
   protected readonly groups = computed(() => {
     const d = this.devices();
@@ -91,14 +96,16 @@ export class MeetingRoomSettingsComponent {
     this.selected.emit({ kind, id: (event.target as HTMLSelectElement).value });
   }
 
-  protected close(refocus: boolean): void {
-    if (!this.open()) return;
-    this.open.set(false);
-    if (refocus) this.host.querySelector<HTMLElement>('.gear')?.focus();
+  /** A tap or click anywhere outside the room's settings closes them. */
+  protected outside(event: Event): void {
+    if (this.open() && !this.host.contains(event.target as Node)) {
+      this.open.set(false);
+    }
   }
 
-  protected leave(event: FocusEvent): void {
-    const next = event.relatedTarget as Node | null;
-    if (next && !this.host.contains(next)) this.close(false);
+  protected close(): void {
+    if (!this.open()) return;
+    this.open.set(false);
+    this.host.querySelector<HTMLElement>('.toggle')?.focus();
   }
 }

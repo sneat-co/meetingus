@@ -19,6 +19,7 @@
 .rec {
   margin: 0;
   background: var(--smr-danger, #c5221f);
+  color: var(--smr-danger-contrast, #fff);
 }
 .dot {
   width: 8px;
