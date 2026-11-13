@@ -7,6 +7,7 @@ import {
 import {
   IMeetingAgendaRow,
   formatAgendaClock,
+  meetingAgendaIsItem,
 } from './meeting-agenda-timeline';
 import {
   IMeetingAgendaLabels,
@@ -76,11 +77,11 @@ export class MeetingAgendaListComponent {
           ? l.opening
           : s.kind === 'closing'
             ? l.closing
-            : s.kind === 'topic'
+            : meetingAgendaIsItem(s.kind)
               ? agendaTopicName(s.title, l)
               : agendaName(s.ownerId, this.names(), me, l);
       const by =
-        s.kind === 'topic' && s.ownerId
+        meetingAgendaIsItem(s.kind) && s.ownerId
           ? agendaName(s.ownerId, this.names(), me, l)
           : '';
       const ended = r.state === 'dropped' || r.state === 'cut';

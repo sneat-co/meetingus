@@ -104,6 +104,19 @@ const ms = (iso: string | null | undefined): number | undefined => {
   return Number.isFinite(t) ? t : undefined;
 };
 
+/**
+ * A slot shown as an agenda item: a topic, or any kind this client does not
+ * know (the backend runs any other non-empty kind in plan order), shown by
+ * its title with its own clock, never as the end of the session.
+ */
+export function meetingAgendaIsItem(kind: string): boolean {
+  return kind !== 'opening' && kind !== 'turn' && kind !== 'closing';
+}
+
+/** The step kind a slot shows as (an unknown kind shows as a topic). */
+const stepKind = (kind: string): IMeetingAgendaSlot['kind'] =>
+  meetingAgendaIsItem(kind) ? 'topic' : (kind as IMeetingAgendaSlot['kind']);
+
 const toMs = (now: number | Date): number =>
   typeof now === 'number' ? now : now.getTime();
 
@@ -198,7 +211,7 @@ export function agendaStep(
   const endedEarly = timeline.structuredEndedBy === 'early_end';
   const n = timeline.next;
   const serverNext: Pick<IMeetingAgendaStep, 'next' | 'nextTopic'> =
-    n?.kind === 'topic'
+    n?.kind && meetingAgendaIsItem(n.kind)
       ? { nextTopic: n.title ?? '' }
       : { next: n?.ownerId || undefined };
   const base = {
@@ -230,7 +243,7 @@ export function agendaStep(
       turnStart = ms(s.start) ?? 0;
       return true;
     });
-    const topic = slots.find((s) => s.kind === 'topic' && after(s));
+    const topic = slots.find((s) => meetingAgendaIsItem(s.kind) && after(s));
     if (topic && (ms(topic.start) ?? 0) < turnStart) {
       return { nextTopic: topic.title ?? '' };
     }
@@ -240,7 +253,7 @@ export function agendaStep(
   const topicOf = (
     slot: IMeetingAgendaSlot,
   ): Pick<IMeetingAgendaStep, 'title' | 'presenter'> =>
-    slot.kind === 'topic'
+    meetingAgendaIsItem(slot.kind)
       ? { title: slot.title ?? '', presenter: slot.ownerId || undefined }
       : {};
   const extEnd = ms(timeline.extensionEnd);
@@ -297,7 +310,7 @@ export function agendaStep(
     const cur = slots[timeline.currentIndex];
     return {
       ...base,
-      kind: cur.kind,
+      kind: stepKind(cur.kind),
       index: timeline.currentIndex,
       slotKey: `${cur.id}#${cur.attempt}`,
       speaker: cur.kind === 'turn' ? cur.ownerId : undefined,
@@ -338,7 +351,7 @@ export function agendaStep(
   const provisionalUntil = ms(slot.provisionalUntil);
   return {
     ...base,
-    kind: slot.kind,
+    kind: stepKind(slot.kind),
     index: containing,
     slotKey: `${slot.id}#${slot.attempt}`,
     speaker: slot.kind === 'turn' ? slot.ownerId : undefined,

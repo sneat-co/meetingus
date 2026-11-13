@@ -511,7 +511,11 @@ the timeline's `next` may be a topic (`{slotId, ownerId, kind: 'topic',
 title}`). While one runs, the agenda shows its title and its countdown
 ("Budget · 4:59 left"), the next item ("Next: Hiring"), and in the list each
 item by title with its presenter as a tag. A topic never waits for its
-owner, so it is never "Waiting for …"; `agendaStep` reports it as
+owner, so a topic is never "Waiting for {owner}…" (the room may still wait
+when no queued item fits, `waitingReason: no_fit`, and then says "Waiting
+for the next speaker…"). A slot kind this client does not know runs the
+same way, as an item by its title with its clock, never as the end of the
+session. `agendaStep` reports it as
 `kind: 'topic'` with `title` and `presenter` (never `speaker`), and a next
 topic as `nextTopic` (then `next` is not set). The server's `allowed` flags
 offer `+60 s`, Skip ("Skip Budget") and done, worded for an item ("Done",
@@ -621,28 +625,39 @@ backend's `Disclosure` has `version`, `hash`, `kind` only); a
 `consented_series`); a `failed` recording state; and the answer's echo of
 `wordingId` / `locale`.
 
-**The host's duty when a "no" or a withdrawal is not stored.** The
-components only emit `(answered)` and `(withdrawn)`; the host sends them
-(`room_consent_answer`). The server always accepts a refusal or a
-withdrawal and never rate-limits one, but when it cannot store it, it
-answers HTTP 503 `{"error": "not_persisted", "held": true | false}` with
-`Retry-After` (backend `roomconsent4meetingus`, "Obligations of the
-recording interlock"). Then the host must:
+**The host's duty for a "no" or a withdrawal.** The components only emit
+`(answered)` and `(withdrawn)`; the host sends them (`room_consent_answer`).
+The server always accepts a refusal or a withdrawal and never rate-limits
+one (backend `roomconsent4meetingus`, item 7 and "Obligations of the
+recording interlock"), so the host must make sure it is stored:
 
-- send the **same body** again (same `requestId`, choice, `basedOnSeq` and
-  disclosure) after `Retry-After`, and keep doing so until the server
-  answers that it stored it (`recorded` or `replayed`), in the meeting it
-  was made in, also after a reload or a reconnect (keep the pending body
-  where the page can find it again);
-- treat the person as not agreeing meanwhile: show their "no", never
-  "agreed", and never offer to start recording for them;
-- take `held: false` as the serious case: nothing on the server protects
-  the person then, so only the recording interlock and this client stand
-  between them and a recording they refused.
+- Until the server confirms it stored it (`outcome` `recorded` or
+  `replayed`), send the **same body** again (same `requestId`, `choice`,
+  `basedOnSeq`, `disclosure` and `occurrence`), in the meeting it was made
+  in, also after a reload or a reconnect (keep the pending body where the
+  page can find it again). This covers HTTP 503 `{"error":
+"not_persisted", "held": true | false}` (wait `Retry-After`, the backend's
+  stated duty) and, by the same reasoning, an answer that never arrived
+  (a timeout, a lost response, `service_unavailable` or another 5xx):
+  nothing confirmed the store, and the same body again is safe because a
+  "no" already stored comes back `replayed`.
+- Stop on any other final answer: a `refused` outcome (for example
+  `not_found` or `not_allowed`) or HTTP 400 `invalid_request` will never
+  become `recorded`; show the view it carries.
+- Meanwhile treat the person as not agreeing: show their "no", never
+  "agreed", and never offer to start recording for them.
+- `held: true` means the room's own gate also blocks recording for them
+  until the entry is stored. `held: false` means nothing on the server
+  protects them (the database is down, or no room knows them); until the
+  recording interlock (backend F25, not built yet) exists, only this client
+  stands between them and a recording they refused.
+- When a view carries `mineHeld: true` (a choice made in another meeting
+  could not be stored and its series is unknown), ask the person to
+  confirm their choice here; `mine` already shows it.
 
-A "yes" is different: it is never resent as it was. A refused yes
-(`stale_disclosure`, `state_changed`) stored nothing, and the person answers
-again on the fresh view.
+This client's own rule, not the backend's: a "yes" is not sent again as it
+was. A refused yes (`stale_disclosure`, `state_changed`) stored nothing,
+and the person answers again on the fresh view.
 
 ### Entry outcomes (`MeetingEntryFlow`, `<sneat-meeting-entry-wait>`)
 

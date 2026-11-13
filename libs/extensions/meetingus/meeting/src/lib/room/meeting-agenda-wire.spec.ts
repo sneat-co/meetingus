@@ -635,6 +635,45 @@ describe('the agenda wire mirror against the topic goldens', () => {
     ]);
   });
 
+  it('pending lists turns only: no kind or title there, in any golden', () => {
+    const timelines = [
+      items.view.timeline,
+      (items.skipApplied.view as IMeetingAgendaView).timeline,
+      topics,
+      plain,
+      ...allViews.map(([, v]) => v.timeline),
+    ];
+    for (const tl of timelines) {
+      for (const p of tl.pending) {
+        expect('kind' in p || 'title' in p).toBe(false);
+      }
+    }
+  });
+
+  it('a slot kind this client does not know runs as an item, never as "ended"', () => {
+    const tl = items.view.timeline;
+    const odd = {
+      ...tl,
+      slots: tl.slots.map((s) =>
+        s.id === 'item-budget' ? { ...s, kind: 'break' as never } : s,
+      ),
+      next: {
+        slotId: 'x',
+        ownerId: 'c-u1',
+        kind: 'break' as never,
+        title: 'Tea',
+      },
+    };
+    const step = stepAt(odd);
+    expect(step).toMatchObject({
+      kind: 'topic',
+      title: 'Budget',
+      remainingMs: 299000,
+      nextTopic: 'Tea',
+    });
+    expect(step.next).toBeUndefined();
+  });
+
   it('a topic between turns: the core’s own topic timeline', () => {
     const step = stepAt(topics);
     expect(step).toMatchObject({

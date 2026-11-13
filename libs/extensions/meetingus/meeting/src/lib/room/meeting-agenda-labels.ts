@@ -390,8 +390,11 @@ export function agendaHeadline(i: IAgendaTextInput): string {
       return l.openDiscussion;
     case 'extension':
       return l.extraTime;
-    default:
+    case 'ended':
       return l.ended;
+    default:
+      // A kind this client does not know: an item, never "ended".
+      return agendaTopicName(step.title, l);
   }
 }
 

@@ -190,6 +190,8 @@ describe('agendaHeadline and agendaSummary', () => {
     expect(k('informal')).toBe('Open discussion');
     expect(k('extension')).toBe('Extra time');
     expect(k('ended')).toBe('The session has ended');
+    // A kind this client does not know is an item, never the end.
+    expect(k('break' as never)).toBe('Agenda item');
   });
 
   it('names a running topic by its title, with its time left (backend T1)', () => {
