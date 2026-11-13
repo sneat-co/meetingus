@@ -175,6 +175,11 @@ export interface IMeetingJoinRequest {
 /** How well the call is carried right now; only `poor` is ever shown. */
 export type MeetingConnectionQuality = 'good' | 'poor';
 
+/** How `setCameraOn(true)` is asked for (see `MeetingMediaAdapter.setCameraOn`). */
+export interface IMeetingCameraRequest {
+  readonly awaitOutcome?: boolean;
+}
+
 export interface MeetingMediaAdapter {
   readonly connection: Signal<MeetingConnectionState>;
   readonly participants: Signal<readonly IMeetingMediaParticipant[]>;
@@ -212,7 +217,13 @@ export interface MeetingMediaAdapter {
   /** Releases everything, for good. Safe to call more than once. */
   destroy(): void;
 
-  setCameraOn(on: boolean): void;
+  /**
+   * `request.awaitOutcome` (video required: Turn camera on): the person
+   * waits for this camera, so report only the provider's definitive answer
+   * (sending, or a refusal in `cameraProblem`), not an intermediate state
+   * read while it starts. Without it, as always.
+   */
+  setCameraOn(on: boolean, request?: IMeetingCameraRequest): void;
   setMicOn(on: boolean): void;
   selectDevice(kind: MeetingDeviceKind, id: string): void;
   /**

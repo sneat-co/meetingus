@@ -106,6 +106,21 @@ const STATES: readonly IState[] = [
     absent: ['mic-toggle', 'camera-toggle', 'agenda'],
   },
   {
+    name: 'cut-off-fill',
+    query: 'rec=1&fill=1',
+    steps: [join, press('camera-toggle'), wait(300)],
+    words: [CUT_OFF, 'Turn camera on', 'Call time left 24:10'],
+    inView: [
+      'cut-off',
+      'turn-camera-on',
+      'settings',
+      'exit',
+      'clock',
+      'recording',
+    ],
+    absent: ['mic-toggle', 'camera-toggle', 'agenda'],
+  },
+  {
     name: 'cut-off-permission-lost',
     query: '',
     steps: [join, call('__loseCamera'), wait(300)],

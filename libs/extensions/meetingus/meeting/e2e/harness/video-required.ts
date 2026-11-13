@@ -4,7 +4,8 @@
 // are a painted canvas and a silent tone.
 // Query: kind=one-to-one (default a group call), required=0 (default 1),
 // camera=denied|missing (the camera as the browser has it), rec=1 (the call
-// is being recorded, with "Change my answer").
+// is being recorded, with "Change my answer"), fill=1 (the host gives the
+// room the whole screen: fillScreen).
 // From the page: `__camera(script)` sets the camera as the browser has it;
 // `__loseCamera()` withdraws its permission in the call; `__holdCamera()`
 // makes the next camera start send nothing (it stays starting).
@@ -152,6 +153,7 @@ w.__holdCamera = () => {
         [presentNames]="oneToOne ? ['Maria'] : ['Maria', 'Daniel']"
         [videoRequired]="required"
         [callKind]="kind"
+        [fillScreen]="fill"
         [allowAudioOnly]="oneToOne"
         [recording]="recording"
         [recordingAction]="recording ? 'Change my answer' : ''"
@@ -172,6 +174,7 @@ class VideoRequiredComponent {
   protected readonly oneToOne = oneToOne;
   protected readonly kind: MeetingCallKind = oneToOne ? 'one-to-one' : 'group';
   protected readonly required = q.get('required') !== '0';
+  protected readonly fill = q.get('fill') === '1';
   protected readonly recording =
     q.get('rec') === '1' ? { state: 'recording' as const } : undefined;
   private entries = 0;

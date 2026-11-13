@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import {
+  IMeetingCameraRequest,
   IMeetingFailure,
   IMeetingJoinRequest,
   IMeetingMediaDevices,
@@ -361,8 +362,12 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     this.participantList.set([]);
   }
 
-  setCameraOn(on: boolean): void {
+  /** The request of the latest `setCameraOn` (`awaitOutcome` for Turn camera on). */
+  lastCameraRequest: IMeetingCameraRequest | undefined;
+
+  setCameraOn(on: boolean, request?: IMeetingCameraRequest): void {
     this.mediaCalls.push(`camera:${on}`);
+    this.lastCameraRequest = request;
     if (on) {
       this.camProblem.set(undefined);
       const failure = this.nextCameraFailure;

@@ -9,6 +9,7 @@ import type {
 } from '@daily-co/daily-js';
 import type { IErrorLogger } from '@sneat/core';
 import type {
+  IMeetingCameraRequest,
   IMeetingFailure,
   IMeetingJoinRequest,
   IMeetingMediaDevices,
@@ -96,6 +97,11 @@ export interface DailyRoomAdapterOptions {
   readonly poorConnectionAfterMs?: number;
   /** Hosts a credential may be sent to. Default: `*.daily.co`. */
   readonly roomHost?: RegExp;
+  /**
+   * How long `setCameraOn(true, { awaitOutcome: true })` waits for Daily's
+   * answer before a snapshot is believed again. Default 10000 ms.
+   */
+  readonly cameraSettleMs?: number;
 }
 
 type Wait = {
@@ -213,6 +219,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
    * snapshot still showing the old state is not an answer.
    */
   private cameraAsked = false;
+  private cameraSettleTimer: ReturnType<typeof setTimeout> | undefined;
 
   readonly connection = this.state.asReadonly();
   readonly participants = this.people.asReadonly();
@@ -366,11 +373,22 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     this.afterCall();
   }
 
-  setCameraOn(on: boolean): void {
+  setCameraOn(on: boolean, request?: IMeetingCameraRequest): void {
     const s = this.session;
     if (on) this.camProblem.set(undefined);
-    // Only a camera asked of a live call is waited for.
-    this.cameraAsked = on && !!s && !s.closed;
+    // Only a camera the room waits for (Turn camera on), of a live call:
+    // until Daily answers, or for at most `cameraSettleMs`.
+    this.cameraAsked = on && !!request?.awaitOutcome && !!s && !s.closed;
+    clearTimeout(this.cameraSettleTimer);
+    this.cameraSettleTimer = undefined;
+    if (this.cameraAsked && s) {
+      this.cameraSettleTimer = setTimeout(() => {
+        this.cameraSettleTimer = undefined;
+        if (!this.cameraAsked) return;
+        this.cameraAsked = false;
+        if (this.session === s && !s.closed) this.refresh(s);
+      }, this.options.cameraSettleMs ?? 10000);
+    }
     this.camera.set(on);
     if (!on) this.sending.set(false);
     if (!s || s.closed) return;
@@ -1049,6 +1067,8 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     this.sending.set(false);
     this.camProblem.set(undefined);
     this.cameraAsked = false;
+    clearTimeout(this.cameraSettleTimer);
+    this.cameraSettleTimer = undefined;
     this.mic.set(false);
   }
 

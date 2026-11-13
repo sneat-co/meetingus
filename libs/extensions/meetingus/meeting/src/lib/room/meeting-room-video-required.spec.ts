@@ -197,6 +197,7 @@ describe('MeetingRoomComponent: video required', () => {
       expect(adapter.joinRequests[0]).toMatchObject({
         startCameraOn: false,
         startMicOn: true,
+        selfLabel: 'You',
       });
       await tick(MEETING_CAMERA_ALLOWANCE_MS * 2);
       expect(isCutOff()).toBe(false);
@@ -233,6 +234,7 @@ describe('MeetingRoomComponent: video required', () => {
       expect(adapter.joinRequests[0]).toMatchObject({
         startCameraOn: true,
         startMicOn: true,
+        selfLabel: 'You',
       });
       await tick(MEETING_CAMERA_ALLOWANCE_MS * 3);
       expect(isCutOff()).toBe(false);
@@ -268,6 +270,7 @@ describe('MeetingRoomComponent: video required', () => {
         expect(adapter.joinRequests[0]).toMatchObject({
           startCameraOn: false,
           startMicOn: false,
+          selfLabel: 'You',
         });
         expect(isCutOff()).toBe(true);
         expect(adapter.receiving()).toBe(false);
@@ -296,6 +299,7 @@ describe('MeetingRoomComponent: video required', () => {
       expect(adapter.joinRequests[1]).toMatchObject({
         startCameraOn: false,
         startMicOn: false,
+        selfLabel: 'You',
       });
       expect(isCutOff()).toBe(true);
       expect(adapter.cameraOn()).toBe(false);
@@ -344,8 +348,11 @@ describe('MeetingRoomComponent: video required', () => {
       expect(room().getAttribute('data-state')).toBe('joined');
     });
 
-    it('AC video-required-entry: a host that sets videoRequired but no callKind gets the non-cutting behaviour (nobody is cut off)', async () => {
-      setup((h) => h.callKind.set(undefined));
+    it('AC video-required-entry: a host that sets videoRequired but no callKind gets the non-cutting behaviour (nobody is cut off) and no one-to-one wording', async () => {
+      setup((h) => {
+        h.callKind.set(undefined);
+        h.presentNames.set(['Maria', 'Daniel']);
+      });
       await tick();
       expect(q('[data-testid="video-required-line"]')).toBeNull();
       await inCall();
@@ -353,7 +360,8 @@ describe('MeetingRoomComponent: video required', () => {
       await tick(MEETING_CAMERA_ALLOWANCE_MS * 2);
       expect(isCutOff()).toBe(false);
       expect(adapter.receiving()).toBe(true);
-      expect(q('[data-testid="one-to-one-notice"]')).not.toBeNull();
+      expect(q('[data-testid="one-to-one-notice"]')).toBeNull();
+      expect(room().textContent).not.toContain("can't see you");
     });
 
     it('AC video-required-entry: the admission mismatch never holds a one-to-one call', async () => {
@@ -459,6 +467,7 @@ describe('MeetingRoomComponent: video required', () => {
       expect(adapter.joinRequests[1]).toMatchObject({
         startCameraOn: false,
         startMicOn: false,
+        selfLabel: 'You',
       });
       expect(room().getAttribute('data-state')).toBe('joined');
       expectCutOffScreen();
@@ -470,6 +479,8 @@ describe('MeetingRoomComponent: video required', () => {
       await press('camera-toggle');
       adapter.holdNextCameraStart();
       await press('turn-camera-on');
+      // Only Turn camera on asks the adapter to wait for the outcome.
+      expect(adapter.lastCameraRequest).toEqual({ awaitOutcome: true });
       expect(text('[data-testid="turn-camera-on"]')).toBe(
         'Starting your camera…',
       );
@@ -515,6 +526,7 @@ describe('MeetingRoomComponent: video required', () => {
       expect(adapter.joinRequests[1]).toMatchObject({
         startCameraOn: true,
         startMicOn: false,
+        selfLabel: 'You',
       });
       await press('mic-toggle');
       expect(adapter.micOn()).toBe(true);
@@ -524,6 +536,7 @@ describe('MeetingRoomComponent: video required', () => {
       expect(adapter.joinRequests[2]).toMatchObject({
         startCameraOn: true,
         startMicOn: true,
+        selfLabel: 'You',
       });
       expect(isCutOff()).toBe(false);
     });
@@ -655,6 +668,7 @@ describe('MeetingRoomComponent: video required', () => {
       expect(adapter.joinRequests[0]).toMatchObject({
         startCameraOn: false,
         startMicOn: true,
+        selfLabel: 'You',
       });
       await tick(1000);
       expect(isCutOff()).toBe(false);
@@ -720,6 +734,7 @@ describe('MeetingRoomComponent: video required', () => {
       expect(phone.joinRequests[0]).toMatchObject({
         startCameraOn: false,
         startMicOn: false,
+        selfLabel: 'You',
       });
       expect(isCutOff('phone')).toBe(true);
       expect(phone.receiving()).toBe(false);
@@ -765,6 +780,7 @@ describe('MeetingRoomComponent: video required', () => {
       expect(adapter.joinRequests[1]).toMatchObject({
         startCameraOn: false,
         startMicOn: false,
+        selfLabel: 'You',
       });
       expect(room().getAttribute('data-state')).toBe('joined');
       expect(isCutOff()).toBe(true);

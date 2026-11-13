@@ -354,10 +354,10 @@ seconds.
 A meeting can require cameras on. Two inputs, both new; with neither set
 the room behaves exactly as before:
 
-| Input           | Meaning                                                                                                                                                                                                                        |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `videoRequired` | `true`: the meeting requires video. Default `false` (no host passes it yet).                                                                                                                                                   |
-| `callKind`      | `'group'` or `'one-to-one'`: the kind the host marks, never the number of people present. No default: a call of unknown kind gets the one-to-one (non-cutting) behaviour, with a dev-mode warning when `videoRequired` is set. |
+| Input           | Meaning                                                                                                                                                                                                                                                                 |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `videoRequired` | `true`: the meeting requires video. Default `false` (no host passes it yet).                                                                                                                                                                                            |
+| `callKind`      | `'group'` or `'one-to-one'`: the kind the host marks, never the number of people present. No default: a call of unknown kind cuts nobody off and shows neither the group joining notice nor the one-to-one notice, with a dev-mode warning when `videoRequired` is set. |
 
 The input is what the screens before entry show; the server's admission
 decision is the call's value: give it as `IMeetingRoomEntry.videoRequired`
@@ -435,10 +435,13 @@ unsubscribes every remote track, and anyone who joins later, with
 `updateParticipants({'*': {setSubscribedTracks: false}})` and
 `setSubscribeToTracksAutomatically(false)`, and subscribes again on `true`), `cameraSending` (pictures
 are going out; left out, `cameraOn` counts as sending) and `cameraProblem`
-(why the camera stopped or would not start, cleared by `setCameraOn(true)`;
-Daily waits for its definitive answer, a camera-error or a live track,
-and does not read a camera still being re-acquired as blocked)
-are optional members; a room with `videoRequired` needs an adapter with
+(why the camera stopped or would not start, cleared by `setCameraOn(true)`)
+are optional members. Turn camera on calls `setCameraOn(true, {
+awaitOutcome: true })`: the adapter reports only the definitive answer.
+Daily then waits for a camera-error or a live track, not reading a camera
+still being re-acquired as blocked, for at most `cameraSettleMs` (option,
+default 10 s); every other `setCameraOn` (and so every room with the option
+off) behaves as before. A room with `videoRequired` needs an adapter with
 `setReceiving` and without `drawsOwnControls` (a provider's own controls
 could unmute a cut-off device). `DailyRoomAdapter` and
 `FakeMeetingMediaAdapter` have all three (the fake also scripts

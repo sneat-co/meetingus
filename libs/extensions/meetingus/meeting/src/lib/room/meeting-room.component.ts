@@ -704,7 +704,11 @@ export class MeetingRoomComponent {
    * that does not draw its own controls.
    */
   readonly videoRequired = input(false);
-  /** The kind of call the host marks (not the headcount). Default `group`. */
+  /**
+   * The kind of call the host marks (not the headcount). No default: only
+   * `group` cuts anyone off and only `one-to-one` shows the one-to-one
+   * notice; a call of unknown kind gets neither.
+   */
   readonly callKind = input<MeetingCallKind | undefined>(undefined);
 
   /** The person is in the room. */
@@ -1169,7 +1173,7 @@ export class MeetingRoomComponent {
   protected readonly oneToOneShown = computed(
     () =>
       this.entryRequired() &&
-      !this.groupCall() &&
+      this.callKind() === 'one-to-one' &&
       this.watchingCamera() &&
       (this.cameraTestFailed() || this.cameraStart() !== 'idle'),
   );
@@ -2360,7 +2364,7 @@ export class MeetingRoomComponent {
       () => this.cameraStartFailed(undefined),
       MEETING_CAMERA_START_TIMEOUT_MS,
     );
-    this.adapter().setCameraOn(true);
+    this.adapter().setCameraOn(true, { awaitOutcome: true });
   }
 
   private cameraStartFailed(failure: IMeetingFailure | undefined): void {

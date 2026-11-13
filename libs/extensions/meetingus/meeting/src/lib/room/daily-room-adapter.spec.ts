@@ -867,7 +867,7 @@ describe('DailyRoomAdapter', () => {
       expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
       // The permission came back; the press; Daily is still acquiring.
       daily.holdCameraAcquire = true;
-      a.setCameraOn(true);
+      a.setCameraOn(true, { awaitOutcome: true });
       expect(a.cameraProblem()).toBeUndefined();
       // Others talk: every refresh reads the old snapshot (still blocked).
       daily.call.speak('r1');
@@ -887,10 +887,43 @@ describe('DailyRoomAdapter', () => {
       daily.call.loseCamera('byPermissions');
       await flush();
       daily.camera = 'denied';
-      a.setCameraOn(true);
+      a.setCameraOn(true, { awaitOutcome: true });
       await flush();
       expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
       expect(a.cameraOn()).toBe(false);
+    });
+
+    it('video required (M2): an ordinary setCameraOn(true), without awaitOutcome, reads the snapshot as before (rooms with the option off are unchanged)', async () => {
+      daily.waiting = [{ session_id: 'r1', user_id: 'r1', user_name: 'R' }];
+      const a = make();
+      await joined(a);
+      daily.call.loseCamera('byPermissions');
+      await flush();
+      daily.holdCameraAcquire = true;
+      a.setCameraOn(true);
+      daily.call.speak('r1');
+      await flush();
+      expect(a.cameraOn()).toBe(false);
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+    });
+
+    it('video required (M2): the wait for the camera has its own limit (cameraSettleMs): past it, the snapshot is believed again', async () => {
+      daily.waiting = [{ session_id: 'r1', user_id: 'r1', user_name: 'R' }];
+      const a = make({ cameraSettleMs: 40 });
+      await joined(a);
+      daily.call.loseCamera('byPermissions');
+      await flush();
+      daily.holdCameraAcquire = true;
+      a.setCameraOn(true, { awaitOutcome: true });
+      daily.call.speak('r1');
+      await flush();
+      expect(a.cameraOn()).toBe(true);
+      expect(a.cameraProblem()).toBeUndefined();
+      // Daily never answers: past the limit the old state stands.
+      await new Promise((r) => setTimeout(r, 60));
+      await flush();
+      expect(a.cameraOn()).toBe(false);
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
     });
 
     it('video required: setReceiving(false) unsubscribes from every remote track (and new ones), true subscribes again', async () => {
