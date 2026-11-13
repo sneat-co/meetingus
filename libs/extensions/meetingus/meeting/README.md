@@ -64,7 +64,8 @@ providers: [
   (entered)="..." (exited)="..." (cancelled)="..." (failed)="..." (back)="router.navigate(...)"
 >
   <div class="agenda">side content (never remounts the media)</div>
-  <p roomPrejoin>consent line shown in the invitation</p>
+  <p roomPrejoin>a line shown in the invitation, under its buttons</p>
+  <sneat-meeting-consent roomConsent ... />  <!-- a question that must outlive Join -->
 </sneat-meeting-room>
 ```
 
@@ -99,9 +100,10 @@ changes size (a header above it that loads later). On wide screens the stage
 is never wider than 16:9 of that height and is centred, and the status line,
 the controls and the people line up with its edges. The status line keeps its
 place while joining, so the controls do not move when the call connects.
-Settings opens upward over the bottom of the stage on wide screens, its
-pickers side by side in equal columns, and as an inline panel under the
-controls on phones, the pickers stacked; in the tab order it comes right
+Settings opens upward over the bottom of the stage on wide screens, as wide
+as the call's column, its pickers side by side while each keeps 240 px
+(`repeat(auto-fit, minmax(240px, 1fr))`, so a device name is never cut), and
+as an inline panel under the controls on phones, the pickers stacked; in the tab order it comes right
 after Settings, before Exit. Escape or a tap outside closes it and Escape
 gives the keyboard back to Settings. Settings that is open has an accent
 ring, distinct from the filled "off" of Mute and Stop video. When the people
@@ -183,8 +185,12 @@ camera did not start."). The picture stays up while the entry is asked for
 camera blocked, "Join without camera" (the audio-only path) becomes the
 primary button, with Join kept for once the person allows it. When it finds
 no camera, or the camera never started, a plain Join cannot work: the card
-offers "Join without camera" and "Check camera again" (or "Try again" after
-the timeout). With `allowAudioOnly` `false` Join stays the primary button.
+offers "Join without camera" and "Check camera again". When the camera did
+not start in time it may still start: "Join without camera" leads, Join stays
+as the second way on, and the check button says "Check camera again". While
+the entry is asked for, the pressed button stays busy with its own words
+(never a dead "Join without camera"). With `allowAudioOnly` `false` Join
+stays the primary button.
 
 Adapter rules: do not touch `window`, devices or the network before `join`
 (the room creates a factory adapter only in the browser, after its first
@@ -210,6 +216,109 @@ signal of `'good' | 'poor'`; report `poor` only once it has lasted a few
 seconds.
 `FakeMeetingMediaAdapter` for tests and demos is in
 `@sneat/ext-meeting/testing`; it never keeps a credential.
+
+## A structured session around the room
+
+Three pieces sit around `<sneat-meeting-room>` for a structured session. Each
+one only shows what the server says and sends back what the person pressed:
+none of them computes order or durations, and none of them uses `TimerService`.
+Every word comes from a label set (`MEETING_*_LABELS_EN`, `_DE`, `_RU`; a set
+of your own must be complete: there is no silent English fallback).
+
+### Composition
+
+```html
+<sneat-meeting-room ... [recording]="consentRecording()">
+  <!-- 1. the side column: the agenda first, so its summary stays in view on phones -->
+  <sneat-meeting-agenda [timeline]="timeline" [labels]="agendaLabels" [me]="myId" [names]="aliases" [clockOffsetMs]="offset" (action)="adjust($event)" />
+  <sneat-meeting-recording-status [state]="consent" [labels]="consentLabels" (changeAnswer)="changing.set(true)" (startRecording)="..." (stopRecording)="..." />
+  <!-- 2. the question that outlives Join -->
+  <sneat-meeting-consent roomConsent [state]="consent" [labels]="consentLabels" [context]="{ groupName, moderators, operator, paid, privacyEmail }" [(changing)]="changing" (answered)="answer($event)" (withdrawn)="withdraw($event)" (privacy)="openPrivacyNotice()" />
+  <!-- 3. under the busy Join while the entry waits to ask again -->
+  <sneat-meeting-entry-wait roomPrejoin [state]="entry.state()" [labels]="entryLabels" />
+</sneat-meeting-room>
+```
+
+| Slot           | Wide (the room is 900 px or more)                                                                                                                                    | Phones                                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| default (side) | a column beside the video, up to 420 px                                                                                                                              | under the people; the stage leaves the first 64 px of it in view (`--smr-aside-peek`) |
+| `roomConsent`  | a section of the invitation before the call; in the call it takes the stage, which grows to fit it (the video stays mounted behind) and gets the keyboard on joining | the same; the page scrolls, never a box inside a box                                  |
+| `roomPrejoin`  | under the invitation's buttons                                                                                                                                       | the same                                                                              |
+
+The agenda draws itself as a panel beside the video and as a sheet under the
+controls on phones, with the one-line summary ("Maria's turn · 1:45 left")
+always shown and the list folded behind it. `plain` takes its border and fill
+away for a host that already gives it a card. Nothing inside it is a card.
+
+### Agenda (`<sneat-meeting-agenda>`)
+
+Give it every `room_agenda` response. An older `timelineVersion` (a late
+answer to an earlier poll) is ignored. `meetingClockOffset(timeline,
+receivedAt)` gives the clock offset. Between polls the pure `agendaStep(timeline, now,
+offsetMs, me)` reads the server's projection: the current step, time left,
+who is next, paused (frozen at `effectiveNow`), waiting, the opening and
+closing, open discussion, extra time, ended, and an open end-early vote with
+counts only. Across a boundary the server has not confirmed yet, it names
+the next speaker only when `expected` shows them connected; otherwise it
+says "Waiting for {name}…". It never backdates a turn.
+
+The countdown ticks once a second in tabular figures, so nothing moves. The
+live region speaks only at a turn change, at pause and resume, when a vote
+opens or ends, and to the current speaker at one minute and at ten seconds
+left. The buttons (+60 s, I'm done, Skip, Pause / Resume, Propose to end
+early, and End early / Continue in a vote) appear only where the timeline's
+`allowed` flags say so. Without flags none of them shows. A press emits
+`(action)` with the timeline version and the slot or the vote it answers,
+and the button stays busy until a newer timeline arrives.
+
+### Recording consent (`<sneat-meeting-consent>`, `<sneat-meeting-recording-status>`)
+
+`IMeetingConsentState` is `{ request?, mine?, recording, notAgreed?,
+canControlRecording? }`. While `mine` is `needed` the prompt shows: a title,
+the asker, the points of the disclosure, and the choices, none of them
+selected. For a series request the choices are "Yes, record all calls", "Only this call"
+and "No". For a single-call request they are "Yes, record this call" and "No".
+Joining does not dismiss it and Escape does not answer it. It is a labelled dialog
+region, not a modal; it takes the keyboard only when nothing else has it or
+when the person asked to change an answer, and gives it back when it goes.
+`(answered)` and `(withdrawn)` carry the request's disclosure (version, hash,
+kind) exactly as it came. The status component says, with counts only: "Waiting for
+everyone to agree", "This call is not being recorded.", "This call is being
+recorded. Everyone here agreed.", or "Recording stopped: not everyone in the
+call has agreed.". It also offers "Change my answer", and Start / Stop only
+when `canControlRecording` is set.
+
+One source of truth: pass `meetingConsentRecording(state, labels)` as the
+room's `[recording]`. The pill shows only while capture is starting, on or
+stopping; while the room asks or waits it is neutral, not red. The live
+region says the status sentence once (`IMeetingRecording.spoken`).
+`MEETING_CONSENT_LABELS_EN` is the draft v1 wording, marked with
+`draftNotice`. Set `draftNotice: ''` once the wording is approved.
+
+### Entry outcomes (`MeetingEntryFlow`, `<sneat-meeting-entry-wait>`)
+
+```ts
+entry = new MeetingEntryFlow({ send: (body, signal) => api.roomEnter(body, signal), labels: MEETING_ENTRY_LABELS_EN, maxDevices: 2, policyText: (reason) => myWords[reason] });
+// <sneat-meeting-room [requestEntry]="entry.request" [entryTimeoutMs]="entry.entryTimeoutMs"
+//   [opensAt]="entry.opensAt() ?? opensAt">
+```
+
+The pure `entryFlow(state, event)` turns `room_enter` outcomes into what the
+room shows:
+
+- `checking_devices` and `rate_limited` wait for `retryAfter` and ask again
+  with a new request id ("Checking your other devices… retrying in 4 s"),
+  while Join stays busy. Cancel stops them.
+- `in_progress` asks again with the same id.
+- `opens_later` gives the room its opening time, and the room shows its
+  countdown instead of a failure.
+- `too_many_devices` says "You're connected on two devices. Leave one to join
+  here."
+- Service refusals say "We couldn't check your entry." with the room's Try
+  again.
+- Policy refusals use the host's own sentence.
+
+The credential goes straight to the room and is never part of `state()`.
 
 This library was generated with [Nx](https://nx.dev).
 

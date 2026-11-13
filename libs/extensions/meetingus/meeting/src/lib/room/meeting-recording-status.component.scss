@@ -1,0 +1,68 @@
+/* Plain lines (no card): it sits on the page next to the agenda. */
+:host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  color: var(--smr-text, inherit);
+}
+:host([hidden]) {
+  display: none;
+}
+p {
+  margin: 0;
+  line-height: 1.45;
+}
+.status {
+  flex: 1 1 100%;
+  font-weight: 600;
+}
+.mine,
+.note {
+  flex: 1 1 auto;
+  font-size: 0.875rem;
+}
+.note {
+  flex-basis: 100%;
+  opacity: 0.8;
+}
+.link {
+  margin-inline-start: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--smr-accent, LinkText);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid
+    var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
+  border-radius: var(--smr-radius, 12px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.stop {
+  border-color: var(--smr-danger-fg, #c5221f);
+  color: var(--smr-danger-fg, #c5221f);
+}
+.control:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+button:focus-visible {
+  outline: 3px solid var(--smr-accent, Highlight);
+  outline-offset: 2px;
+}
+sneat-meeting-spinner {
+  --sms-size: 14px;
+}

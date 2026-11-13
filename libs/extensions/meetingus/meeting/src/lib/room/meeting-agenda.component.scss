@@ -1,0 +1,122 @@
+/* Sheet (phones, or outside a wide room): the summary line and, when
+   opened, the list. Panel: the current step in full and the list. */
+:host {
+  --sma-sheet: flex;
+  --sma-panel: none;
+  --sma-list: none;
+  --sma-pad-b: 14px;
+  --sma-pad-i: 16px;
+  display: block;
+  box-sizing: border-box;
+  padding: var(--sma-pad-b) var(--sma-pad-i);
+  border: 1px solid
+    var(--smr-line, color-mix(in srgb, currentColor 25%, transparent));
+  border-radius: var(--smr-radius, 12px);
+  background: var(--smr-surface, Canvas);
+  color: var(--smr-text, inherit);
+}
+:host([data-open]) {
+  --sma-list: block;
+}
+:host([data-layout='panel']) {
+  --sma-sheet: none;
+  --sma-panel: flex;
+  --sma-list: block;
+}
+@container sneat-meeting-room (min-width: 900px) {
+  :host([data-layout='auto']) {
+    --sma-sheet: none;
+    --sma-panel: flex;
+    --sma-list: block;
+  }
+}
+@media (min-width: 900px) {
+  :host([data-layout='auto']:not([data-in-room])) {
+    --sma-sheet: none;
+    --sma-panel: flex;
+    --sma-list: block;
+  }
+}
+:host([data-plain]) {
+  --sma-pad-b: 0px;
+  --sma-pad-i: 0px;
+  border: 0;
+  background: none;
+}
+section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+sneat-meeting-agenda-list {
+  display: var(--sma-list);
+}
+p,
+h2 {
+  margin: 0;
+  line-height: 1.4;
+}
+.top {
+  display: var(--sma-panel);
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.8125rem;
+}
+h2 {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+.master {
+  opacity: 0.75;
+  text-align: end;
+}
+.acts {
+  display: flex;
+  gap: 8px;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+}
+.acts button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 1px solid
+    var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
+  border-radius: var(--smr-radius, 12px);
+  background: none;
+  color: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.propose {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--smr-accent, LinkText);
+  font-weight: 600;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid var(--smr-accent, Highlight);
+  outline-offset: 2px;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

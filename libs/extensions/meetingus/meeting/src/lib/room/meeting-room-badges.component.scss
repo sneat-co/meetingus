@@ -21,6 +21,15 @@
   background: var(--smr-danger, #c5221f);
   color: var(--smr-danger-contrast, #fff);
 }
+/* Red is kept for capture: asking and waiting are neutral, the dot hollow. */
+.rec:is([data-state='asking'], [data-state='waiting']) {
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+}
+.rec:is([data-state='asking'], [data-state='waiting']) .dot {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
 .dot {
   width: 8px;
   height: 8px;

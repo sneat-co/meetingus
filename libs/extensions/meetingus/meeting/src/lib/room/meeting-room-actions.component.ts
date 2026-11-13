@@ -4,6 +4,7 @@ import {
   input,
   output,
 } from '@angular/core';
+import { MeetingSpinnerComponent } from './meeting-spinner.component';
 
 /** One button of the invitation or the ended notice; internal to the room. */
 export interface IMeetingRoomButton {
@@ -19,6 +20,7 @@ export interface IMeetingRoomButton {
 
 /** The row of buttons outside the call (Join, Try again, Back…); internal to the room. */
 @Component({
+  imports: [MeetingSpinnerComponent],
   selector: 'sneat-meeting-room-actions',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -34,7 +36,7 @@ export interface IMeetingRoomButton {
         (click)="pressed.emit(b.kind)"
       >
         @if (b.busy) {
-          <span class="spinner" aria-hidden="true"></span>
+          <sneat-meeting-spinner />
         }
         {{ b.label }}
       </button>

@@ -9,7 +9,7 @@
   );
   display: block;
   min-width: 0;
-  container-type: inline-size;
+  container: sneat-meeting-room / inline-size;
   color: var(--smr-text, currentColor);
 }
 .sprite,
@@ -38,6 +38,7 @@
 }
 .room,
 .main,
+.aside,
 .ended {
   display: flex;
   flex-direction: column;
@@ -81,7 +82,7 @@
 :host([data-view='call']) .stage {
   aspect-ratio: 16 / 10;
   min-height: 220px;
-  max-height: var(--smr-cap);
+  max-height: calc(var(--smr-cap) - var(--smr-peek, 0px));
 }
 /* Never wider than 16:9 of that height, centred; the status, controls and
    people line up with the video's edges. */
@@ -114,7 +115,7 @@
 }
 sneat-meeting-room-badges {
   position: absolute;
-  z-index: 1;
+  z-index: 3;
   inset: 10px 10px auto;
 }
 .overlay {
@@ -182,34 +183,32 @@ p {
 .notice .icon {
   stroke: var(--smr-danger-fg, #c5221f);
 }
-.spinner {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-top-color: currentColor;
-  border-radius: 50%;
-  animation: smr-spin 0.9s linear infinite;
-}
-.spinner.big {
-  width: 32px;
-  height: 32px;
-}
-@keyframes smr-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 @container (max-width: 600px) {
   /* Phones: a tall stage that still leaves the controls in view. */
   :host([data-view='call']) .stage {
     aspect-ratio: auto;
-    height: min(var(--smr-cap), 135cqi);
+    height: min(calc(var(--smr-cap) - var(--smr-peek, 0px)), 135cqi);
     min-height: 0;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation-duration: 3s;
+/* Side content under the call (phones): its first line stays in view too.
+   (Projected content is reached with ::ng-deep, as the media is.) */
+@container (max-width: 899px) {
+  :host ::ng-deep .room:has(> .aside > *) {
+    --smr-peek: var(--smr-aside-peek, 64px);
   }
+}
+/* The consent prompt (it draws itself): a section of the invitation before
+   the call; in the call it takes the stage, which grows to fit it while the
+   video stays mounted behind. Never a scroll inside a scroll. */
+.consent {
+  position: relative;
+  z-index: 2;
+}
+:host(:not([data-view='invite']))
+  ::ng-deep
+  .stage:has(> .consent > :not([hidden])) {
+  aspect-ratio: auto;
+  height: auto;
+  max-height: none;
 }

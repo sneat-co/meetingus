@@ -1,0 +1,461 @@
+import { signal } from '@angular/core';
+import { MeetingEntryError } from './meeting-media-adapter';
+import type { IMeetingRoomEntry } from './meeting-room.component';
+import { formatMeetingTime, IMeetingTimeFormat } from './meeting-room-view';
+
+/**
+ * Turns the server's room entry outcomes (`room_enter`) into what the room
+ * shows, so a host writes no state machine of its own: a pure reducer
+ * (`entryFlow`) and a small driver (`MeetingEntryFlow`) whose `request` is
+ * the room's `[requestEntry]`. Retry-class refusals (`checking_devices`,
+ * `rate_limited`) wait their `retryAfter` and ask again by themselves while
+ * Join stays busy and the room's Cancel stops them.
+ */
+
+/** The `room_enter` response body (`api4meetingus.RoomEnterResponse`). */
+export interface IMeetingRoomEnterResponse {
+  readonly outcome: 'admitted' | 'refused' | 'in_progress' | 'already_issued';
+  readonly attempt?: string;
+  readonly admission?: string;
+  readonly reason?: string;
+  readonly class?: 'policy' | 'service' | 'retry';
+  /** Only in an `admitted` body; handed to the adapter and never kept. */
+  readonly token?: string;
+  readonly roomURL?: string;
+  readonly tokenExpiresAt?: string;
+  readonly opensAt?: string;
+  readonly startsAt?: string;
+  readonly closesAt?: string;
+  /** Whole seconds, for a retry-class refusal (also the `Retry-After` header). */
+  readonly retryAfter?: number;
+}
+
+/** A response as the reducer sees it: never the token. */
+export type MeetingEntryOutcome = Omit<IMeetingRoomEnterResponse, 'token'>;
+
+export type MeetingEntryWaitReason =
+  | 'checking_devices'
+  | 'rate_limited'
+  /** The same request is still being processed: ask again shortly. */
+  | 'in_progress';
+
+export type MeetingEntryFlowState =
+  | { readonly step: 'idle' }
+  | {
+      readonly step: 'requesting';
+      readonly since: number;
+      readonly tries: number;
+      /** Ask with a new request id (the previous one is spent). */
+      readonly fresh: boolean;
+    }
+  | {
+      readonly step: 'waiting';
+      readonly reason: MeetingEntryWaitReason;
+      readonly retryAt: number;
+      readonly since: number;
+      readonly tries: number;
+    }
+  | { readonly step: 'opens-later'; readonly opensAt?: string }
+  | { readonly step: 'admitted' }
+  | {
+      readonly step: 'refused';
+      /**
+       * `too-many-devices`: every device slot is in use; `expired`: the
+       * entry lapsed on the way (the room asks again once); `service`: the
+       * server could not decide; `policy`: a definite no, in the host's words.
+       */
+      readonly kind: 'too-many-devices' | 'expired' | 'service' | 'policy';
+      readonly reason: string;
+    }
+  | { readonly step: 'cancelled' };
+
+export type MeetingEntryFlowEvent =
+  | { readonly type: 'press'; readonly at: number }
+  | {
+      readonly type: 'response';
+      readonly at: number;
+      readonly response: MeetingEntryOutcome;
+    }
+  /** The call itself failed (network, HTTP 5xx). */
+  | { readonly type: 'failed'; readonly at: number }
+  /** A wait is over: ask again. */
+  | { readonly type: 'due'; readonly at: number }
+  | { readonly type: 'cancel' };
+
+export interface IMeetingEntryFlowLimits {
+  /** Longest the flow keeps retrying before it says it could not check. Default 120 s. */
+  readonly maxWaitMs?: number;
+}
+
+const EXPIRED = ['admission_expired', 'decision_expired', 'token_too_short'];
+const RETRY: readonly MeetingEntryWaitReason[] = [
+  'checking_devices',
+  'rate_limited',
+];
+
+/** The next state of the entry for one event. Pure. */
+export function entryFlow(
+  state: MeetingEntryFlowState,
+  event: MeetingEntryFlowEvent,
+  limits: IMeetingEntryFlowLimits = {},
+): MeetingEntryFlowState {
+  const maxWait = limits.maxWaitMs ?? 120000;
+  switch (event.type) {
+    case 'press':
+      return { step: 'requesting', since: event.at, tries: 1, fresh: true };
+    case 'cancel':
+      return state.step === 'requesting' || state.step === 'waiting'
+        ? { step: 'cancelled' }
+        : state;
+    case 'failed':
+      return state.step === 'requesting'
+        ? { step: 'refused', kind: 'service', reason: 'network' }
+        : state;
+    case 'due':
+      return state.step === 'waiting'
+        ? {
+            step: 'requesting',
+            since: state.since,
+            tries: state.tries + 1,
+            fresh: state.reason !== 'in_progress',
+          }
+        : state;
+    default:
+      break;
+  }
+  if (state.step !== 'requesting') return state;
+  const r = event.response;
+  const wait = (reason: MeetingEntryWaitReason, ms: number) =>
+    event.at + ms - state.since > maxWait
+      ? ({ step: 'refused', kind: 'service', reason: 'gave_up' } as const)
+      : ({
+          step: 'waiting',
+          reason,
+          retryAt: event.at + ms,
+          since: state.since,
+          tries: state.tries,
+        } as const);
+  switch (r.outcome) {
+    case 'admitted':
+      return { step: 'admitted' };
+    case 'in_progress':
+      return wait('in_progress', 1000);
+    case 'already_issued':
+      // That request was answered already; the credential is not sent twice.
+      return {
+        step: 'requesting',
+        since: state.since,
+        tries: state.tries + 1,
+        fresh: true,
+      };
+    default:
+      break;
+  }
+  const reason = r.reason ?? '';
+  if (r.class === 'retry' || RETRY.includes(reason as MeetingEntryWaitReason)) {
+    const seconds = Math.max(1, Math.ceil(r.retryAfter ?? 2));
+    return wait(
+      reason === 'rate_limited' ? 'rate_limited' : 'checking_devices',
+      seconds * 1000,
+    );
+  }
+  if (reason === 'opens_later')
+    return { step: 'opens-later', opensAt: r.opensAt };
+  if (reason === 'too_many_devices') {
+    return { step: 'refused', kind: 'too-many-devices', reason };
+  }
+  if (EXPIRED.includes(reason))
+    return { step: 'refused', kind: 'expired', reason };
+  return {
+    step: 'refused',
+    kind: r.class === 'policy' ? 'policy' : 'service',
+    reason: reason || 'unknown',
+  };
+}
+
+/** Every word of the entry outcomes; a COMPLETE set per language. */
+export interface IMeetingEntryLabels {
+  lang: string;
+  /** Under the busy Join while the room checks the person's other devices. */
+  checkingDevices: string;
+  /** Under the busy Join while the room's request budget refills. */
+  roomBusy: string;
+  /** "retrying in 4 s" (not announced; it ticks). */
+  retryingIn: (seconds: number) => string;
+  /** "You're connected on two devices. Leave one to join here." */
+  tooManyDevices: (maxDevices?: number) => string;
+  /** The server could not decide. The room's "Try again" button follows it. */
+  serviceRefused: string;
+  /** "This session opens at 18:55." */
+  opensAt: (time: string) => string;
+  ended: string;
+  moved: string;
+  cancelled: string;
+  notFound: string;
+}
+
+const EN_COUNT = ['', 'one', 'two', 'three', 'four'];
+export const MEETING_ENTRY_LABELS_EN: IMeetingEntryLabels = {
+  lang: 'en',
+  checkingDevices: 'Checking your other devices…',
+  roomBusy: 'Lots of people are joining…',
+  retryingIn: (n) => `retrying in ${n} s`,
+  tooManyDevices: (n) =>
+    !n || n < 2
+      ? "You're connected on another device. Leave it to join here."
+      : `You're connected on ${EN_COUNT[n] ?? n} devices. Leave one to join here.`,
+  serviceRefused: "We couldn't check your entry.",
+  opensAt: (t) => `This session opens at ${t}.`,
+  ended: 'This session has ended.',
+  moved: 'This session has moved. Check its new time.',
+  cancelled: 'This session was cancelled.',
+  notFound: "You're not on the list for this session.",
+};
+
+const DE_COUNT = ['', 'einem', 'zwei', 'drei', 'vier'];
+export const MEETING_ENTRY_LABELS_DE: IMeetingEntryLabels = {
+  lang: 'de',
+  checkingDevices: 'Deine anderen Geräte werden geprüft…',
+  roomBusy: 'Gerade treten viele bei…',
+  retryingIn: (n) => `neuer Versuch in ${n} s`,
+  tooManyDevices: (n) =>
+    !n || n < 2
+      ? 'Du bist auf einem anderen Gerät verbunden. Verlasse es, um hier beizutreten.'
+      : `Du bist mit ${DE_COUNT[n] ?? n} Geräten verbunden. Verlasse eines, um hier beizutreten.`,
+  serviceRefused: 'Wir konnten deinen Zugang nicht prüfen.',
+  opensAt: (t) => `Diese Sitzung öffnet um ${t}.`,
+  ended: 'Diese Sitzung ist beendet.',
+  moved: 'Diese Sitzung wurde verschoben. Sieh dir die neue Zeit an.',
+  cancelled: 'Diese Sitzung wurde abgesagt.',
+  notFound: 'Du stehst nicht auf der Liste dieser Sitzung.',
+};
+
+const RU_COUNT = ['', 'одного', 'двух', 'трёх', 'четырёх'];
+export const MEETING_ENTRY_LABELS_RU: IMeetingEntryLabels = {
+  lang: 'ru',
+  checkingDevices: 'Проверяем ваши другие устройства…',
+  roomBusy: 'Сейчас входит много людей…',
+  retryingIn: (n) => `повтор через ${n} с`,
+  tooManyDevices: (n) =>
+    !n || n < 2
+      ? 'Вы подключены с другого устройства. Выйдите с него, чтобы войти здесь.'
+      : `Вы подключены с ${RU_COUNT[n] ?? n} устройств. Выйдите с одного, чтобы войти здесь.`,
+  serviceRefused: 'Не удалось проверить ваш вход.',
+  opensAt: (t) => `Встреча откроется в ${t}.`,
+  ended: 'Встреча закончилась.',
+  moved: 'Встречу перенесли. Посмотрите новое время.',
+  cancelled: 'Встречу отменили.',
+  notFound: 'Вас нет в списке участников этой встречи.',
+};
+
+/** The words for a refusal: the host's own for its policy reasons, else the set's. */
+export function entryRefusalText(
+  state: Extract<MeetingEntryFlowState, { step: 'refused' }>,
+  l: IMeetingEntryLabels,
+  opts: {
+    maxDevices?: number;
+    policyText?: (reason: string) => string | undefined;
+  } = {},
+): string {
+  switch (state.kind) {
+    case 'too-many-devices':
+      return l.tooManyDevices(opts.maxDevices);
+    case 'service':
+    case 'expired':
+      return l.serviceRefused;
+    default: {
+      const own = opts.policyText?.(state.reason);
+      if (own) return own;
+      switch (state.reason) {
+        case 'ended':
+          return l.ended;
+        case 'moved':
+          return l.moved;
+        case 'cancelled':
+          return l.cancelled;
+        case 'not_found':
+        case 'role_refused':
+          return l.notFound;
+        default:
+          return '';
+      }
+    }
+  }
+}
+
+/** The line under the busy Join while the flow waits, or '' (not announced). */
+export function entryWaitText(
+  state: MeetingEntryFlowState,
+  now: number,
+  l: IMeetingEntryLabels,
+): { reason: string; countdown: string } {
+  if (state.step !== 'waiting' || state.reason === 'in_progress') {
+    return { reason: '', countdown: '' };
+  }
+  const seconds = Math.max(1, Math.ceil((state.retryAt - now) / 1000));
+  return {
+    reason: state.reason === 'rate_limited' ? l.roomBusy : l.checkingDevices,
+    countdown: l.retryingIn(seconds),
+  };
+}
+
+export interface IMeetingEntryFlowOptions extends IMeetingEntryFlowLimits {
+  /** Calls `room_enter` once. Map an HTTP 429 to `{ outcome: 'refused', reason: 'rate_limited', class: 'retry', retryAfter }`. */
+  readonly send: (
+    body: { requestID: string; role: 'participant' },
+    signal: AbortSignal,
+  ) => Promise<IMeetingRoomEnterResponse>;
+  readonly labels: IMeetingEntryLabels;
+  /** Plain sentences for the product's own policy reasons (`not_booked`…). */
+  readonly policyText?: (reason: string) => string | undefined;
+  /** The person's device limit, for "connected on two devices". */
+  readonly maxDevices?: number;
+  readonly time?: IMeetingTimeFormat;
+  readonly clock?: () => number;
+  /** 16..64 URL-safe characters; default: random. */
+  readonly newRequestId?: () => string;
+}
+
+function randomRequestId(): string {
+  const bytes = new Uint8Array(18);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error('aborted'));
+    const timer = setTimeout(resolve, Math.max(0, ms));
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        reject(new Error('aborted'));
+      },
+      { once: true },
+    );
+  });
+}
+
+/**
+ * Drives one person's entry: give `request` to the room as
+ * `[requestEntry]`, `opensAt()` as `[opensAt]` (merged with your own), and
+ * `entryTimeoutMs` as `[entryTimeoutMs]` (the waits may take longer than the
+ * room's 20 s default). Show `state()` under the busy Join with
+ * `<sneat-meeting-entry-wait>`. The credential goes straight to the room and
+ * is never part of `state()`.
+ */
+export class MeetingEntryFlow {
+  readonly state = signal<MeetingEntryFlowState>({ step: 'idle' });
+  /** Set when the server said the room opens later. */
+  readonly opensAt = signal<string | undefined>(undefined);
+  readonly entryTimeoutMs: number;
+
+  constructor(private readonly options: IMeetingEntryFlowOptions) {
+    this.entryTimeoutMs = (options.maxWaitMs ?? 120000) + 30000;
+  }
+
+  private now(): number {
+    return this.options.clock?.() ?? Date.now();
+  }
+
+  private dispatch(event: MeetingEntryFlowEvent): MeetingEntryFlowState {
+    const next = entryFlow(this.state(), event, this.options);
+    this.state.set(next);
+    return next;
+  }
+
+  /** The room's `[requestEntry]`. */
+  readonly request = async (
+    signal: AbortSignal,
+  ): Promise<IMeetingRoomEntry> => {
+    const o = this.options;
+    const newId = o.newRequestId ?? randomRequestId;
+    let requestID = newId();
+    this.dispatch({ type: 'press', at: this.now() });
+    const onAbort = () => this.dispatch({ type: 'cancel' });
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      for (;;) {
+        let response: IMeetingRoomEnterResponse;
+        try {
+          response = await o.send({ requestID, role: 'participant' }, signal);
+        } catch (e) {
+          if (!signal.aborted)
+            this.dispatch({ type: 'failed', at: this.now() });
+          throw e;
+        }
+        if (signal.aborted) throw new Error('aborted');
+        const { token, ...outcome } = response;
+        const state = this.dispatch({
+          type: 'response',
+          at: this.now(),
+          response: outcome,
+        });
+        switch (state.step) {
+          case 'admitted':
+            if (!token) {
+              this.state.set({
+                step: 'refused',
+                kind: 'service',
+                reason: 'no_token',
+              });
+              throw new MeetingEntryError(
+                'authority-unavailable',
+                o.labels.serviceRefused,
+                true,
+              );
+            }
+            this.opensAt.set(undefined);
+            return { credential: token, roomUrl: response.roomURL };
+          case 'requesting':
+            requestID = newId();
+            continue;
+          case 'waiting':
+            await sleep(state.retryAt - this.now(), signal);
+            if (
+              this.dispatch({ type: 'due', at: this.now() }).step ===
+              'requesting'
+            ) {
+              if (state.reason !== 'in_progress') requestID = newId();
+            }
+            continue;
+          case 'opens-later': {
+            this.opensAt.set(state.opensAt);
+            const time = state.opensAt
+              ? formatMeetingTime(state.opensAt, o.time)
+              : '';
+            throw new MeetingEntryError(
+              'other',
+              time ? o.labels.opensAt(time) : o.labels.serviceRefused,
+              true,
+            );
+          }
+          case 'refused':
+            throw this.refusal(state);
+          default:
+            throw new Error('aborted');
+        }
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  };
+
+  private refusal(
+    state: Extract<MeetingEntryFlowState, { step: 'refused' }>,
+  ): MeetingEntryError {
+    const o = this.options;
+    const text = entryRefusalText(state, o.labels, o);
+    switch (state.kind) {
+      case 'expired':
+        return new MeetingEntryError('entry-expired', text, true);
+      case 'too-many-devices':
+        return new MeetingEntryError('entry-refused', text, true);
+      case 'service':
+        return new MeetingEntryError('authority-unavailable', text, true);
+      default:
+        return new MeetingEntryError('entry-refused', text, false);
+    }
+  }
+}
