@@ -21,6 +21,9 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* The look of the invitation's names, the notice after a call and the
+   stage over the consent card is in styles/meeting-room-theme.css (the
+   room keeps under the apps' component style budget without it). */
 .icon {
   flex: none;
   width: 22px;
@@ -29,12 +32,6 @@
   stroke: currentColor;
   stroke-width: 1.8;
   stroke-linecap: round;
-}
-.icon.big {
-  width: 44px;
-  height: 44px;
-  stroke-width: 1.4;
-  opacity: 0.7;
 }
 .room,
 .main,
@@ -171,12 +168,6 @@ p {
   margin: 0;
   line-height: 1.4;
 }
-.names {
-  max-width: 40ch;
-  font-size: 1.125rem;
-  font-weight: 600;
-  text-wrap: balance;
-}
 .note {
   opacity: 0.8;
 }
@@ -202,18 +193,6 @@ p {
   width: 100%;
   max-width: 560px;
   margin-inline: auto;
-}
-.notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--smr-radius, 12px);
-  background: color-mix(in srgb, currentColor 8%, transparent);
-  line-height: 1.5;
-}
-.notice .icon {
-  stroke: var(--smr-danger-fg, #c5221f);
 }
 @container sneat-meeting-room (max-width: 600px) {
   /* Phones: a tall stage that still leaves the controls in view; compact
@@ -241,11 +220,4 @@ sneat-meeting-room-people {
 }
 :host ::ng-deep .consent:not(:has(> :not([hidden]))) {
   display: none;
-}
-:host([data-view='invite'])
-  ::ng-deep
-  .main:has(> .consent > :not([hidden]))
-  > .stage {
-  border-bottom: 0;
-  border-radius: var(--smr-radius, 12px) var(--smr-radius, 12px) 0 0;
 }

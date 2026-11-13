@@ -99,7 +99,7 @@ describe('Daily mapping', () => {
       reason: 'provider-unavailable',
       retryable: false,
     });
-    // Displaced while still joining: the other device won, not a refusal.
+    // Displaced while still joining: the same slot opened elsewhere won, not a refusal.
     expect(fatalState('ejected', false, 'Duplicate user_id')).toEqual({
       status: 'left',
       cause: 'displaced',
@@ -824,7 +824,7 @@ describe('DailyRoomAdapter', () => {
       expect(daily.liveCalls()).toBe(1);
     });
 
-    it('displaced while still joining (the other device won the slot): displaced, not refused', async () => {
+    it('displaced while still joining (the same slot opened elsewhere won): displaced, not refused', async () => {
       const a = make();
       daily.nextJoin = { daily: 'displaced' };
       await a.join(request());

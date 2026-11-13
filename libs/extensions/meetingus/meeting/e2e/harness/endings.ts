@@ -5,6 +5,10 @@
 // the tracks are a painted canvas and a silent tone.
 // Query: explain=ended|removed|unknown|hang (the host's answer to "why did
 // the call end?"; left out, the host has no `explainEnding`).
+// enter=checking|too-many: the entry goes through `MeetingEntryFlow` over a
+// fake `room_enter` that says `checking_devices` `checks` times (default 1,
+// `retry` s each, default 1) before admitting, or refuses `too_many_devices`
+// (with `devices` as the host's limit, if given).
 // From the page: `__join()` presses Join; `__end(name)` sends one of
 // `DAILY_ERRORS` (displaced, ejected, roomDeleted, ...) to the call;
 // `__nextJoin(name, times)` makes the next joins fail with one.
@@ -13,10 +17,14 @@ import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { DailyRoomAdapter } from '@sneat/ext-meeting/daily';
 import {
+  IMeetingRoomEnterResponse,
   IMeetingRoomEntry,
+  MEETING_ENTRY_LABELS_EN,
   MEETING_MEDIA_ADAPTER_FACTORY,
   MEETING_ROOM_LABELS_EN,
   MeetingEndingExplanation,
+  MeetingEntryFlow,
+  MeetingEntryWaitComponent,
   MeetingRoomComponent,
 } from '../../src/lib/room';
 import {
@@ -88,6 +96,41 @@ function initials(name: string): string {
 }
 
 const explain = q.get('explain') as MeetingEndingExplanation | 'hang' | null;
+const enter = q.get('enter');
+
+/** A fake `room_enter`: the server's answers, word for word (sneat-work PR 83). */
+function fakeRoomEnter(): (body: {
+  requestID: string;
+}) => Promise<IMeetingRoomEnterResponse> {
+  let checks = Number(q.get('checks') ?? 1);
+  const retryAfter = Number(q.get('retry') ?? 1);
+  let n = 0;
+  return async (body) => {
+    w.__events.push(`room_enter:${body.requestID}`);
+    if (enter === 'too-many') {
+      return {
+        outcome: 'refused',
+        attempt: 'refused_policy',
+        reason: 'too_many_devices',
+        class: 'policy',
+      };
+    }
+    if (checks-- > 0) {
+      return {
+        outcome: 'refused',
+        attempt: 'refused_retry',
+        reason: 'checking_devices',
+        class: 'retry',
+        retryAfter,
+      };
+    }
+    return {
+      outcome: 'admitted',
+      token: `harness-token-${++n}`,
+      roomURL: 'https://example.daily.co/grpt-harness',
+    };
+  };
+}
 
 const w = window as unknown as {
   __join: () => void;
@@ -111,7 +154,7 @@ w.__nextJoin = (name, times = 1) => (failing = { name, left: times });
 
 @Component({
   selector: 'harness-endings',
-  imports: [MeetingRoomComponent],
+  imports: [MeetingRoomComponent, MeetingEntryWaitComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [
     {
@@ -128,20 +171,38 @@ w.__nextJoin = (name, times = 1) => (failing = { name, left: times });
     <div style="padding:16px">
       <sneat-meeting-room
         [labels]="labels"
-        [requestEntry]="requestEntry"
+        [requestEntry]="flow?.request ?? requestEntry"
+        [entryTimeoutMs]="flow?.entryTimeoutMs ?? 20000"
         [presentCount]="2"
         [presentNames]="['Maria', 'Daniel']"
         [explainEnding]="explainEnding"
         (entered)="w.__events.push('entered')"
         (exited)="w.__events.push('exited:' + $event.cause)"
         (failed)="w.__events.push('failed:' + $event.reason)"
-      />
+      >
+        @if (flow) {
+          <sneat-meeting-entry-wait
+            roomPrejoin
+            [state]="flow.state()"
+            [labels]="entryLabels"
+          />
+        }
+      </sneat-meeting-room>
     </div>
   `,
 })
 class EndingsComponent {
   protected readonly labels = MEETING_ROOM_LABELS_EN;
   protected readonly w = w;
+  protected readonly entryLabels = MEETING_ENTRY_LABELS_EN;
+  protected readonly flow = enter
+    ? new MeetingEntryFlow({
+        send: fakeRoomEnter(),
+        labels: MEETING_ENTRY_LABELS_EN,
+        maxDevices: q.has('devices') ? Number(q.get('devices')) : undefined,
+        random: () => 0.5,
+      })
+    : undefined;
   private readonly entries = signal(0);
   protected readonly requestEntry = async (): Promise<IMeetingRoomEntry> => {
     this.entries.update((n) => n + 1);

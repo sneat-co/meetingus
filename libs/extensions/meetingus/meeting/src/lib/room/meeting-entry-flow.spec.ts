@@ -50,6 +50,7 @@ describe('entryFlow', () => {
       retryAt: 5000,
       since: 0,
       tries: 1,
+      checks: 1,
     });
     expect(
       respond(requesting, {
@@ -81,6 +82,7 @@ describe('entryFlow', () => {
       since: 0,
       tries: 2,
       fresh: true,
+      checks: 1,
     });
     const p = respond(requesting, { outcome: 'in_progress' });
     expect(p).toMatchObject({
@@ -153,6 +155,59 @@ describe('entryFlow', () => {
     expect(s).toEqual({ step: 'refused', kind: 'service', reason: 'gave_up' });
   });
 
+  it('asks again at most 3 times after checking_devices, then says it could not check', () => {
+    const checking = {
+      reason: 'checking_devices',
+      class: 'retry',
+      retryAfter: 45,
+    } as const;
+    let s: MeetingEntryFlowState = requesting;
+    let t = 0;
+    let requests = 0;
+    while (s.step === 'requesting' || s.step === 'waiting') {
+      if (s.step === 'requesting') {
+        requests++;
+        s = entryFlow(s, {
+          type: 'response',
+          at: t,
+          response: { outcome: 'refused', ...checking },
+        });
+      } else {
+        expect(s.reason).toBe('checking_devices');
+        t = s.retryAt;
+        s = entryFlow(s, { type: 'due', at: t });
+        // Every try is a new request id.
+        expect(s).toMatchObject({ step: 'requesting', fresh: true });
+      }
+    }
+    expect(requests).toBe(4);
+    expect(s).toEqual({ step: 'refused', kind: 'service', reason: 'gave_up' });
+    // A host may allow more (or fewer).
+    const once = entryFlow(
+      requesting,
+      {
+        type: 'response',
+        at: 0,
+        response: { outcome: 'refused', ...checking },
+      },
+      { maxDeviceChecks: 0 },
+    );
+    expect(once).toMatchObject({ step: 'refused', reason: 'gave_up' });
+  });
+
+  it('counts only the device checks against their bound', () => {
+    const waiting = respond(requesting, {
+      reason: 'rate_limited',
+      class: 'retry',
+    });
+    expect(waiting).not.toHaveProperty('checks');
+    const s = entryFlow(waiting, { type: 'due', at: 5000 });
+    expect(respond(s, { reason: 'checking_devices' }, 6000)).toMatchObject({
+      step: 'waiting',
+      checks: 1,
+    });
+  });
+
   it('room_busy waits and tries again (not a hard refusal)', () => {
     expect(
       respond(requesting, { reason: 'room_busy', class: 'service' }),
@@ -201,9 +256,18 @@ describe('entryFlow', () => {
     });
     expect(
       respond(requesting, { reason: 'too_many_devices', class: 'policy' }),
-    ).toMatchObject({
+    ).toEqual({
+      step: 'refused',
       kind: 'too-many-devices',
+      reason: 'too_many_devices',
     });
+    expect(
+      respond(requesting, {
+        reason: 'too_many_devices',
+        class: 'policy',
+        maxDevices: 2,
+      }),
+    ).toMatchObject({ kind: 'too-many-devices', maxDevices: 2 });
     for (const reason of [
       'admission_expired',
       'decision_expired',
@@ -275,11 +339,28 @@ describe('entry labels', () => {
       reason = '',
     ) => ({ step: 'refused', kind, reason }) as const;
     expect(entryRefusalText(r('too-many-devices'), L, { maxDevices: 2 })).toBe(
-      "You're connected on two devices. Leave one to join here.",
+      "You're already in this call on 2 devices. Leave on one of them to join here.",
     );
     expect(entryRefusalText(r('too-many-devices'), L, { maxDevices: 1 })).toBe(
-      "You're connected on another device. Leave it to join here.",
+      "You're already in this call on another device. Leave it there to join here.",
     );
+    // No count from the server or the host.
+    expect(entryRefusalText(r('too-many-devices'), L)).toBe(
+      "You're already in this call on your other devices. Leave on one of them to join here.",
+    );
+    // The server's count wins over the host's.
+    expect(
+      entryRefusalText(
+        {
+          step: 'refused',
+          kind: 'too-many-devices',
+          reason: '',
+          maxDevices: 3,
+        },
+        L,
+        { maxDevices: 2 },
+      ),
+    ).toContain('on 3 devices');
     expect(entryRefusalText(r('service'), L)).toBe(
       "We couldn't check your entry.",
     );
@@ -308,9 +389,15 @@ describe('entry labels', () => {
           x === 'not_booked' ? 'Book a seat to join.' : undefined,
       }),
     ).toBe('Book a seat to join.');
-    expect(MEETING_ENTRY_LABELS_DE.tooManyDevices(2)).toContain('zwei Geräten');
+    expect(MEETING_ENTRY_LABELS_DE.tooManyDevices(2)).toContain('2 Geräten');
+    expect(MEETING_ENTRY_LABELS_DE.tooManyDevices()).toContain(
+      'deinen anderen Geräten',
+    );
     expect(MEETING_ENTRY_LABELS_RU.tooManyDevices(2)).toContain(
-      'двух устройств',
+      '2 устройствах',
+    );
+    expect(MEETING_ENTRY_LABELS_RU.tooManyDevices()).toContain(
+      'других своих устройствах',
     );
   });
 
@@ -409,6 +496,29 @@ describe('MeetingEntryFlow', () => {
     expect(sent[2]).not.toBe(sent[1]);
   });
 
+  it('checking_devices: asks again after retryAfter with a new request id each time, and after 3 tries says it could not check', async () => {
+    vi.useFakeTimers();
+    const { flow, sent } = make([
+      { reason: 'checking_devices', class: 'retry', retryAfter: 45 },
+    ]);
+    const done = flow.request(new AbortController().signal).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flow.state()).toMatchObject({ step: 'waiting', checks: 1 });
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(44000);
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(90000);
+    expect(await done).toMatchObject({
+      reason: 'authority-unavailable',
+      message: "We couldn't check your entry.",
+      retryable: true,
+    });
+    expect(sent).toHaveLength(4);
+    expect(new Set(sent).size).toBe(4);
+  });
+
   it('stops waiting on Cancel', async () => {
     vi.useFakeTimers();
     const { flow, sent } = make([
@@ -439,8 +549,10 @@ describe('MeetingEntryFlow', () => {
       await reject({ reason: 'too_many_devices', class: 'policy' }),
     ).toMatchObject({
       reason: 'entry-refused',
-      message: "You're connected on two devices. Leave one to join here.",
-      retryable: true,
+      message:
+        "You're already in this call on 2 devices. Leave on one of them to join here.",
+      // Nothing to retry here: the room offers Back to session only.
+      retryable: false,
     });
     expect(
       await reject({ reason: 'presence_unavailable', class: 'service' }),

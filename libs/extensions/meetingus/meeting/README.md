@@ -144,8 +144,8 @@ lists them, for a test of your own set).
 Outputs: `(exited)` carries `{ cause }` and fires only after the call was
 joined (a failure while joining is only `(failed)`): `user` (Exit was
 pressed), `failed` (the connection was lost for good), or why the call
-ended around the person: `ended`, `removed`, `displaced` (the same person
-joined on another device) or `ended-for-you` (the provider put them out
+ended around the person: `ended`, `removed`, `displaced` (the same entry
+was opened in another window or device) or `ended-for-you` (the provider put them out
 without saying why). Navigate away on `exited` when the cause is `user`.
 `(cancelled)` carries `{ stage: 'entry' | 'joining' }` and fires when the
 person gives up before getting in: Cancel while the entry is asked for
@@ -161,12 +161,12 @@ When the call ends without Exit, the notice says why, in plain words, and
 offers only what can work (every new entry goes through `requestEntry`,
 never an old credential):
 
-| Cause           | Notice                                | Buttons                                                                                        |
-| --------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `ended`         | "The call has ended."                 | Back to session                                                                                |
-| `removed`       | "You were removed from this call."    | Back to session                                                                                |
-| `displaced`     | "You're connected on another device." | Use this device instead (with "This disconnects your other device." under it), Back to session |
-| `ended-for-you` | "You're no longer in the call."       | Back to session, then Try again                                                                |
+| Cause           | Notice                                              | Buttons                                                                               |
+| --------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `ended`         | "The call has ended."                               | Back to session                                                                       |
+| `removed`       | "You were removed from this call."                  | Back to session                                                                       |
+| `displaced`     | "This call was opened in another window or device." | Rejoin here (with "Your other connection stays connected." under it), Back to session |
+| `ended-for-you` | "You're no longer in the call."                     | Back to session, then Try again                                                       |
 
 `ended-for-you` is what a provider reports when it cannot tell an end, a
 removal and an expiry apart (Daily sends the same eject for all of them;
@@ -202,8 +202,8 @@ Labels: the words added in this version (`checkCamera`, `hidePreview`,
 `poorConnection`, `showEveryone`, `close`, `waitingForCamera`,
 `joinWithoutCamera`, `checkCameraAgain`, `previewTimeout`, the short
 control words, and the endings `callEnded`, `callEndedForYou`,
-`removedFromCall`, `connectedElsewhere`, `useThisDevice` and
-`useThisDeviceNote`) are optional in
+`removedFromCall`, `openedElsewhere`, `rejoinHere` and
+`rejoinHereNote`) are optional in
 `IMeetingRoomLabels`; a set without them gets the English words (the short
 control words fall back to the set's own full words), and `withMeetingLabels`
 warns about them in dev mode.
@@ -314,24 +314,24 @@ touching daily-js), `load` (tests).
 
 How Daily's outcomes show in the room:
 
-| Daily                                                                         | Room                                                                        |
-| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `exp-token`, `nbf-token` at join                                              | `entry-expired` (the room asks the entry again once; never rejoins with it) |
-| `ejected` "Duplicate user_id" in the call (the same person on another device) | left, cause `displaced`                                                     |
-| `ejected` "Meeting has ended" in the call (eject, ban, room or token `exp`)   | left, cause `ended-for-you` (the host's `explainEnding` refines it)         |
-| `ejected` at join (banned)                                                    | `entry-refused`                                                             |
-| `no-room` in the call (the room was deleted: how the server ends a call)      | left, cause `ended`                                                         |
-| `exp-room`, `no-room` at join                                                 | `room-closed`                                                               |
-| `meeting-full`                                                                | `room-full`                                                                 |
-| `not-allowed`                                                                 | `entry-refused` (retryable)                                                 |
-| `connection-error`, join rejected                                             | `offline` when the browser is offline, else `network`                       |
-| `undefined-mediadevices`, `supportedBrowser().supported === false`            | `provider-unavailable` (not retryable, with `messages.unsupportedBrowser`)  |
-| `end-of-life` (Daily retired this daily-js version: upgrade it)               | `provider-unavailable` (not retryable, the room's own words)                |
-| camera / microphone permission denied                                         | `permission-denied-camera` / `permission-denied-microphone`                 |
-| no device, constraints not met                                                | `no-camera` / `no-microphone`                                               |
-| device in use by another app                                                  | `other` (retryable, with `messages.deviceInUse`)                            |
-| `network-connection` interrupted                                              | `reconnecting`, then `joined` again                                         |
-| `network-quality-change` `bad` for 4 s                                        | `connectionQuality` `poor`                                                  |
+| Daily                                                                        | Room                                                                        |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `exp-token`, `nbf-token` at join                                             | `entry-expired` (the room asks the entry again once; never rejoins with it) |
+| `ejected` "Duplicate user_id" in the call (the same credential opened twice) | left, cause `displaced`                                                     |
+| `ejected` "Meeting has ended" in the call (eject, ban, room or token `exp`)  | left, cause `ended-for-you` (the host's `explainEnding` refines it)         |
+| `ejected` at join (banned)                                                   | `entry-refused`                                                             |
+| `no-room` in the call (the room was deleted: how the server ends a call)     | left, cause `ended`                                                         |
+| `exp-room`, `no-room` at join                                                | `room-closed`                                                               |
+| `meeting-full`                                                               | `room-full`                                                                 |
+| `not-allowed`                                                                | `entry-refused` (retryable)                                                 |
+| `connection-error`, join rejected                                            | `offline` when the browser is offline, else `network`                       |
+| `undefined-mediadevices`, `supportedBrowser().supported === false`           | `provider-unavailable` (not retryable, with `messages.unsupportedBrowser`)  |
+| `end-of-life` (Daily retired this daily-js version: upgrade it)              | `provider-unavailable` (not retryable, the room's own words)                |
+| camera / microphone permission denied                                        | `permission-denied-camera` / `permission-denied-microphone`                 |
+| no device, constraints not met                                               | `no-camera` / `no-microphone`                                               |
+| device in use by another app                                                 | `other` (retryable, with `messages.deviceInUse`)                            |
+| `network-connection` interrupted                                             | `reconnecting`, then `joined` again                                         |
+| `network-quality-change` `bad` for 4 s                                       | `connectionQuality` `poor`                                                  |
 
 Page requirements:
 
@@ -611,18 +611,25 @@ what the room shows:
 - Every retry is bounded. It waits the server's `retryAfter` (or 2 s for
   `checking_devices` and `rate_limited`, 5 s for `room_busy`, 1 s for
   `in_progress` and `already_issued`), with ±20 % jitter and never less than
-  1 s, at most `maxAttempts` times (40) and never longer in all than
-  `maxWaitMs` (`MEETING_ENTRY_MAX_WAIT_MS`, 180 s, the backend's bound).
-  Then it stops calmly as a service refusal with Try again. Join stays busy
-  and Cancel stops it. The wait's clock runs only while it waits.
+  1 s, at most `maxAttempts` times (40), at most `maxDeviceChecks` times
+  after `checking_devices` (`MEETING_ENTRY_MAX_DEVICE_CHECKS`, 3), and never
+  longer in all than `maxWaitMs` (`MEETING_ENTRY_MAX_WAIT_MS`, 180 s, the
+  backend's bound). Then it stops calmly as a service refusal with Try
+  again. Join stays busy and Cancel (or the room going away) stops it. The
+  wait's clock runs only while it waits.
+- Entering never disconnects another connection of the person: the server
+  admits on a free device slot, says `checking_devices` while a device that
+  just left still looks connected, or refuses `too_many_devices`.
 - `checking_devices` says "Checking your other devices… retrying in 4 s",
   `rate_limited` "Lots of people are joining…", `room_busy` "The room is busy
   right now. Trying again…" (no countdown). They ask again with a new
   request id; `in_progress` asks again with the same id, silently.
 - `opens_later` gives the room its opening time, and the room shows its
   countdown instead of a failure.
-- `too_many_devices` says "You're connected on two devices. Leave one to
-  join here."
+- `too_many_devices` says "You're already in this call on 2 devices. Leave
+  on one of them to join here." (the count from the refusal's `maxDevices`
+  when the server sends it, else the host's `maxDevices`, else "on your
+  other devices"), with Back to session only.
 - Service refusals say "We couldn't check your entry." with the room's Try
   again.
 - Policy refusals use the host's own sentence, and "You can't join this

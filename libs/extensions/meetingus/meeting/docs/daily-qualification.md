@@ -88,13 +88,22 @@ join should eject the first, so also Q3.
 
 ### Q3. Duplicate user: does the newer connection displace the older one?
 
-1. Profile 1 joins as A. Profile 2 joins as A with its own fresh token.
+1. Profile 1 joins as A. Profile 2 joins with **the same token** (the same
+   entry opened in a second window).
+
+A fresh entry from the server is a different credential on its own free
+device slot (sneat-work PR 83), so it never displaces anyone: the server
+admits it on a free slot, answers `checking_devices` (retry after
+`retryAfter`) or refuses `too_many_devices`. "Duplicate user_id" happens only
+when the SAME slot is used twice: one credential in two windows or
+connections, or a reconnect that opens a new session.
 
 Record: in profile 1, the Daily error type (expected `ejected`), its
 message (expected "Duplicate user_id"), and the room's state (expected
-`left` with cause `displaced`: "You're connected on another device." with
-"Use this device instead"). Record the time from profile 2's `joined` to
-profile 1 being out.
+`left` with cause `displaced`: "This call was opened in another window or
+device." with "Rejoin here"). Record the time from profile 2's `joined` to
+profile 1 being out. Then, in profile 1, press Rejoin here: a fresh entry,
+its own slot; profile 2 must stay in the call.
 
 ### Q4. Does a reconnect need a fresh token?
 
@@ -185,7 +194,7 @@ on the VM. **Two and three people see and hear each other: PASS.**
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Q1 token `exp`           | Checked only at join: a production token (no `eject_at_token_exp`) was still `joined`, video running, at exp + 90 s. With `eject_at_token_exp` the person is out 0.4 s after exp with `ejected` "Meeting has ended". Joining after exp: `exp-token` "This meeting is no longer available" → `entry-expired`. Skew below 10 s not probed. |
 | Q2 token reuse           | A token with time left works again after Exit (Rejoin). The same token in a second tab displaces the first (Q3).                                                                                                                                                                                                                         |
-| Q3 duplicate user        | The newer connection wins: the older gets `ejected` "Duplicate user_id" 12 ms after the newer joins. The message is what tells displacement apart: now `displaced`. Presence lists both sessions for a few seconds.                                                                                                                      |
+| Q3 duplicate user        | Same token (one slot) in two windows: the newer connection wins: the older gets `ejected` "Duplicate user_id" 12 ms after the newer joins. The message is what tells displacement apart: now `displaced`. Presence lists both sessions for a few seconds.                                                                                |
 | Q5 steps 1-2 ban         | In the call: `ejected` "Meeting has ended", the same as any eject. A fresh-token rejoin is refused before joining with `ejected` → `entry-refused`. A ban sent while nobody is in the call returns 404 and records nothing: the banned user then joins normally.                                                                         |
 | Q6 presence              | Another person's tile appears in 0.01-0.2 s and goes in 0.3-0.4 s. Daily's REST presence shows a join in 0.4-0.8 s but keeps a departed person for **29-34 s** (Exit 31 s, tab closed 29 s, offline 34 s).                                                                                                                               |
 | Q8 cap                   | Qualified with `max_participants: 2`: the third gets `meeting-full` "Meeting is full" → `room-full` ("This call is full."). The first two are unaffected.                                                                                                                                                                                |

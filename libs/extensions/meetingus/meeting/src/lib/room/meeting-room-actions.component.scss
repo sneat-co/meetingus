@@ -48,12 +48,17 @@ button:focus-visible {
 :host(.noted) {
   align-items: flex-start;
 }
-/* A button with its note under it: one unit, the note centred. */
+/* A button with its note under it: one unit, as wide as the button (the
+   note wraps to it rather than widening the row). */
 .with-note {
   display: grid;
-  justify-items: center;
+  min-width: 15rem;
   gap: 6px;
   text-align: center;
+}
+.with-note .hint {
+  contain: inline-size;
+  justify-self: stretch;
 }
 @container (max-width: 600px) {
   :host {
@@ -62,8 +67,5 @@ button:focus-visible {
   button,
   .with-note {
     flex: 1 1 100%;
-  }
-  .with-note {
-    justify-items: stretch;
   }
 }
