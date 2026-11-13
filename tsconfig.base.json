@@ -13,7 +13,9 @@
     "lib": ["es2020", "dom"],
     "skipLibCheck": true,
     "skipDefaultLibCheck": true,
-    "paths": {}
+    "paths": {
+      "@sneat/ext-meeting": ["./libs/extensions/meetingus/meeting/src/index.ts"]
+    }
   },
   "exclude": ["node_modules", "tmp"]
 }

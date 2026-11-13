@@ -1,20 +1,21 @@
 {
-  "name": "meeting",
-  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "ext-meeting",
+  "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
   "projectType": "library",
-  "sourceRoot": "libs/meeting/src",
+  "sourceRoot": "libs/extensions/meetingus/meeting/src",
   "prefix": "sneat",
+  "tags": ["domain:meetingus"],
   "targets": {
     "build": {
-      "executor": "@nx/angular:ng-packagr-lite",
-      "outputs": ["{workspaceRoot}/dist/libs/meeting"],
+      "executor": "@nx/angular:package",
+      "outputs": ["{workspaceRoot}/dist/{projectRoot}"],
       "options": {
-        "project": "libs/meeting/ng-package.json",
-        "tsConfig": "libs/meeting/tsconfig.lib.json"
+        "project": "libs/extensions/meetingus/meeting/ng-package.json",
+        "tsConfig": "libs/extensions/meetingus/meeting/tsconfig.lib.json"
       },
       "configurations": {
         "production": {
-          "tsConfig": "libs/meeting/tsconfig.lib.prod.json"
+          "tsConfig": "libs/extensions/meetingus/meeting/tsconfig.lib.prod.json"
         },
         "development": {}
       },
@@ -22,15 +23,9 @@
     },
     "test": {
       "executor": "nx:run-commands",
-      "outputs": ["{workspaceRoot}/coverage/libs/meeting"],
+      "outputs": ["{workspaceRoot}/coverage/{projectRoot}"],
       "options": {
-        "command": "pnpm exec vitest run --config libs/meeting/vite.config.mts"
-      }
-    },
-    "lint": {
-      "executor": "nx:run-commands",
-      "options": {
-        "command": "pnpm exec eslint libs/meeting"
+        "command": "pnpm exec vitest run --config libs/extensions/meetingus/meeting/vite.config.mts"
       }
     }
   }

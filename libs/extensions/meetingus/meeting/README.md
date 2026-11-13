@@ -40,4 +40,4 @@ This library was generated with [Nx](https://nx.dev).
 
 ## Running unit tests
 
-Run `nx test meeting` to execute the unit tests.
+Run `pnpm exec nx test ext-meeting` (from the repository root) to execute the unit tests.
