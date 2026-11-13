@@ -143,6 +143,10 @@ export interface IMeetingConsentLabels {
   yesCall: string;
   /** Closes the prompt without answering (counts as not agreed). */
   decideLater: string;
+  /** Under "Decide later": what putting it off means. */
+  decideLaterNote: string;
+  /** On the text's foot while more of it is below. */
+  scrollForMore: string;
   /** The chip that re-opens a prompt put off: "Recording request · Answer". */
   deferredChip: string;
   deferredAnswer: string;
@@ -245,6 +249,8 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
   noNote: 'Do not record calls I am in.',
   yesCall: 'Yes, record this call',
   decideLater: 'Decide later',
+  decideLaterNote: 'Recording stays off until you answer.',
+  scrollForMore: 'Scroll for more',
   deferredChip: 'Recording request',
   deferredAnswer: 'Answer',
   seriesReassurance: (t) =>
@@ -346,6 +352,8 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
   noNote: 'Treffen, an denen ich teilnehme, nicht aufnehmen.',
   yesCall: 'Ja, dieses Treffen aufnehmen',
   decideLater: 'Später entscheiden',
+  decideLaterNote: 'Bis zu deiner Antwort wird nicht aufgenommen.',
+  scrollForMore: 'Weiterlesen',
   deferredChip: 'Anfrage zur Aufnahme',
   deferredAnswer: 'Antworten',
   seriesReassurance: (t) =>
@@ -445,6 +453,8 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
   noNote: 'Не записывать встречи, в которых я участвую.',
   yesCall: 'Да, записать эту встречу',
   decideLater: 'Решить позже',
+  decideLaterNote: 'Пока вы не ответите, запись не ведётся.',
+  scrollForMore: 'Читать дальше',
   deferredChip: 'Запрос на запись',
   deferredAnswer: 'Ответить',
   seriesReassurance: (t) =>

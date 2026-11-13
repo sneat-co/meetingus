@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import {
+  CONSENT_FACTS,
   consentDisclosure,
   consentRequest,
   consentState,
@@ -131,6 +134,111 @@ describe('MeetingConsentComponent', () => {
     expect(must('consent-text').querySelector('h2')).not.toBeNull();
     expect(must('consent-text').querySelector('button')).toBeNull();
     expect(must('consent').querySelector('.foot .choices')).not.toBeNull();
+  });
+
+  it('whenever it offers answers, the whole disclosure comes first and is never hidden', async () => {
+    const cases: [string, Partial<IMeetingConsentState>, number][] = [
+      ['series', {}, 6],
+      ['call', { request: consentRequest('call') }, 4],
+      [
+        'one-to-one',
+        {
+          request: consentRequest(
+            'series',
+            consentDisclosure('en', {
+              kind: 'one_to_one',
+              facts: { ...CONSENT_FACTS, oneToOne: true },
+            }),
+          ),
+        },
+        5,
+      ],
+      ['after a no', { mine: 'no' }, 6],
+    ];
+    for (const [name, over, points] of cases) {
+      await set(over);
+      if (name === 'after a no') {
+        host.changing.set(true);
+        await render();
+      }
+      const text = must('consent-text');
+      const first = must('consent').querySelector('.choices button');
+      expect(first, name).not.toBeNull();
+      expect(
+        text.compareDocumentPosition(first as Node) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        name,
+      ).toBeTruthy();
+      expect(text.querySelector('.body')?.textContent, name).toMatch(
+        name === 'after a no' ? /You said no/ : /Maria has asked/,
+      );
+      expect(text.querySelectorAll('li').length, name).toBe(points);
+      for (
+        let e: HTMLElement | null = text;
+        e && e !== root();
+        e = e.parentElement
+      ) {
+        expect(e.hidden || e.style.display === 'none', name).toBe(false);
+        expect(e.style.maxHeight || '', name).not.toMatch(/^0/);
+      }
+      host.changing.set(false);
+    }
+  });
+
+  it("in the call's column the text keeps at least 55 %, 11.5em (184 px) and the first three points, under the fade", async () => {
+    // Outside a column the text is in the page's flow: no minimum.
+    expect(root().querySelector<HTMLElement>('.read')?.style.minHeight).toBe(
+      '',
+    );
+    // The room's wide call gives the panel a height (--smc-h).
+    // (Set on the panel itself: the test DOM does not inherit it.)
+    must('consent').style.setProperty('--smc-h', '100%');
+    must('consent-text').dispatchEvent(new Event('scroll'));
+    await render();
+    const min = root().querySelector<HTMLElement>('.read')?.style.minHeight;
+    // The whole text, or at least 55 %, 11.5em and the third point's end
+    // plus the "Scroll for more" fade (52 px) where the text is longer.
+    expect(min).toMatch(/^min\(\d+px, max\(55%, 11\.5em, \d+px\)\)$/);
+    expect(Number(min?.match(/(\d+)px\)\)$/)?.[1])).toBeGreaterThanOrEqual(52);
+    // ...and never taller than the text, so the choices follow it.
+    expect(root().querySelector<HTMLElement>('.read')?.style.maxHeight).toMatch(
+      /^\d+px$/,
+    );
+    // The stylesheet's floor for the column: >= 160 px whatever the text.
+    const css = readFileSync(
+      resolve(__dirname, 'meeting-room-consent-slot.component.scss'),
+      'utf8',
+    );
+    expect(css).toContain('--smc-text-min: max(55%, 11.5em);');
+  });
+
+  it('makes the way out the quiet one, the same size, with its note', () => {
+    const later = must('consent-later');
+    expect(later.classList.contains('quiet')).toBe(true);
+    expect(later.textContent).toContain(
+      'Recording stays off until you answer.',
+    );
+    expect(later.getAttribute('aria-describedby')).toBe(
+      later.querySelector('.n')?.id,
+    );
+    // Quiet by its fill only: the rule must beat `.choices button`'s.
+    const css = readFileSync(
+      resolve(__dirname, 'meeting-consent.component.scss'),
+      'utf8',
+    );
+    expect(css).toMatch(/\.choices \.quiet \{\s*background: none;/);
+  });
+
+  it('never disables an answer for where the text is scrolled to', async () => {
+    const text = must('consent-text');
+    text.scrollTop = 0;
+    text.dispatchEvent(new Event('scroll'));
+    await render();
+    for (const b of Array.from(
+      must('consent').querySelectorAll<HTMLButtonElement>('.choices button'),
+    )) {
+      expect(b.disabled).toBe(false);
+    }
   });
 
   it('is never pre-selected: no choice is pressed, checked, default or focused', () => {

@@ -1,7 +1,6 @@
 import {
   AGENDA_T0 as T0,
   AGENDA_WIRE_GOLDEN as WIRE,
-  AGENDA_WIRE_GOLDEN_ADDED,
   AGENDA_WIRE_GOLDEN_JSON,
   agendaAt as at,
   agendaEarlyEnd as earlyEnd,
@@ -25,11 +24,10 @@ import {
 
 describe('agendaStep', () => {
   describe('the server wire shape', () => {
-    it('mirrors the pinned golden bytes field for field (plus the final shape’s additions)', () => {
-      const typed: Record<string, unknown> = { ...WIRE };
-      for (const k of AGENDA_WIRE_GOLDEN_ADDED) delete typed[k];
-      expect(typed).toEqual(JSON.parse(AGENDA_WIRE_GOLDEN_JSON));
+    it('mirrors the pinned golden bytes field for field', () => {
+      expect(WIRE).toEqual(JSON.parse(AGENDA_WIRE_GOLDEN_JSON));
       expect(WIRE.pauseEndsAt).toBe('2026-11-12T19:05:50.000Z');
+      expect(WIRE.next).toEqual({ slotId: 'tB', ownerId: 'B' });
     });
 
     it('reads the pinned golden timeline: paused in A’s turn, frozen at pausedAt', () => {
@@ -566,12 +564,23 @@ describe('agendaIntent', () => {
 
 describe('who is next comes from the server', () => {
   it('uses the timeline’s next, never a scan of the slots', () => {
-    const tl = running(100, { next: 'D' });
+    const tl = running(100, { next: { slotId: 'tD', ownerId: 'D' } });
     expect(agendaStep(tl, at(100)).next).toBe('D');
     expect(
-      agendaStep(timeline(-60, { phase: 'not_started', next: 'C' }), at(-60))
-        .next,
+      agendaStep(
+        timeline(-60, {
+          phase: 'not_started',
+          next: { slotId: 'tC', ownerId: 'C' },
+        }),
+        at(-60),
+      ).next,
     ).toBe('C');
+  });
+
+  it('names nobody when the server’s next is null', () => {
+    expect(agendaStep(running(100, { next: null }), at(100)).next).toBe(
+      undefined,
+    );
   });
 
   it('follows the server’s pending order across a boundary it has not confirmed', () => {

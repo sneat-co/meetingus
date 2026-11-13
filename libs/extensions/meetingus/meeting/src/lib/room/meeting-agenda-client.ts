@@ -15,7 +15,9 @@ import {
   MEETING_AGENDA_NOTHING_ALLOWED,
   MeetingAgendaAdjustOutcome,
   MeetingAgendaReadResponse,
+  MeetingAgendaStaleBecause,
   isMeetingAgendaNotModified,
+  isMeetingAgendaReasonView,
   isMeetingAgendaView,
 } from './meeting-agenda-wire';
 
@@ -85,11 +87,15 @@ export type MeetingAgendaClientOutcome =
 export interface IMeetingAgendaClientResult extends IMeetingAgendaPending {
   readonly outcome: MeetingAgendaClientOutcome;
   readonly reason?: string;
+  /** Why a `stale` answer was stale (its view is already adopted). */
+  readonly staleBecause?: MeetingAgendaStaleBecause;
+  /** Seconds, for an `adjustment_limit` cooldown (or a `retry` that stayed refused). */
+  readonly retryAfter?: number;
 }
 
 /** Why there is no fresh view: a server reason (`not_found`, …) or a transport failure. */
 export interface IMeetingAgendaClientError {
-  /** `not_found`, `schedule_unavailable`, `rate_limited`, `invalid_request`, `service_unavailable` or `network`. */
+  /** `not_found`, `schedule_unavailable`, `plan_unavailable`, `rate_limited`, `invalid_request`, `service_unavailable` or `network`. */
   readonly reason: string;
   readonly class?: string;
   readonly status?: number;
@@ -140,8 +146,14 @@ function retryAfterMs(e: unknown): number {
  * - Adjustments are serialised: while one is in flight (`pending`), another
  *   is refused with `busy` and nothing is sent, and reads wait. The view of
  *   every answer is adopted. `stale` is never resubmitted (the person decides
- *   again on the fresh view); a `retry` refusal is sent once more after its
- *   `retryAfter`, with the SAME request id.
+ *   again on the fresh view) and `result().staleBecause` says why; a `retry`
+ *   refusal is sent once more after its `retryAfter`, with the SAME request
+ *   id; `adjustment_limit` (a cooldown with `retryAfter`, or a spent budget)
+ *   is never retried: `result().retryAfter` is for the host's words.
+ * - `unavailable` is true while the plan source is down (decision 16): the
+ *   latest body was `plan_unavailable` (no view; `error` says so) or a view
+ *   with `planUnavailable` (kept in `view`, nothing allowed). Pass it to the
+ *   agenda's `unavailable`.
  * - `offsetMs` is the server clock offset from the round trip's midpoint.
  * - `destroy()` aborts everything and clears every timer. It never touches
  *   the legacy `TimerService`.
@@ -180,6 +192,12 @@ export class MeetingAgendaClient {
   /** The last adjustment's outcome (for a host that words a refusal). */
   readonly result: Signal<IMeetingAgendaClientResult | undefined> =
     this.resultSig.asReadonly();
+  /** The plan source is down: the agenda says so and offers no action (see the class notes). */
+  readonly unavailable: Signal<boolean> = computed(
+    () =>
+      this.viewSig()?.planUnavailable === true ||
+      this.errorSig()?.reason === 'plan_unavailable',
+  );
 
   private readonly now: () => number;
   private readonly random: () => number;
@@ -247,6 +265,12 @@ export class MeetingAgendaClient {
         ...what,
         outcome: res.outcome,
         ...(res.reason ? { reason: res.reason } : {}),
+        ...(res.outcome === 'stale' && res.staleBecause
+          ? { staleBecause: res.staleBecause }
+          : {}),
+        ...(res.outcome === 'refused' && res.retryAfter
+          ? { retryAfter: res.retryAfter }
+          : {}),
       });
       return res.outcome;
     } catch (e) {
@@ -387,7 +411,7 @@ export class MeetingAgendaClient {
       if (this.viewSig()?.etag !== body.etag) this.viewSig.set(body);
       return;
     }
-    if (seq <= this.adopted || !body || !('reason' in body)) return;
+    if (seq <= this.adopted || !isMeetingAgendaReasonView(body)) return;
     this.adopted = seq;
     this.viewSig.set(undefined);
     this.errorSig.set({ reason: body.reason, class: body.class });

@@ -1,0 +1,1 @@
+Byte-for-byte copies of sneat-work `backend/pkg/extensions/meetingus/roomagenda4meetingus/testdata/agenda-view-wire.json` and `agenda-adjust-wire.json` at backend commit 9d8faca, on `integration/group-room` (never edit or reformat them; re-copy after a backend change; `meeting-agenda-wire.spec.ts` checks the mirror against them).

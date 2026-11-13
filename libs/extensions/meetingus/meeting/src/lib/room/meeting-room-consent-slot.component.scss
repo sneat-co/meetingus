@@ -19,20 +19,24 @@
   --smr-surface: rgb(255 255 255 / 0.1);
   --smr-line: rgb(255 255 255 / 0.28);
 }
+/* Wide calls: a column at the stage's right, its full height; the room
+   moves the video's right edge in to it (--smr-consent-w). */
 @container sneat-meeting-room (min-width: 601px) {
   :host-context(sneat-meeting-room[data-view='call']) {
     position: absolute;
     z-index: 2;
-    inset: 0 0 auto;
+    inset: 0 0 auto auto;
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
+    width: var(--smr-consent-w, 440px);
     height: var(--smr-stage-h);
-    padding: 10px;
     pointer-events: none;
-    --smc-max-h: calc(var(--smr-stage-h) * 0.6 - 32px);
-    --smc-grid: repeat(auto-fit, minmax(150px, 1fr));
-    --smc-max-w: 100ch;
+    --smc-h: 100%;
+    --smc-max-w: none;
+    --smc-overflow: auto;
+    --smc-size: 0.875rem;
+    --smc-text-min: max(55%, 11.5em);
   }
   :host-context(sneat-meeting-room[data-view='call']) ::ng-deep > * {
     pointer-events: auto;
@@ -41,34 +45,37 @@
     ::ng-deep
     > :is([data-shows='prompt'], [data-shows='problem']) {
     box-sizing: border-box;
-    padding: 16px;
-    border-radius: var(--smr-radius, 12px);
-    background: rgb(20 21 26 / 0.95);
-    box-shadow: 0 8px 30px rgb(0 0 0 / 0.4);
+    height: 100%;
+    padding: 18px 18px 14px;
+    border-left: 1px solid rgb(255 255 255 / 0.14);
+    border-radius: 0 var(--smr-radius, 12px) var(--smr-radius, 12px) 0;
+    background: #14151a;
     --smr-text: var(--smr-stage-text, #e9eaee);
     --smr-surface: rgb(255 255 255 / 0.1);
     --smr-line: rgb(255 255 255 / 0.28);
   }
-  /* "More below": a glow at the text's foot that a full scroll covers. */
-  :host-context(sneat-meeting-room[data-view='call'])
-    ::ng-deep
-    > [data-shows='prompt']
-    .text {
-    background:
-      linear-gradient(rgb(20 21 26 / 0), rgb(20 21 26) 70%) bottom / 100% 28px
-        no-repeat local,
-      radial-gradient(
-          farthest-side at 50% 100%,
-          rgb(255 255 255 / 0.3),
-          transparent
-        )
-        bottom / 100% 12px no-repeat scroll;
+  /* "Scroll for more": over the text's foot, or the panel's while the
+     choices are below it. */
+  :host-context(sneat-meeting-room[data-view='call']) ::ng-deep .more {
+    position: absolute;
+    z-index: 1;
+    inset: auto 0 0;
+    padding: 28px 0 2px;
+    background: linear-gradient(transparent, #14151a 60%);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  :host-context(sneat-meeting-room[data-view='call']) ::ng-deep .below {
+    position: sticky;
+    flex: none;
+    margin-top: -48px;
   }
   /* The tiles' names sit bottom left; the chip keeps clear of them. */
   :host-context(sneat-meeting-room[data-view='call'])
     ::ng-deep
     > [data-shows='chip'] {
     align-self: flex-end;
+    margin: 10px;
     --smr-text: #fff;
     --smr-surface: rgb(0 0 0 / 0.7);
     --smr-line: rgb(255 255 255 / 0.35);

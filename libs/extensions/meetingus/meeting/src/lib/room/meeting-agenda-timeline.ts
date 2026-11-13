@@ -73,7 +73,7 @@ export interface IMeetingAgendaStep {
   readonly paused: boolean;
   /** What is shown is not final yet (a boundary inside its grace). */
   readonly provisional: boolean;
-  /** The speaker of the next turn, from the server's `next` / `pending`. */
+  /** The speaker of the next turn, from the server's `next.ownerId` / `pending`. */
   readonly next?: string;
   /** The structured agenda was ended early by a vote. */
   readonly endedEarly: boolean;
@@ -186,7 +186,7 @@ export function agendaStep(
   const slots = timeline.slots;
   const vote = voteAt(timeline, wall, me);
   const endedEarly = timeline.structuredEndedBy === 'early_end';
-  const serverNext = timeline.next || undefined;
+  const serverNext = timeline.next?.ownerId || undefined;
   const base = {
     at: t,
     index: -1,

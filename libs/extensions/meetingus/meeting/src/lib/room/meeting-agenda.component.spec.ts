@@ -4,6 +4,7 @@ import {
   agendaAt as at,
   agendaEarlyEnd as earlyEnd,
   agendaIso as iso,
+  agendaPlanUnavailableView,
   agendaTimeline as timeline,
   agendaView,
   runningAgenda as running,
@@ -32,6 +33,7 @@ import {
   template: `
     <sneat-meeting-agenda
       [view]="view()"
+      [unavailable]="unavailable()"
       [pending]="pending()"
       [labels]="labels()"
       [names]="names"
@@ -44,7 +46,10 @@ import {
   `,
 })
 class HostComponent {
-  readonly view = signal<IMeetingAgendaView>(agendaView(running(100)));
+  readonly view = signal<IMeetingAgendaView | undefined>(
+    agendaView(running(100)),
+  );
+  readonly unavailable = signal(false);
   readonly pending = signal<IMeetingAgendaPending | undefined>(undefined);
   readonly labels = signal<IMeetingAgendaLabels>(MEETING_AGENDA_LABELS_EN);
   readonly now = signal(new Date(at(100)));
@@ -353,6 +358,70 @@ describe('MeetingAgendaComponent', () => {
     expect(
       get('agenda-summary').querySelector('.line')?.textContent?.trim(),
     ).toBe('Maria ist dran · noch 1:45');
+  });
+
+  describe('plan_unavailable (decision 16)', () => {
+    const buttons = () =>
+      fixture.nativeElement.querySelectorAll('button').length as number;
+
+    it('a planUnavailable view: the line, the list read-only, no action at all', () => {
+      // Even flags the server would never send with it offer nothing.
+      host.view.set({
+        ...agendaPlanUnavailableView(running(100, { master: 'A' })),
+        allowed: agendaView(running(100), { ...allowAll, master_set: true })
+          .allowed,
+      });
+      render();
+      expect(text('agenda-unavailable')).toBe(
+        'The agenda is not available right now.',
+      );
+      expect(buttons()).toBe(0);
+      expect(el('agenda-now')).toBeNull();
+      expect(el('agenda-row-tA-1')).not.toBeNull();
+      expect(
+        fixture.nativeElement
+          .querySelector('sneat-meeting-agenda')
+          .getAttribute('data-kind'),
+      ).toBe('unavailable');
+    });
+
+    it('a plan_unavailable body (no view): only the line', () => {
+      host.view.set(undefined);
+      host.unavailable.set(true);
+      render();
+      expect(text('agenda-unavailable')).toBe(
+        'The agenda is not available right now.',
+      );
+      expect(buttons()).toBe(0);
+      expect(
+        fixture.nativeElement.querySelector('[data-testid^="agenda-row-"]'),
+      ).toBeNull();
+    });
+
+    it('the client’s unavailable hides every action of a held view, in every language', () => {
+      show(running(240, { earlyEnds: [earlyEnd(230)] }), allowAll);
+      expect(buttons()).toBeGreaterThan(0);
+      host.unavailable.set(true);
+      host.labels.set(MEETING_AGENDA_LABELS_DE);
+      render();
+      expect(text('agenda-unavailable')).toBe(
+        'Der Ablauf ist gerade nicht verfügbar.',
+      );
+      expect(buttons()).toBe(0);
+      expect(el('agenda-vote-approve')).toBeNull();
+      host.unavailable.set(false);
+      render();
+      expect(el('agenda-unavailable')).toBeNull();
+      expect(buttons()).toBeGreaterThan(0);
+    });
+
+    it('no view and not unavailable: nothing but the heading', () => {
+      host.view.set(undefined);
+      render();
+      expect(el('agenda-unavailable')).toBeNull();
+      expect(buttons()).toBe(0);
+      expect(el('agenda-now')).toBeNull();
+    });
   });
 
   it('says when it starts, with the countdown, before it', () => {

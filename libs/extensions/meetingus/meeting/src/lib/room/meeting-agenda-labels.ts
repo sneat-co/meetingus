@@ -100,6 +100,8 @@ export interface IMeetingAgendaLabels {
   /** A vote that lapsed or was declined (never who declined). */
   voteLapsed: string;
   voteApproved: string;
+  /** The plan source is down (`plan_unavailable`): shown instead of every action. */
+  unavailable: string;
 }
 
 const listEn = (items: readonly string[]) =>
@@ -167,6 +169,7 @@ export const MEETING_AGENDA_LABELS_EN: IMeetingAgendaLabels = {
   youApproved: 'You agreed',
   voteLapsed: 'Not everyone agreed. The agenda goes on.',
   voteApproved: 'Everyone agreed. The agenda ends early.',
+  unavailable: 'The agenda is not available right now.',
 };
 
 const listDe = (items: readonly string[]) =>
@@ -235,6 +238,7 @@ export const MEETING_AGENDA_LABELS_DE: IMeetingAgendaLabels = {
   youApproved: 'Du stimmst zu',
   voteLapsed: 'Nicht alle haben zugestimmt. Der Ablauf geht weiter.',
   voteApproved: 'Alle haben zugestimmt. Der Ablauf endet früher.',
+  unavailable: 'Der Ablauf ist gerade nicht verfügbar.',
 };
 
 const listRu = (items: readonly string[]) =>
@@ -302,6 +306,7 @@ export const MEETING_AGENDA_LABELS_RU: IMeetingAgendaLabels = {
   youApproved: 'Вы согласились',
   voteLapsed: 'Согласились не все. Программа продолжается.',
   voteApproved: 'Все согласились. Программа заканчивается раньше.',
+  unavailable: 'Программа встречи сейчас недоступна.',
 };
 
 /** Names from the host's map; "You" for the viewer, never a raw id. */

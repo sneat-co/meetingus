@@ -1,5 +1,6 @@
 import {
   agendaEarlyEnd as earlyEnd,
+  agendaPlanUnavailableView,
   agendaTimeline as timeline,
   agendaView,
   runningAgenda as running,
@@ -225,6 +226,63 @@ describe('MeetingAgendaClient', () => {
     expect(client.view()).toBeUndefined();
     expect(client.error()).toEqual({ reason: 'not_found', class: 'policy' });
     expect(client.allowed().skip).toBe(false);
+    expect(client.unavailable()).toBe(false);
+  });
+
+  describe('plan_unavailable (decision 16)', () => {
+    it('a plan_unavailable body: no view, unavailable, until a view returns', async () => {
+      client.start();
+      reads[0].answer.resolve({ reason: 'plan_unavailable', class: 'service' });
+      await flush();
+      expect(client.view()).toBeUndefined();
+      expect(client.unavailable()).toBe(true);
+      expect(client.error()).toEqual({
+        reason: 'plan_unavailable',
+        class: 'service',
+      });
+      await vi.advanceTimersByTimeAsync(15000);
+      reads[1].answer.resolve(structured());
+      await flush();
+      expect(client.unavailable()).toBe(false);
+      expect(client.allowed().skip).toBe(true);
+    });
+
+    it('a planUnavailable view: kept as the view, nothing allowed, unavailable', async () => {
+      client.start();
+      const pinned = agendaPlanUnavailableView(running(100));
+      reads[0].answer.resolve(pinned);
+      await flush();
+      expect(client.view()).toBe(pinned);
+      expect(client.unavailable()).toBe(true);
+      expect(Object.values(client.allowed()).some(Boolean)).toBe(false);
+      // A transport failure later does not hide that the plan is down.
+      await vi.advanceTimersByTimeAsync(5000);
+      reads[1].answer.reject({ status: 503 });
+      await flush();
+      expect(client.unavailable()).toBe(true);
+    });
+
+    it('an adjustment refused plan_unavailable with a reason body: unavailable, not retried', async () => {
+      client.start();
+      reads[0].answer.resolve(structured());
+      await flush();
+      const out = client.adjust({ kind: 'pause' });
+      adjusts[0].answer.resolve({
+        outcome: 'refused',
+        reason: 'plan_unavailable',
+        view: { reason: 'plan_unavailable', class: 'service' },
+      });
+      expect(await out).toBe('refused');
+      expect(client.view()).toBeUndefined();
+      expect(client.unavailable()).toBe(true);
+      expect(client.result()).toEqual({
+        kind: 'pause',
+        outcome: 'refused',
+        reason: 'plan_unavailable',
+      });
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(adjusts.length).toBe(1);
+    });
   });
 
   it('stops while hidden and reads at once on return', async () => {
@@ -296,11 +354,66 @@ describe('MeetingAgendaClient', () => {
       const fresh = agendaView(
         running(240, { timelineVersion: 3, earlyEnds: [earlyEnd(230)] }),
       );
-      adjusts[0].answer.resolve({ outcome: 'stale', view: fresh });
+      adjusts[0].answer.resolve({
+        outcome: 'stale',
+        staleBecause: 'proposal_changed',
+        view: fresh,
+      });
       expect(await out).toBe('stale');
       await vi.advanceTimersByTimeAsync(10000);
       expect(adjusts.length).toBe(1);
       expect(client.view()).toBe(fresh);
+      expect(client.result()).toEqual({
+        kind: 'early_end_vote',
+        vote: 'decline',
+        outcome: 'stale',
+        staleBecause: 'proposal_changed',
+      });
+    });
+
+    it('keeps adopting stale answers, each with its own staleBecause', async () => {
+      const a = client.adjust({
+        kind: 'skip',
+        basedOnSlot: { id: 'tA', attempt: 1 },
+      });
+      adjusts[0].answer.resolve({
+        outcome: 'stale',
+        staleBecause: 'speaker_changed',
+        view: structured(2),
+      });
+      expect(await a).toBe('stale');
+      expect(client.timeline()?.timelineVersion).toBe(2);
+      const b = client.adjust({ kind: 'reorder', basedOnVersion: 1 });
+      adjusts[1].answer.resolve({
+        outcome: 'stale',
+        staleBecause: 'timeline_changed',
+        view: structured(3),
+      });
+      expect(await b).toBe('stale');
+      expect(client.timeline()?.timelineVersion).toBe(3);
+      expect(client.result()?.staleBecause).toBe('timeline_changed');
+      expect(adjusts.length).toBe(2);
+    });
+
+    it('never retries adjustment_limit, and reports its retryAfter', async () => {
+      const out = client.adjust({ kind: 'master_set' });
+      adjusts[0].answer.resolve({
+        outcome: 'refused',
+        reason: 'adjustment_limit',
+        retryAfter: 30,
+        view: structured(2),
+      });
+      expect(await out).toBe('refused');
+      expect(client.pending()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(adjusts.length).toBe(1);
+      expect(client.timeline()?.timelineVersion).toBe(2);
+      expect(client.result()).toEqual({
+        kind: 'master_set',
+        outcome: 'refused',
+        reason: 'adjustment_limit',
+        retryAfter: 30,
+      });
     });
 
     it('retries a retry refusal once after retryAfter, with the same request id', async () => {
@@ -330,6 +443,7 @@ describe('MeetingAgendaClient', () => {
         kind: 'pause',
         outcome: 'refused',
         reason: 'retry',
+        retryAfter: 1,
       });
     });
 

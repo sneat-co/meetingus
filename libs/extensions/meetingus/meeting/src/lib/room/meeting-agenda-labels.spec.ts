@@ -83,6 +83,18 @@ describe('agenda labels', () => {
     ]).toEqual(['Закончить сейчас', 'Продолжить']);
   });
 
+  it('says the agenda is not available when the plan source is down', () => {
+    expect([
+      L.unavailable,
+      MEETING_AGENDA_LABELS_DE.unavailable,
+      MEETING_AGENDA_LABELS_RU.unavailable,
+    ]).toEqual([
+      'The agenda is not available right now.',
+      'Der Ablauf ist gerade nicht verfügbar.',
+      'Программа встречи сейчас недоступна.',
+    ]);
+  });
+
   it('takes the review’s Russian and German fixes (minor 3, 4)', () => {
     const ru = MEETING_AGENDA_LABELS_RU;
     expect(ru.nextUp('Мария')).toBe('Дальше: Мария');

@@ -82,7 +82,7 @@ export function agendaTimeline(
     master: '',
     currentIndex: -1,
     speaker: '',
-    next: '',
+    next: null,
     slotElapsedMs: 0,
     slotRemainingMs: 0,
     meetingElapsedMs: Math.max(0, nowSec) * 1000,
@@ -92,7 +92,6 @@ export function agendaTimeline(
     structuredEnd: agendaIso(1200),
     structuredEndedBy: 'plan',
     extensionEnd: agendaIso(1800),
-    planPinned: nowSec >= 0,
     slots: agendaPlan(),
     pending: [],
     earlyEnds: [],
@@ -114,7 +113,8 @@ export function agendaTimeline(
     tl.slots
       .filter((s) => s.kind === 'turn' && s.status === 'pending')
       .map((s) => ({ slotId: s.id, ownerId: s.ownerId }));
-  return { ...tl, pending, next: over.next ?? pending[0]?.ownerId ?? '' };
+  const next = 'next' in over ? (over.next ?? null) : (pending[0] ?? null);
+  return { ...tl, pending, next };
 }
 
 /** Marks slots before `nowSec` done and the one containing it current. */
@@ -157,6 +157,7 @@ export function agendaEarlyEnd(
     outcome: 'pending',
     approvedAt: null,
     effectiveAt: null,
+    declinedBy: '',
     declinedAt: null,
     ...over,
   };
@@ -183,34 +184,56 @@ export function agendaAllowed(
 
 /**
  * A `room_agenda` view of `timeline` for `viewer`. The etag changes with
- * the version, the flags and the viewer (as the server's would with them).
+ * the version, the flags, the viewer and `extra` (as the server's would with
+ * them). `planPinned` defaults to "the session has started".
  */
 export function agendaView(
   timeline: IMeetingAgendaTimeline,
   allowed: Partial<IMeetingAgendaAllowed> = {},
   viewer = 'B',
   etag?: string,
+  extra: Partial<
+    Pick<IMeetingAgendaView, 'planPinned' | 'planUnavailable'>
+  > = {},
 ): IMeetingAgendaView {
   const a = agendaAllowed(allowed);
   const flags = Object.entries(a)
     .filter(([, v]) => v)
     .map(([k]) => k)
     .join(',');
+  const planPinned =
+    extra.planPinned ?? Date.parse(timeline.serverNow) >= AGENDA_T0;
+  const unavailable = extra.planUnavailable ? '-u' : '';
   return {
     viewer: { participantId: viewer },
+    planPinned,
+    ...(extra.planUnavailable ? { planUnavailable: true as const } : {}),
     timeline,
     allowed: a,
-    etag: etag ?? `v${timeline.timelineVersion}-${viewer}-${flags}`,
+    etag:
+      etag ?? `v${timeline.timelineVersion}-${viewer}-${flags}${unavailable}`,
   };
 }
 
 /**
- * The server's pinned timeline bytes: sneat-work
+ * The view while the plan source is down before the pin froze (decision
+ * 16): the last pin's `timeline`, nothing allowed, `planUnavailable`.
+ */
+export function agendaPlanUnavailableView(
+  timeline: IMeetingAgendaTimeline,
+  viewer = 'B',
+): IMeetingAgendaView {
+  return agendaView(timeline, {}, viewer, undefined, {
+    planUnavailable: true,
+  });
+}
+
+/**
+ * The core's pinned timeline bytes: sneat-work
  * `backend/pkg/extensions/meetingus/agenda4meetingus/testdata/timeline-wire.json`
- * as of commit 7ad1a58 (unchanged at the F16b head 8e95272), verbatim.
- * It predates the final wire shape (no `scheduledEnd`, `next`,
- * `planPinned`; `declinedBy` on early ends), so it is kept as raw JSON:
- * `AGENDA_WIRE_GOLDEN` adds the three fields to type-check it.
+ * as of backend commit 9d8faca (last changed in 4cdb8c5), verbatim: paused
+ * in A's turn. The room's view and adjust goldens are in
+ * `libs/meeting/src/lib/room/testdata`.
  */
 export const AGENDA_WIRE_GOLDEN_JSON = `{
  "serverNow": "2026-11-12T19:01:40.000Z",
@@ -234,6 +257,11 @@ export const AGENDA_WIRE_GOLDEN_JSON = `{
  "structuredEnd": "2026-11-12T19:08:10.000Z",
  "structuredEndedBy": "plan",
  "extensionEnd": "2026-11-12T19:12:00.000Z",
+ "scheduledEnd": "2026-11-12T19:10:00.000Z",
+ "next": {
+  "slotId": "tB",
+  "ownerId": "B"
+ },
  "slots": [
   {
    "id": "open",
@@ -333,11 +361,9 @@ export const AGENDA_WIRE_GOLDEN_JSON = `{
 }`;
 
 /**
- * The golden timeline as a typed literal: the JSON above field for field
- * (a spec proves they are equal) plus the final shape's additions as the
- * server will send them for that state (the scheduled end of its window,
- * `pending[0]` as next, the plan frozen after the start). Any field the
- * mirror lacks or misnames fails the type check here.
+ * The golden timeline as a typed literal, the JSON above field for field (a
+ * spec proves they are equal): any field the mirror lacks or misnames fails
+ * the type check here.
  */
 export const AGENDA_WIRE_GOLDEN = {
   serverNow: '2026-11-12T19:01:40.000Z',
@@ -361,6 +387,11 @@ export const AGENDA_WIRE_GOLDEN = {
   structuredEnd: '2026-11-12T19:08:10.000Z',
   structuredEndedBy: 'plan',
   extensionEnd: '2026-11-12T19:12:00.000Z',
+  scheduledEnd: '2026-11-12T19:10:00.000Z',
+  next: {
+    slotId: 'tB',
+    ownerId: 'B',
+  },
   slots: [
     {
       id: 'open',
@@ -455,14 +486,4 @@ export const AGENDA_WIRE_GOLDEN = {
     },
   ],
   observers: [],
-  scheduledEnd: '2026-11-12T19:10:00.000Z',
-  next: 'B',
-  planPinned: true,
 } as const satisfies IMeetingAgendaTimeline;
-
-/** The fields `AGENDA_WIRE_GOLDEN` adds to the pinned bytes. */
-export const AGENDA_WIRE_GOLDEN_ADDED = [
-  'scheduledEnd',
-  'next',
-  'planPinned',
-] as const;

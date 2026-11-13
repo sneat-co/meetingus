@@ -19,6 +19,7 @@ import {
   IMeetingAgendaPending,
   IMeetingAgendaStep,
   IMeetingAgendaView,
+  MEETING_AGENDA_NOTHING_ALLOWED,
   MeetingAgendaAdjustKind,
   MeetingAgendaVoteChoice,
   agendaIntent,
@@ -52,6 +53,19 @@ interface IAgendaButton {
   name: string | null;
 }
 
+/** The step without a view: nothing runs, nothing is said. */
+const NO_STEP: IMeetingAgendaStep = {
+  kind: 'ended',
+  at: 0,
+  index: -1,
+  remainingMs: 0,
+  elapsedMs: 0,
+  waitingFor: [],
+  paused: false,
+  provisional: false,
+  endedEarly: false,
+};
+
 /** The accessible name: the full phrase, starting with the visible word when the phrase lacks it. */
 export function agendaButtonName(
   short: string,
@@ -75,6 +89,14 @@ export function agendaButtonName(
  * the action in flight back as `pending`, which keeps the buttons busy until
  * that action's own outcome arrives. It never touches the legacy
  * `TimerService`.
+ *
+ * While the plan source is down (`plan_unavailable`, decision 16) it shows
+ * only `labels.unavailable` ("The agenda is not available right now.") and
+ * the list read-only when a timeline is there, with no action at all: pass
+ * `MeetingAgendaClient.unavailable` as `unavailable` (a view with
+ * `planUnavailable` is detected on its own). `view` may be `undefined` (no
+ * timeline: the client's `view` after a reason); then nothing but the
+ * heading and, when unavailable, that line is shown.
  */
 @Component({
   selector: 'sneat-meeting-agenda',
@@ -89,7 +111,7 @@ export function agendaButtonName(
     '[attr.data-layout]': 'layout()',
     '[attr.data-in-room]': 'inRoom() ? "" : null',
     '[attr.data-open]': 'open() ? "" : null',
-    '[attr.data-kind]': 'step().kind',
+    '[attr.data-kind]': 'isUnavailable() ? "unavailable" : step().kind',
     '[attr.data-plain]': 'plain() ? "" : null',
   },
   template: `
@@ -100,70 +122,89 @@ export function agendaButtonName(
           <p class="master">{{ masterName() }}</p>
         }
       </div>
-      <!-- Phones: the summary that stays when the list is folded;
+      @if (isUnavailable()) {
+        <p class="na" role="status" data-testid="agenda-unavailable">
+          {{ labels().unavailable }}
+        </p>
+        @if (view()) {
+          <sneat-meeting-agenda-list
+            [id]="listId"
+            [rows]="rows()"
+            [names]="names()"
+            [me]="me()"
+            [next]="step().next"
+            [labels]="labels()"
+          />
+        }
+      } @else if (view()) {
+        <!-- Phones: the summary that stays when the list is folded;
            wide: the current step in full. -->
-      <sneat-meeting-agenda-now
-        [summary]="summary()"
-        [headline]="headline()"
-        [clock]="clock()"
-        [progress]="progress()"
-        [sub]="sub()"
-        [mine]="mine()"
-        [soon]="nextIsMe()"
-        [open]="open()"
-        [paused]="step().paused && clock() ? labels().paused : ''"
-        [controls]="listId"
-        (toggle)="open.set(!open())"
-      />
-      @if (buttons().length) {
-        <div class="acts" role="group" [attr.aria-label]="headline()">
-          @for (b of buttons(); track b.kind === 'resume' ? 'pause' : b.kind) {
-            <button
-              type="button"
-              [attr.data-testid]="'agenda-' + b.kind"
-              [attr.aria-label]="b.name"
-              [attr.aria-busy]="pending()?.kind === b.kind ? 'true' : null"
-              [disabled]="!!pending()"
-              (click)="act(b.kind)"
-            >
-              {{ b.short }}
-            </button>
-          }
-        </div>
-      }
-      @if (vote(); as v) {
-        <sneat-meeting-agenda-vote
-          [vote]="v"
-          [labels]="labels()"
-          [by]="name(v.requestedBy)"
-          [mine]="v.requestedBy === me()"
-          [canVote]="allowed().early_end_vote"
-          [pending]="pending()"
-          (answer)="act('early_end_vote', $event)"
+        <sneat-meeting-agenda-now
+          [summary]="summary()"
+          [headline]="headline()"
+          [clock]="clock()"
+          [progress]="progress()"
+          [sub]="sub()"
+          [mine]="mine()"
+          [soon]="nextIsMe()"
+          [open]="open()"
+          [paused]="step().paused && clock() ? labels().paused : ''"
+          [controls]="listId"
+          (toggle)="open.set(!open())"
         />
-      }
-      <sneat-meeting-agenda-list
-        [id]="listId"
-        [rows]="rows()"
-        [names]="names()"
-        [me]="me()"
-        [next]="step().next"
-        [labels]="labels()"
-      />
-      @if (more().length) {
-        <div class="more">
-          @for (b of more(); track b.kind) {
-            <button
-              type="button"
-              [attr.data-testid]="'agenda-' + b.kind"
-              [attr.aria-busy]="pending()?.kind === b.kind ? 'true' : null"
-              [disabled]="!!pending()"
-              (click)="act(b.kind)"
-            >
-              {{ b.full }}
-            </button>
-          }
-        </div>
+        @if (buttons().length) {
+          <div class="acts" role="group" [attr.aria-label]="headline()">
+            @for (
+              b of buttons();
+              track b.kind === 'resume' ? 'pause' : b.kind
+            ) {
+              <button
+                type="button"
+                [attr.data-testid]="'agenda-' + b.kind"
+                [attr.aria-label]="b.name"
+                [attr.aria-busy]="pending()?.kind === b.kind ? 'true' : null"
+                [disabled]="!!pending()"
+                (click)="act(b.kind)"
+              >
+                {{ b.short }}
+              </button>
+            }
+          </div>
+        }
+        @if (vote(); as v) {
+          <sneat-meeting-agenda-vote
+            [vote]="v"
+            [labels]="labels()"
+            [by]="name(v.requestedBy)"
+            [mine]="v.requestedBy === me()"
+            [canVote]="allowed().early_end_vote"
+            [pending]="pending()"
+            (answer)="act('early_end_vote', $event)"
+          />
+        }
+        <sneat-meeting-agenda-list
+          [id]="listId"
+          [rows]="rows()"
+          [names]="names()"
+          [me]="me()"
+          [next]="step().next"
+          [labels]="labels()"
+        />
+        @if (more().length) {
+          <div class="more">
+            @for (b of more(); track b.kind) {
+              <button
+                type="button"
+                [attr.data-testid]="'agenda-' + b.kind"
+                [attr.aria-busy]="pending()?.kind === b.kind ? 'true' : null"
+                [disabled]="!!pending()"
+                (click)="act(b.kind)"
+              >
+                {{ b.full }}
+              </button>
+            }
+          </div>
+        }
       }
     </section>
     <p class="sr" role="status" data-testid="agenda-live">{{ said() }}</p>
@@ -171,8 +212,10 @@ export function agendaButtonName(
   styleUrl: './meeting-agenda.component.scss',
 })
 export class MeetingAgendaComponent {
-  /** The viewer's `room_agenda` view (`MeetingAgendaClient.view`), shown as it is. */
-  readonly view = input.required<IMeetingAgendaView>();
+  /** The viewer's `room_agenda` view (`MeetingAgendaClient.view`), shown as it is; `undefined` without a timeline. */
+  readonly view = input.required<IMeetingAgendaView | undefined>();
+  /** The plan source is down (`MeetingAgendaClient.unavailable`): say so and offer nothing. */
+  readonly unavailable = input(false);
   /** The action in flight (`MeetingAgendaClient.pending`): every button waits for its outcome. */
   readonly pending = input<IMeetingAgendaPending | undefined>(undefined);
   readonly labels = input.required<IMeetingAgendaLabels>();
@@ -205,27 +248,34 @@ export class MeetingAgendaComponent {
   private readonly ticked = signal(Date.now());
   private pressed = false;
 
-  protected readonly timeline = computed(() => this.view().timeline);
-  protected readonly allowed = computed(() => this.view().allowed);
+  protected readonly isUnavailable = computed(
+    () => this.unavailable() || this.view()?.planUnavailable === true,
+  );
+  protected readonly timeline = computed(() => this.view()?.timeline);
+  /** Nothing is offered without a view or while the plan source is down. */
+  protected readonly allowed = computed(() =>
+    this.isUnavailable()
+      ? MEETING_AGENDA_NOTHING_ALLOWED
+      : (this.view()?.allowed ?? MEETING_AGENDA_NOTHING_ALLOWED),
+  );
   protected readonly me = computed(
-    () => this.view().viewer.participantId || undefined,
+    () => this.view()?.viewer.participantId || undefined,
   );
   private readonly clockNow = computed(
     () => this.now()?.getTime() ?? this.ticked(),
   );
-  protected readonly step = computed(() =>
-    agendaStep(
-      this.timeline(),
-      this.clockNow(),
-      this.clockOffsetMs(),
-      this.me(),
-    ),
-  );
-  protected readonly rows = computed(() =>
-    agendaRows(this.timeline(), this.step()),
-  );
+  protected readonly step = computed(() => {
+    const tl = this.timeline();
+    return tl
+      ? agendaStep(tl, this.clockNow(), this.clockOffsetMs(), this.me())
+      : NO_STEP;
+  });
+  protected readonly rows = computed(() => {
+    const tl = this.timeline();
+    return tl ? agendaRows(tl, this.step()) : [];
+  });
   private readonly startTime = computed(() => {
-    const first = this.timeline().slots.find((s) => s.start)?.start;
+    const first = this.timeline()?.slots.find((s) => s.start)?.start;
     if (!first) return undefined;
     return formatMeetingTime(first, {
       timeZone: this.timeZone(),
@@ -270,13 +320,14 @@ export class MeetingAgendaComponent {
     return this.nextIsMe() ? l.youAreNext : l.nextUp(this.name(s.next));
   });
   protected readonly masterName = computed(() => {
-    const m = this.timeline().master;
-    return m ? this.labels().master(this.name(m)) : '';
+    const m = this.timeline()?.master;
+    return m && !this.isUnavailable() ? this.labels().master(this.name(m)) : '';
   });
   protected readonly vote = computed(() => this.step().vote);
 
   /** The turn's buttons the server allows now, in a fixed order. */
   protected readonly buttons = computed<IAgendaButton[]>(() => {
+    if (this.isUnavailable()) return [];
     const s = this.step();
     const a = this.allowed();
     const l = this.labels();
@@ -305,6 +356,7 @@ export class MeetingAgendaComponent {
 
   /** The secondary actions under the list: propose an early end, the master seat. */
   protected readonly more = computed<IAgendaButton[]>(() => {
+    if (this.isUnavailable()) return [];
     const a = this.allowed();
     const l = this.labels();
     const list: IAgendaButton[] = [];
@@ -334,10 +386,11 @@ export class MeetingAgendaComponent {
         clearTimeout(timer);
         if (destroyed) return;
         const s = untracked(() => this.step());
-        const clock = !s.paused && agendaHasClock(s);
+        const shown = !untracked(this.isUnavailable);
+        const clock = shown && !s.paused && agendaHasClock(s);
         // A vote runs on wall time, also while the agenda is paused.
         const running =
-          clock || s.vote?.status === 'open' || s.kind === 'before';
+          shown && (clock || s.vote?.status === 'open' || s.kind === 'before');
         const left = clock ? s.remainingMs % 1000 : 0;
         timer = setTimeout(
           () => {
@@ -351,12 +404,18 @@ export class MeetingAgendaComponent {
     });
 
     // Speak only at turn changes, pause/resume, the speaker's own one-minute
-    // and ten-second marks, and the vote opening or closing.
+    // and ten-second marks, and the vote opening or closing. While the plan
+    // source is down only that is said (its line is a status of its own),
+    // and the next step after it is not compared with the one before.
     let prev: IMeetingAgendaStep | undefined;
     effect(() => {
       const next = this.step();
       const text = this.textInput();
       const name = (id: string) => this.name(id);
+      if (this.isUnavailable() || !this.view()) {
+        prev = undefined;
+        return;
+      }
       untracked(() => {
         const words = [
           agendaAnnouncement(prev, next, agendaStepKey, text),
@@ -386,9 +445,10 @@ export class MeetingAgendaComponent {
     kind: MeetingAgendaAdjustKind,
     vote?: MeetingAgendaVoteChoice,
   ): void {
-    if (this.pending()) return;
+    const tl = this.timeline();
+    if (this.pending() || !tl || this.isUnavailable()) return;
     this.pressed = true;
-    this.adjust.emit(agendaIntent(kind, this.timeline(), this.step(), vote));
+    this.adjust.emit(agendaIntent(kind, tl, this.step(), vote));
   }
 
   /** The pressed button went away with the answer: keep the keyboard in the agenda. */

@@ -4,6 +4,7 @@ import {
   DestroyRef,
   ElementRef,
   Injector,
+  viewChild,
   LOCALE_ID,
   afterNextRender,
   computed,
@@ -89,7 +90,9 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
       @case ('prompt') {
         @if (prompt(); as p) {
           <section
+            #panel
             role="dialog"
+            (scroll)="measure()"
             data-testid="consent"
             [attr.data-mode]="p.mode"
             [attr.aria-labelledby]="id + '-t'"
@@ -97,20 +100,45 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
               (labels().draftNotice ? id + '-d ' : '') + id + '-b'
             "
           >
-            <div class="text" data-testid="consent-text">
-              @if (labels().draftNotice) {
-                <p class="draft" [id]="id + '-d'">
-                  {{ labels().draftNotice }}
-                </p>
-              }
-              <h2 [id]="id + '-t'" tabindex="-1">{{ p.title }}</h2>
-              <p class="body" [id]="id + '-b'">{{ p.body }}</p>
-              @if (p.points.length) {
-                <ul>
-                  @for (point of p.points; track $index) {
-                    <li>{{ point }}</li>
-                  }
-                </ul>
+            <div
+              class="read"
+              [style.min-height]="readMin()"
+              [style.max-height]="readMax()"
+            >
+              <div
+                #text
+                class="text"
+                data-testid="consent-text"
+                [attr.tabindex]="scrolls() ? 0 : null"
+                (scroll)="measure()"
+              >
+                @if (labels().draftNotice) {
+                  <p class="draft" [id]="id + '-d'">
+                    {{ labels().draftNotice }}
+                  </p>
+                }
+                <h2 [id]="id + '-t'" tabindex="-1">{{ p.title }}</h2>
+                <p class="body" [id]="id + '-b'">{{ p.body }}</p>
+                @if (p.points.length) {
+                  <ul>
+                    @for (point of p.points; track $index) {
+                      <li>{{ point }}</li>
+                    }
+                  </ul>
+                }
+              </div>
+              @if (more()) {
+                <!-- A pointer shortcut only: the text itself takes the keyboard. -->
+                <button
+                  type="button"
+                  class="more"
+                  tabindex="-1"
+                  aria-hidden="true"
+                  data-testid="consent-more"
+                  (click)="scrollMore()"
+                >
+                  {{ labels().scrollForMore }} ↓
+                </button>
               }
             </div>
             <div class="foot">
@@ -136,17 +164,24 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
                 }
                 <button
                   type="button"
+                  class="quiet"
                   [attr.data-testid]="
                     p.mode === 'ask' ? 'consent-later' : 'consent-keep'
+                  "
+                  [attr.aria-describedby]="
+                    p.mode === 'ask' ? id + '-later' : null
                   "
                   [disabled]="!!busy()"
                   (click)="p.mode === 'ask' ? later() : close()"
                 >
-                  <span class="c">{{
-                    p.mode === 'ask'
-                      ? labels().decideLater
-                      : labels().keepAnswer
-                  }}</span>
+                  @if (p.mode === 'ask') {
+                    <span class="c">{{ labels().decideLater }}</span>
+                    <span class="n" [id]="id + '-later'">{{
+                      labels().decideLaterNote
+                    }}</span>
+                  } @else {
+                    <span class="c">{{ labels().keepAnswer }}</span>
+                  }
                 </button>
               </div>
               <p class="small">
@@ -163,6 +198,18 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
                 </button>
               </p>
             </div>
+            @if (below()) {
+              <button
+                type="button"
+                class="more below"
+                tabindex="-1"
+                aria-hidden="true"
+                data-testid="consent-below"
+                (click)="scrollBelow()"
+              >
+                {{ labels().scrollForMore }} ↓
+              </button>
+            }
           </section>
         }
       }
@@ -202,6 +249,17 @@ export class MeetingConsentComponent {
   private readonly injector = inject(Injector);
   private readonly localeId = inject(LOCALE_ID);
   protected readonly busy = signal<string | undefined>(undefined);
+  /** The text is longer than its box, and the part below is unread. */
+  protected readonly scrolls = signal(false);
+  protected readonly more = signal(false);
+  /** In the call's column: the panel itself has more below (the choices). */
+  protected readonly below = signal(false);
+  /** In the call's column: the text's box, at least to the third point's end. */
+  protected readonly readMin = signal<string | null>(null);
+  /** …and never more than the text, so the choices follow it. */
+  protected readonly readMax = signal<string | null>(null);
+  private readonly text = viewChild<ElementRef<HTMLElement>>('text');
+  private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
   /** Where the keyboard was before the prompt took it. */
   private returnTo: HTMLElement | undefined;
 
@@ -281,6 +339,31 @@ export class MeetingConsentComponent {
         labels: { wordingId: l.wordingId, locale: l.locale },
       });
     });
+    // Whether the text overflows its box (only in the wide call's column).
+    let observer: ResizeObserver | undefined;
+    inject(DestroyRef).onDestroy(() => observer?.disconnect());
+    effect(() => {
+      const el = this.text()?.nativeElement;
+      observer?.disconnect();
+      observer = undefined;
+      if (!el) {
+        untracked(() => {
+          this.scrolls.set(false);
+          this.more.set(false);
+          this.below.set(false);
+          this.readMin.set(null);
+          this.readMax.set(null);
+        });
+        return;
+      }
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(() => this.measure());
+        observer.observe(el);
+        const panel = this.panel()?.nativeElement;
+        if (panel) observer.observe(panel);
+      }
+      untracked(() => this.measure());
+    });
     // Focus: into the prompt when the person asked for it, or when nothing
     // else had the keyboard; to the chip after "Decide later"; back where
     // it was when it goes.
@@ -327,6 +410,48 @@ export class MeetingConsentComponent {
     if ('withdrawn' in result) this.withdrawn.emit(result.withdrawn);
     else this.answered.emit(result.answered);
     if (this.changing()) this.changing.set(false);
+  }
+
+  protected measure(): void {
+    const el = this.text()?.nativeElement;
+    const panel = this.panel()?.nativeElement;
+    if (!el || !panel) return;
+    // A column (the room's wide call) bounds the panel's height; there the
+    // text's box keeps the first three points whole, at least.
+    const column =
+      getComputedStyle(panel).getPropertyValue('--smc-h').trim() !== '';
+    const third = el.querySelectorAll('li')[2] as HTMLElement | undefined;
+    // (+ the "Scroll for more" fade's height, so it never covers them) and
+    // 55 % of the column, or the whole text where that is shorter.
+    const last = el.lastElementChild as HTMLElement | null;
+    const whole = Math.ceil(last ? last.offsetTop + last.offsetHeight + 4 : 0);
+    const need = third
+      ? Math.ceil(third.offsetTop + third.offsetHeight + 52)
+      : 0;
+    this.readMax.set(column ? `${whole}px` : null);
+    this.readMin.set(
+      !column
+        ? null
+        : third
+          ? `min(${whole}px, max(55%, 11.5em, ${need}px))`
+          : `${whole}px`,
+    );
+    const left = (b: HTMLElement) =>
+      b.scrollHeight - b.clientHeight - b.scrollTop;
+    this.scrolls.set(el.scrollHeight - el.clientHeight > 2);
+    this.more.set(left(el) > 8);
+    this.below.set(column && left(panel) > 8);
+  }
+
+  /** "Scroll for more": most of a box further down. */
+  protected scrollMore(): void {
+    const el = this.text()?.nativeElement;
+    el?.scrollBy({ top: el.clientHeight * 0.8, behavior: 'smooth' });
+  }
+
+  protected scrollBelow(): void {
+    const el = this.panel()?.nativeElement;
+    el?.scrollBy({ top: el.clientHeight * 0.6, behavior: 'smooth' });
   }
 
   /** "Decide later": nothing is sent; the person stays counted as not agreed. */

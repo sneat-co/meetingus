@@ -1,7 +1,7 @@
-/* No border or fill of its own outside the call's panel: in the invitation
-   it is a section of it, under the controls a section of the page. The room
-   gives the slot its colours and, as a panel over the video, its height
-   (--smc-max-h): then only the text scrolls, the choices stay in view. */
+/* No border or fill of its own: in the invitation it is a section of it,
+   under the controls a section of the page. In a wide call the room makes
+   it a column of the stage (--smc-h): then only the text scrolls, never
+   below --smc-text-min, and the choices stay in view under it. */
 :host {
   display: block;
   color: var(--smr-text, inherit);
@@ -15,20 +15,40 @@ section {
   flex-direction: column;
   gap: 12px;
   box-sizing: border-box;
+  height: var(--smc-h, auto);
   max-width: var(--smc-max-w, 64ch);
-  max-height: var(--smc-max-h, none);
   margin-inline: auto;
+  /* Only if the text's minimum and the choices outgrow the column. */
+  overflow-y: var(--smc-overflow, visible);
 }
+.read,
 .text {
   display: flex;
   flex: 1 1 auto;
+}
+.read {
+  position: relative;
+  min-height: var(--smc-text-min, auto);
+}
+.text {
   flex-direction: column;
   gap: 10px;
-  /* The title and the first lines always show; the rest scrolls. */
-  min-height: 3.5em;
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
 }
+button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.more,
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+/* "Scroll for more" (only in the call's column) is drawn by the room's slot. */
 p,
 h2,
 ul {
@@ -48,12 +68,15 @@ h2 {
   font-weight: 600;
   opacity: 0.85;
 }
+.text > p:not(.draft),
+ul {
+  font-size: var(--smc-size, 0.9375rem);
+}
 ul {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding-inline-start: 1.25em;
-  font-size: 0.9375rem;
 }
 .foot {
   display: flex;
@@ -61,10 +84,11 @@ ul {
   flex-direction: column;
   gap: 10px;
 }
-/* Every answer, "Decide later" and "Keep my answer" weigh the same. */
+/* Every answer, "Decide later" and "Keep my answer": one size, one style,
+   stacked; the way out is the quiet one, never the smaller one. */
 .choices {
   display: grid;
-  grid-template-columns: var(--smc-grid, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .choices button,
@@ -74,7 +98,7 @@ ul {
   justify-content: center;
   gap: 2px;
   min-height: 48px;
-  padding: 10px 14px;
+  padding: 9px 14px;
   border: 1px solid
     var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
   border-radius: var(--smr-radius, 12px);
@@ -82,10 +106,10 @@ ul {
     --smr-surface,
     color-mix(in srgb, currentColor 6%, transparent)
   );
-  color: inherit;
-  font: inherit;
   text-align: start;
-  cursor: pointer;
+}
+.choices .quiet {
+  background: none;
 }
 .c,
 .a {
@@ -93,25 +117,25 @@ ul {
 }
 .n,
 .small {
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
   opacity: 0.85;
 }
+/* Inline, so the line keeps its height; the target grows round it. */
 .link {
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
+  position: relative;
   text-decoration: underline;
-  cursor: pointer;
+}
+.link::after {
+  content: '';
+  position: absolute;
+  inset: -13px -4px;
 }
 .chip {
   flex-direction: row;
   align-items: center;
   gap: 8px;
   width: fit-content;
-  min-height: 44px;
   padding: 8px 16px;
   border-radius: 999px;
   font-size: 0.875rem;

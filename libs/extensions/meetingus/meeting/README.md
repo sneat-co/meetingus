@@ -230,8 +230,8 @@ of your own must be complete: there is no silent English fallback).
 ```html
 <sneat-meeting-room ... [recording]="consentRecording()" [recordingAction]="consent.mine && consent.mine !== 'needed' ? consentLabels.changeAnswer : ''" (recordingPressed)="changing.set(true)">
   <!-- 1. the side column: the agenda first, so its summary stays in view on phones -->
-  @if (agenda.view(); as view) {
-  <sneat-meeting-agenda [view]="view" [pending]="agenda.pending()" [clockOffsetMs]="agenda.offsetMs()" [labels]="agendaLabels" [names]="aliases" (adjust)="agenda.adjust($event)" />
+  @if (agenda.view() || agenda.unavailable()) {
+  <sneat-meeting-agenda [view]="agenda.view()" [unavailable]="agenda.unavailable()" [pending]="agenda.pending()" [clockOffsetMs]="agenda.offsetMs()" [labels]="agendaLabels" [names]="aliases" (adjust)="agenda.adjust($event)" />
   }
   <sneat-meeting-recording-status [state]="consent" [labels]="consentLabels" (changeAnswer)="changing.set(true)" (startRecording)="..." (stopRecording)="..." />
   <!-- 2. the question that outlives Join -->
@@ -241,15 +241,22 @@ of your own must be complete: there is no silent English fallback).
 </sneat-meeting-room>
 ```
 
-| Slot           | Wide (the room is 601 px or more)                                                                                                                                                                                                 | Phones                                                                                                                                  |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| default (side) | a column beside the video, up to 420 px (from 900 px)                                                                                                                                                                             | under the people; the stage leaves the first 64 px of it in view (`--smr-aside-peek`)                                                   |
-| `roomConsent`  | before the call, a section of the invitation. In the call, a panel over the lower part of the video, at most 60 % of its height: the text scrolls inside it, the choices stay in view, and the controls under the video stay free | before the call the same. In the call, a section of the page directly under the controls; the video gets compact while the prompt shows |
-| `roomPrejoin`  | under the invitation's buttons                                                                                                                                                                                                    | the same                                                                                                                                |
+| Slot           | Wide (the room is 601 px or more)                                                                                                                                                                                               | Phones                                                                                                                                  |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| default (side) | a column beside the video, up to 420 px (from 900 px)                                                                                                                                                                           | under the people; the stage leaves the first 64 px of it in view (`--smr-aside-peek`)                                                   |
+| `roomConsent`  | before the call, a section of the invitation. In the call, a column at the right of the video (up to 440 px, the stage's full height; the video reflows to its left and the stage takes the people row's height while it shows) | before the call the same. In the call, a section of the page directly under the controls; the video gets compact while the prompt shows |
+| `roomPrejoin`  | under the invitation's buttons                                                                                                                                                                                                  | the same                                                                                                                                |
 
 The prompt never covers the call's controls: Exit and Mute stay on screen
-without scrolling at 390×600, 390×844 and 1280×720 (checked by the
-screenshot harness's layout script). The agenda draws itself as a panel
+without scrolling at 390×600, 390×844, 1280×720, 1280×800 and 1366×768.
+In the wide column the text comes first and always has room: its box keeps
+at least 55 % of the column, 11.5em, and the end of the third point (above
+the "Scroll for more" fade), so the asker and the first three points show
+before any choice. The choices follow it, stacked and equal; where the
+column is too short for both (1280×720, and German or Russian at 1366×768)
+the column scrolls to them, says "Scroll for more", and never disables an
+answer for where it is scrolled. The screenshot harness's layout script
+checks all of this in English, German and Russian. The agenda draws itself as a panel
 beside the video and as a sheet under the controls on phones, with the
 one-line summary ("Maria's turn · 1:45 left") always shown and the list
 folded behind it. `plain` takes its border and fill away for a host that
@@ -305,7 +312,12 @@ outcome arrives. The live region speaks only at a turn change, at pause and
 resume, when a vote opens or ends, and to the current speaker at one minute
 and at ten seconds left.
 
-The wire mirror lives in one file, `meeting-agenda-wire.ts`. Later work:
+When the product's plan source fails (`plan_unavailable`, backend decision 16), the read answers `{reason: 'plan_unavailable', class: 'service'}`, or a view with `planUnavailable: true` that keeps the last pinned timeline with every `allowed` flag false; an adjustment is refused with the same reason. `MeetingAgendaClient.unavailable` is true in all of these cases; pass it to `<sneat-meeting-agenda [unavailable]>`, which then says only "The agenda is not available right now." (with the list read-only when a timeline is there) and offers no action. A `stale` adjustment answer carries `staleBecause` (`speaker_changed`, `master_changed`, `paused_changed`, `proposal_changed` or `timeline_changed`): the client adopts its fresh view, never resubmits, and reports the reason in `result().staleBecause` so the host can word it. `adjustment_limit` refusals (a spent budget, or the `master_set` and proposal cooldowns with `retryAfter`) are never retried; `result().retryAfter` gives the wait in seconds.
+
+The wire mirror lives in one file, `meeting-agenda-wire.ts`; a spec parses
+the backend's golden bodies, copied to `src/lib/room/testdata/` (source
+named there), and fails on any key, `allowed` flag or value the mirror
+does not declare. Later work:
 a UI to reorder the queue (`reorder` is in the wire and in `allowed`, with
 no button yet), and words for a refused or stale press (the client exposes
 `result()`).
@@ -345,8 +357,9 @@ canControlRecording? }`, with `mine` one of `needed`, `series`, `call`,
 - **Asking** (`mine` is `needed`): a title, the asker, the points of the
   disclosure in full, and the choices, none of them selected. A series: "Yes,
   record all calls", "Only this call", "No". One call: "Yes, record this
-  call", "No". Both add an equal "Decide later", which puts the prompt away
-  without answering (it counts as not agreed) and leaves a small "Recording
+  call", "No". Both add "Decide later" ("Recording stays off until you
+  answer."), the same size as the answers but the quiet one, which puts the
+  prompt away without answering (it counts as not agreed) and leaves a small "Recording
   request · Answer" chip that brings it back. One-to-one requests (series
   and single call) leave out every sentence about a group or sharing.
 - **Changing** ("Change my answer", 44 px, wherever the person's own answer
@@ -386,7 +399,8 @@ region says the status sentence once (`IMeetingRecording.spoken`).
 2. (Q5) When missed members can't watch (`missedMembersCanWatch: false`),
    the draft still has the sentence about a member who missed a call asking
    to watch. It is kept as drafted.
-3. "Decide later", the chip, "Not this call" / "Record this call too", the
+3. "Decide later" and its line "Recording stays off until you answer.",
+   "Scroll for more", the chip, "Not this call" / "Record this call too", the
    failure sentence and the wording-mismatch sentence are new text, not in
    the draft.
 

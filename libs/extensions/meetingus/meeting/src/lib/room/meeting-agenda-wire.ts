@@ -7,11 +7,13 @@
  * milliseconds (`null` when absent), durations integer milliseconds with an
  * `Ms` suffix, and lists are never null.
  *
- * Mirrors the coordinator's final shape of 2026-11-13 (`room_agenda`
- * `{viewer, timeline, allowed, etag}` | `{notModified, serverNow}` |
- * `{reason, class}`; `room_agenda_adjust` with per-kind staleness fields).
- * The location (`{product, spaceID, meetingID}`) is the host's: it is not
- * part of these types.
+ * Mirrors the backend's final goldens (`roomagenda4meetingus/testdata`,
+ * copied to `./testdata` and checked by `meeting-agenda-wire.spec.ts`):
+ * `room_agenda` `{viewer, planPinned, planUnavailable?, timeline, allowed,
+ * etag}` | `{notModified, serverNow}` | `{reason, class}`;
+ * `room_agenda_adjust` `{outcome, staleBecause?, reason?, retryAfter?,
+ * view}`. The location (`{product, spaceID, meetingID}`) is the host's: it
+ * is not part of these types.
  */
 
 /** `agenda4meetingus.Phase`. */
@@ -84,7 +86,7 @@ export interface IMeetingAgendaPendingTurn {
   readonly ownerId: string;
 }
 
-/** An end-early request (`TimelineEarlyEnd`). It never says who declined. */
+/** An end-early request (`TimelineEarlyEnd`). */
 export interface IMeetingAgendaEarlyEnd {
   readonly requestedAt: string;
   readonly requestedBy: string;
@@ -94,22 +96,10 @@ export interface IMeetingAgendaEarlyEnd {
   readonly outcome: MeetingAgendaEarlyEndOutcome;
   readonly approvedAt: string | null;
   readonly effectiveAt: string | null;
+  /** Who declined, or empty. Mirrored only: the agenda never shows it. */
+  readonly declinedBy: string;
   readonly declinedAt: string | null;
 }
-
-/** The core's adjustment kinds, as `rejected[].kind` names them. */
-export type MeetingAgendaCoreKind =
-  | 'master_set'
-  | 'master_release'
-  | 'pause'
-  | 'resume'
-  | 'skip'
-  | 'extend'
-  | 'reorder'
-  | 'end_early_request'
-  | 'end_early_approve'
-  | 'end_early_decline'
-  | 'done';
 
 /** The agenda core's adjustment refusals (`agenda4meetingus.Error`). */
 export type MeetingAgendaCoreError =
@@ -134,13 +124,20 @@ export type MeetingAgendaCoreError =
   | 'not_eligible'
   | 'not_voter'
   | 'not_speaker'
+  /** `early_end_propose` too close to the scheduled end (Grace + 5 s). */
+  | 'end_early_too_late'
   | 'invalid_plan';
 
-/** A rejected adjustment of the log (`RejectionDTO`). */
+/**
+ * A rejected adjustment of the log (`RejectionDTO`), in the request
+ * vocabulary: `kind` is an adjustment kind and `vote` says which answer an
+ * `early_end_vote` was.
+ */
 export interface IMeetingAgendaRejection {
   readonly index: number;
   readonly seq: number;
-  readonly kind: MeetingAgendaCoreKind;
+  readonly kind: MeetingAgendaAdjustKind;
+  readonly vote?: MeetingAgendaVoteChoice;
   readonly err: MeetingAgendaCoreError;
 }
 
@@ -159,6 +156,7 @@ export interface IMeetingAgendaTimeline {
   /** A change detector of the timeline (not of the plan or `allowed`: see `etag`). */
   readonly timelineVersion: number;
   readonly needsReview: boolean;
+  /** Why `needsReview` (e.g. `plan_changed`: the live plan differs from the pin). */
   readonly reviewReasons: readonly string[];
   readonly paused: boolean;
   readonly pausedAt: string | null;
@@ -168,8 +166,6 @@ export interface IMeetingAgendaTimeline {
   readonly master: string;
   readonly currentIndex: number;
   readonly speaker: string;
-  /** The owner of the next turn (the server's `pending[0]`), or empty. */
-  readonly next: string;
   readonly slotElapsedMs: number;
   readonly slotRemainingMs: number;
   readonly meetingElapsedMs: number;
@@ -181,18 +177,20 @@ export interface IMeetingAgendaTimeline {
   /** `plan`, `early_end` or `scheduled_end`. */
   readonly structuredEndedBy: string;
   readonly extensionEnd: string;
-  /** The plan is frozen (from the scheduled start on). */
-  readonly planPinned: boolean;
+  /** The next speaker's turn (the server's `pending[0]`), or `null` when none. */
+  readonly next: IMeetingAgendaPendingTurn | null;
   readonly slots: readonly IMeetingAgendaSlot[];
   readonly pending: readonly IMeetingAgendaPendingTurn[];
   readonly earlyEnds: readonly IMeetingAgendaEarlyEnd[];
   readonly unscheduled: readonly string[];
   readonly rejected: readonly IMeetingAgendaRejection[];
   readonly notYetEffective: readonly number[];
+  /** Who the room waits for (participant ids), until `waitingUntil`, and why. */
   readonly waitingFor: readonly string[];
   readonly waitingUntil: string | null;
   readonly waitingReason: MeetingAgendaWaitReason;
   readonly expected: readonly IMeetingAgendaExpected[];
+  /** Connected people with no turn (a mentor). */
   readonly observers: readonly string[];
 }
 
@@ -254,6 +252,17 @@ export interface IMeetingAgendaViewer {
 /** The agenda as one viewer sees it (`room_agenda` 200). */
 export interface IMeetingAgendaView {
   readonly viewer: IMeetingAgendaViewer;
+  /**
+   * The timeline is computed from the plan pinned on the epoch. `false`
+   * before the start (the live plan) and after it while no pin exists (then
+   * nothing is allowed).
+   */
+  readonly planPinned: boolean;
+  /**
+   * The plan source failed before the pin froze: the timeline is the last
+   * pin's and every `allowed` flag is `false` (decision 16, R2-M1).
+   */
+  readonly planUnavailable?: true;
   readonly timeline: IMeetingAgendaTimeline;
   readonly allowed: IMeetingAgendaAllowed;
   /** Changes exactly when anything but the clock readings changes: compare it to skip a re-render. */
@@ -266,9 +275,16 @@ export interface IMeetingAgendaNotModified {
   readonly serverNow: string;
 }
 
-/** Why there is no timeline (`not_found` is uniform; `schedule_unavailable`: the plan is invalid). */
+/**
+ * Why there is no timeline: `not_found` (policy, uniform), or
+ * `schedule_unavailable` (the plan is invalid) and `plan_unavailable` (the
+ * plan source failed and nothing was pinned), both class `service`.
+ */
 export type MeetingAgendaViewReason =
-  'not_found' | 'schedule_unavailable' | (string & Record<never, never>);
+  | 'not_found'
+  | 'schedule_unavailable'
+  | 'plan_unavailable'
+  | (string & Record<never, never>);
 
 export interface IMeetingAgendaReasonView {
   readonly reason: MeetingAgendaViewReason;
@@ -319,12 +335,30 @@ export interface IMeetingAgendaAdjustRequest {
 
 export type MeetingAgendaAdjustOutcome = 'applied' | 'refused' | 'stale';
 
+/** Why a `stale` answer is stale (the view it carries is the fresh one). */
+export type MeetingAgendaStaleBecause =
+  /** `extend_60 | done | skip`: the current slot is not `basedOnSlot`. */
+  | 'speaker_changed'
+  /** `master_set | master_release`: the seat is taken / not the viewer's. */
+  | 'master_changed'
+  /** `pause | resume`: already paused / not paused. */
+  | 'paused_changed'
+  /** `early_end_propose | early_end_vote`: a proposal is open / not the one voted on. */
+  | 'proposal_changed'
+  /** `reorder` (`basedOnVersion`), or a proposal while the structured part is not running. */
+  | 'timeline_changed';
+
 /** Why an adjustment was refused: a core error, or the room's own reasons. */
 export type MeetingAgendaRefusalReason =
   | MeetingAgendaCoreError
   | 'not_found'
   | 'schedule_unavailable'
-  /** The epoch's log is full; the timeline keeps working. */
+  /** The plan source failed: nothing can be adjusted until it is back. */
+  | 'plan_unavailable'
+  /**
+   * A budget of the person (or the log) is spent; with `retryAfter` for the
+   * `master_set` and proposal cooldowns. Never retried automatically.
+   */
   | 'adjustment_limit'
   /** The server could not stamp it in time: retry after `retryAfter`. */
   | 'retry';
@@ -332,9 +366,12 @@ export type MeetingAgendaRefusalReason =
 /** `room_agenda_adjust` 200. */
 export interface IMeetingAgendaAdjustResponse {
   readonly outcome: MeetingAgendaAdjustOutcome;
+  /** With `stale` only. */
+  readonly staleBecause?: MeetingAgendaStaleBecause;
   readonly reason?: MeetingAgendaRefusalReason;
-  /** Whole seconds, at least 1, for a `retry` refusal. */
+  /** Whole seconds, at least 1: a `retry` refusal or an `adjustment_limit` cooldown. */
   readonly retryAfter?: number;
+  /** The caller's fresh view, or why there is none (`{reason, class}`). */
   readonly view: MeetingAgendaViewBody;
 }
 
@@ -364,4 +401,29 @@ export function isMeetingAgendaNotModified(
   body: MeetingAgendaReadResponse | undefined | null,
 ): body is IMeetingAgendaNotModified {
   return !!body && 'notModified' in body && body.notModified === true;
+}
+
+/** A `{reason, class}` body: no timeline, and why. */
+export function isMeetingAgendaReasonView(
+  body: MeetingAgendaReadResponse | undefined | null,
+): body is IMeetingAgendaReasonView {
+  return (
+    !!body &&
+    !isMeetingAgendaView(body) &&
+    !isMeetingAgendaNotModified(body) &&
+    'reason' in body &&
+    typeof body.reason === 'string' &&
+    !!body.reason
+  );
+}
+
+/**
+ * The plan source failed (decision 16): a `plan_unavailable` body, or a view
+ * with `planUnavailable` (the last pin's timeline, nothing allowed).
+ */
+export function isMeetingAgendaPlanUnavailable(
+  body: MeetingAgendaReadResponse | undefined | null,
+): boolean {
+  if (isMeetingAgendaView(body)) return body.planUnavailable === true;
+  return isMeetingAgendaReasonView(body) && body.reason === 'plan_unavailable';
 }

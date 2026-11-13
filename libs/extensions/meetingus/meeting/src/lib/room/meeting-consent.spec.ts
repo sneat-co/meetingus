@@ -219,16 +219,16 @@ describe('the wording shown is the wording consented to', () => {
       ).toBe(k);
     }
     const d = consentDisclosure();
-    const noApprover: Partial<typeof d.facts> = { ...d.facts };
-    delete noApprover.approver;
-    expect(
-      consentFactsProblem({ ...d, facts: noApprover as typeof d.facts }),
-    ).toBe('approver');
-    const noMissed: Partial<typeof d.facts> = { ...d.facts };
-    delete noMissed.missedMembersCanWatch;
-    expect(
-      consentFactsProblem({ ...d, facts: noMissed as typeof d.facts }),
-    ).toBe('missedMembersCanWatch');
+    const without = (key: keyof typeof d.facts) =>
+      Object.fromEntries(
+        Object.entries(d.facts).filter(([k]) => k !== key),
+      ) as unknown as typeof d.facts;
+    const noApprover = without('approver');
+    expect(consentFactsProblem({ ...d, facts: noApprover })).toBe('approver');
+    const noMissed = without('missedMembersCanWatch');
+    expect(consentFactsProblem({ ...d, facts: noMissed })).toBe(
+      'missedMembersCanWatch',
+    );
     // A one-to-one flag that contradicts the kind is wrong, not defaulted.
     expect(consentFactsProblem({ ...d, kind: 'one_to_one' })).toBe('oneToOne');
     expect(consentFactsProblem({ ...d, facts: undefined as never })).toBe(
