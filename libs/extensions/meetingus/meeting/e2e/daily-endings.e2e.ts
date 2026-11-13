@@ -16,6 +16,8 @@ interface ICase {
   readonly atJoin?: readonly [string, number];
   readonly text: string;
   readonly buttons: readonly string[];
+  /** The line under the first button. */
+  readonly note?: string;
   readonly events: readonly string[];
 }
 
@@ -25,15 +27,16 @@ const CASES: readonly ICase[] = [
   {
     name: 'displaced',
     end: 'displaced',
-    text: "You're connected on another device. This disconnects your other device.",
+    text: "You're connected on another device.",
     buttons: ['use-here:Use this device instead', BACK],
+    note: 'This disconnects your other device.',
     events: ['entered', 'exited:displaced'],
   },
   {
     name: 'ejected-no-answer',
     end: 'ejected',
-    text: 'The call ended.',
-    buttons: ['retry:Try again', BACK],
+    text: "You're no longer in the call.",
+    buttons: [BACK, 'retry:Try again'],
     events: ['entered', 'exited:ended-for-you'],
   },
   {
@@ -131,6 +134,18 @@ for (const c of CASES) {
     await ended(page);
     await page.waitForTimeout(150);
     expect(await shown(page)).toEqual({ text: c.text, buttons: c.buttons });
+    const note = page.locator('[data-testid="button-note"]');
+    if (c.note) {
+      await expect(note).toHaveText(c.note);
+      // Under its button, not beside it.
+      const [b, n] = await Promise.all([
+        page.locator('sneat-meeting-room-actions button').first().boundingBox(),
+        note.boundingBox(),
+      ]);
+      expect(n?.y ?? 0).toBeGreaterThanOrEqual((b?.y ?? 0) + (b?.height ?? 1));
+    } else {
+      await expect(note).toHaveCount(0);
+    }
     expect(
       await page.evaluate(
         () => (window as unknown as { __events: string[] }).__events,
@@ -168,7 +183,7 @@ test('call ending: "Use this device instead" goes back through the entry and joi
   await page.waitForSelector('sneat-meeting-room[data-state="joined"]');
 });
 
-test('call ending: the host is slow to answer: no button meanwhile', async ({
+test('call ending: the host is slow to answer: a spinner and Back meanwhile', async ({
   page,
 }) => {
   await page.goto('/endings.html?explain=hang');
@@ -178,10 +193,21 @@ test('call ending: the host is slow to answer: no button meanwhile', async ({
     (window as unknown as { __end: (n: string) => void }).__end('ejected'),
   );
   await ended(page);
-  expect(await shown(page)).toEqual({ text: 'The call ended.', buttons: [] });
+  expect(await shown(page)).toEqual({
+    text: "You're no longer in the call.",
+    buttons: [BACK],
+  });
+  await expect(
+    page.locator('[data-testid="status"] sneat-meeting-spinner'),
+  ).toBeVisible();
   if (SHOTS) {
     await page.screenshot({
       path: `${SHOTS}/ejected-asking-host-desktop.png`,
+      fullPage: true,
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({
+      path: `${SHOTS}/ejected-asking-host-390.png`,
       fullPage: true,
     });
   }

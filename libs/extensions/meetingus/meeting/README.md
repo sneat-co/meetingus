@@ -161,23 +161,27 @@ When the call ends without Exit, the notice says why, in plain words, and
 offers only what can work (every new entry goes through `requestEntry`,
 never an old credential):
 
-| Cause           | Notice                                                                        | Buttons                                  |
-| --------------- | ----------------------------------------------------------------------------- | ---------------------------------------- |
-| `ended`         | "The call has ended."                                                         | Back to session                          |
-| `removed`       | "You were removed from this call."                                            | Back to session                          |
-| `displaced`     | "You're connected on another device." / "This disconnects your other device." | Use this device instead, Back to session |
-| `ended-for-you` | "The call ended."                                                             | Try again, Back to session               |
+| Cause           | Notice                                | Buttons                                                                                        |
+| --------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `ended`         | "The call has ended."                 | Back to session                                                                                |
+| `removed`       | "You were removed from this call."    | Back to session                                                                                |
+| `displaced`     | "You're connected on another device." | Use this device instead (with "This disconnects your other device." under it), Back to session |
+| `ended-for-you` | "You're no longer in the call."       | Back to session, then Try again                                                                |
 
 `ended-for-you` is what a provider reports when it cannot tell an end, a
-removal and an expiry apart (Daily sends the same eject for all of them).
-Give the room `[explainEnding]` to tell it: a function of an `AbortSignal`
-that answers from the server's room state, `ended` (the room is closing,
-closed, cancelled or moved, or its time ran out), `removed` (the person's
-entry was revoked) or `unknown` (the room is still open to them). Meanwhile
-the notice says "The call ended." with no button; after at most
-`MEETING_EXPLAIN_ENDING_TIMEOUT_MS` (4 s), a rejection or `unknown`, it
-stays so, with Try again. `(exited)` waits for the answer and carries it.
-A full call says "This call is full." with Try again.
+removal and an expiry apart (Daily sends the same eject for all of them;
+most often the session simply closed, so the way back leads). Give the room
+`[explainEnding]` to tell it: a function of an `AbortSignal` that answers
+from the server's room state, `ended` (the room is closing, closed,
+cancelled or moved, or its time ran out), `removed` (the person's entry was
+revoked) or `unknown` (the room is still open to them). Meanwhile the notice
+shows a quiet spinner and "Back to session"; after at most
+`MEETING_EXPLAIN_ENDING_TIMEOUT_MS` (4 s), a rejection or `unknown`, Try
+again joins as the second way. `(exited)` waits for the answer and carries
+it. A host that enables Daily for real users should wire `explainEnding`:
+without it, every normal end the server closes with an eject reads
+"You're no longer in the call.". A full call says "This call is full." with
+Try again.
 
 Focus and speech: when the pressed button gives way to the next step, focus
 moves there (the microphone toggle in the call, the notice after a failure,
@@ -274,7 +278,7 @@ import { provideDailyRoomAdapter } from '@sneat/ext-meeting/daily';
       // The backend's token carries no user_name: name connections from
       // the host's own map of aliases ({alias}-{slot} user ids).
       participantName: ({ personAlias, isLocal, providerName }) =>
-        names.get(personAlias ?? '') ?? providerName ?? (isLocal ? 'You' : ''),
+        names.get(personAlias ?? '') || providerName || (isLocal ? 'You' : ''),
       messages: { unsupportedBrowser: '…', deviceInUse: '…' },
     }),
   ],
@@ -282,7 +286,8 @@ import { provideDailyRoomAdapter } from '@sneat/ext-meeting/daily';
 ```
 
 `@daily-co/daily-js` is an optional peer dependency (pinned exactly in the
-workspace, `~0.94.0` for consumers). Nothing of it is in the main entry or in
+workspace, `>=0.94.0 <1.0.0` for consumers: Daily retires old daily-js
+versions, so keep it current). Nothing of it is in the main entry or in
 `@sneat/ext-meeting/testing`; the daily entry imports its types only and loads
 the code with `import()` on the first "Check camera" or join, so a page that
 never starts a call never downloads it (about 71 KB gzipped, plus the call
@@ -290,6 +295,13 @@ machine bundle daily-js then fetches from Daily's CDN). An ESLint rule and a
 spec (`daily-entry-boundary.spec.ts`) keep it that way. Daily allows one call
 object per page: the adapter creates one per preview or call, destroys it
 when that ends, and waits for the previous one to be gone before the next.
+
+The entry exports only `DailyRoomAdapter`, `provideDailyRoomAdapter` and
+the types of their options (`DailyRoomAdapterOptions`, `IDailyRoomMessages`,
+`DailyNameFn`, `IDailyNameRequest`, and `DailyApi`/`DailyCallPort` for
+`load`); Daily's mappings and the stage stay internal. If remote voices are
+held back by the browser's autoplay rules (iOS Safari), they start on the
+person's next press or key.
 
 Options: `participantName`, `logger` (every Daily error, with tokens, JWTs
 and URL queries cut out; default the injected `ErrorLogger`, else
@@ -302,23 +314,24 @@ touching daily-js), `load` (tests).
 
 How Daily's outcomes show in the room:
 
-| Daily                                                                             | Room                                                                        |
-| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `exp-token`, `nbf-token` at join                                                  | `entry-expired` (the room asks the entry again once; never rejoins with it) |
-| `ejected` "Duplicate user_id" in the call (the same person on another device)     | left, cause `displaced`                                                     |
-| `ejected` "Meeting has ended" in the call (eject, ban, room or token `exp`)       | left, cause `ended-for-you` (the host's `explainEnding` refines it)         |
-| `ejected` at join (banned)                                                        | `entry-refused`                                                             |
-| `no-room` in the call (the room was deleted: how the server ends a call)          | left, cause `ended`                                                         |
-| `exp-room`, `no-room` at join                                                     | `room-closed`                                                               |
-| `meeting-full`                                                                    | `room-full`                                                                 |
-| `not-allowed`                                                                     | `entry-refused` (retryable)                                                 |
-| `connection-error`, join rejected                                                 | `offline` when the browser is offline, else `network`                       |
-| `end-of-life`, `undefined-mediadevices`, `supportedBrowser().supported === false` | `provider-unavailable` (not retryable, with `messages.unsupportedBrowser`)  |
-| camera / microphone permission denied                                             | `permission-denied-camera` / `permission-denied-microphone`                 |
-| no device, constraints not met                                                    | `no-camera` / `no-microphone`                                               |
-| device in use by another app                                                      | `other` (retryable, with `messages.deviceInUse`)                            |
-| `network-connection` interrupted                                                  | `reconnecting`, then `joined` again                                         |
-| `network-quality-change` `bad` for 4 s                                            | `connectionQuality` `poor`                                                  |
+| Daily                                                                         | Room                                                                        |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `exp-token`, `nbf-token` at join                                              | `entry-expired` (the room asks the entry again once; never rejoins with it) |
+| `ejected` "Duplicate user_id" in the call (the same person on another device) | left, cause `displaced`                                                     |
+| `ejected` "Meeting has ended" in the call (eject, ban, room or token `exp`)   | left, cause `ended-for-you` (the host's `explainEnding` refines it)         |
+| `ejected` at join (banned)                                                    | `entry-refused`                                                             |
+| `no-room` in the call (the room was deleted: how the server ends a call)      | left, cause `ended`                                                         |
+| `exp-room`, `no-room` at join                                                 | `room-closed`                                                               |
+| `meeting-full`                                                                | `room-full`                                                                 |
+| `not-allowed`                                                                 | `entry-refused` (retryable)                                                 |
+| `connection-error`, join rejected                                             | `offline` when the browser is offline, else `network`                       |
+| `undefined-mediadevices`, `supportedBrowser().supported === false`            | `provider-unavailable` (not retryable, with `messages.unsupportedBrowser`)  |
+| `end-of-life` (Daily retired this daily-js version: upgrade it)               | `provider-unavailable` (not retryable, the room's own words)                |
+| camera / microphone permission denied                                         | `permission-denied-camera` / `permission-denied-microphone`                 |
+| no device, constraints not met                                                | `no-camera` / `no-microphone`                                               |
+| device in use by another app                                                  | `other` (retryable, with `messages.deviceInUse`)                            |
+| `network-connection` interrupted                                              | `reconnecting`, then `joined` again                                         |
+| `network-quality-change` `bad` for 4 s                                        | `connectionQuality` `poor`                                                  |
 
 Page requirements:
 

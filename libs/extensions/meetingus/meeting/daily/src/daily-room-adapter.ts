@@ -110,6 +110,8 @@ interface ISession {
   closed: boolean;
   /** Settles once the session is let go and the state that follows is set. */
   finish?: Promise<void>;
+  /** Bumped per device refresh: only the latest answer is shown. */
+  deviceAsk: number;
 }
 
 const RELEASE_TIMEOUT_MS = 5000;
@@ -191,6 +193,12 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
   private readonly messages: IDailyRoomMessages;
   private readonly roomHost: RegExp;
   private loading: Promise<DailyApi> | undefined;
+  /**
+   * The latest `open()`, settled once its caller has taken (or let go of)
+   * the call object: the next `open()` starts only then, so a superseded
+   * preview is released before a join creates its own call object.
+   */
+  private opening: Promise<void> = Promise.resolve();
   private destroyed = false;
   /** Bumped by `leave` and `destroy`: a join or preview of an older one stops. */
   private gen = 0;
@@ -217,6 +225,10 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     const stray = this.previewSession;
     this.previewSession = undefined;
     if (stray) void this.release(stray);
+    // A second join replaces the first call: never two capturing at once.
+    const earlier = this.session;
+    this.session = undefined;
+    if (earlier) void this.release(earlier);
     const gen = this.gen;
     this.focused = undefined;
     this.people.set([]);
@@ -467,8 +479,24 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     return this.loading;
   }
 
-  /** A new call object, its listeners and its stage. */
-  private async open(doc: Document): Promise<ISession> {
+  /**
+   * A new call object, its listeners and its stage, once the previous
+   * `open()` of this adapter is settled and its caller has kept or let go of
+   * its call object (Check camera, then Join, before daily-js has loaded).
+   */
+  private open(doc: Document): Promise<ISession> {
+    const before = this.opening;
+    const next = before.then(() => this.create(doc));
+    // Resolves a turn after `next`: its caller (which awaits `next` itself)
+    // runs first and releases a call object it no longer wants.
+    this.opening = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  private async create(doc: Document): Promise<ISession> {
     const daily = await this.load();
     await released;
     if (this.destroyed) throw new Error('adapter destroyed');
@@ -503,6 +531,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       wanted: { video: false, audio: false },
       joinedOnce: false,
       closed: false,
+      deviceAsk: 0,
       stage: new DailyStage(doc, {
         names: this.options.namesOnTiles ?? true,
         onPlayFailed: (kind, e) => this.log(`play ${kind}`, e, s),
@@ -582,7 +611,6 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       const next = fatalState(
         e.error?.type,
         s.joinedOnce,
-        this.messages,
         e.error?.msg || e.errorMsg,
       );
       if (s.previewWait) {
@@ -593,7 +621,8 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
         );
         return;
       }
-      this.endSession(s, next);
+      // Daily has ended the call itself: say so now, not after destroy().
+      this.endSession(s, next, true);
     });
     this.on(s, 'left-meeting', () => {
       // Not ours (ours detach first): the call ended around the person.
@@ -709,12 +738,14 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
   }
 
   private async refreshDevices(s: ISession): Promise<void> {
+    const ask = ++s.deviceAsk;
     try {
       const [{ devices }, selected] = await Promise.all([
         s.call.enumerateDevices(),
         s.call.getInputDevices(),
       ]);
-      if (s.closed) return;
+      // A slower, older answer never overwrites a newer one.
+      if (s.closed || ask !== s.deviceAsk) return;
       this.deviceState.set(
         toDevices(devices ?? [], {
           camera: this.chosen.camera
@@ -740,18 +771,27 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       .catch((e) => this.log('setOutputDeviceAsync', e, s));
   }
 
-  /** Ends a session that Daily (or a failed join) ended, then shows `next`. */
-  private endSession(s: ISession, next: MeetingConnectionState): void {
+  /**
+   * Ends a session that Daily (or a failed join) ended, then shows `next`:
+   * once it is released, or at once when Daily has already ended the call
+   * (`now`), so the room never shows a dead call while destroy() settles.
+   */
+  private endSession(
+    s: ISession,
+    next: MeetingConnectionState,
+    now = false,
+  ): void {
     if (s.closed) return;
     const gen = this.gen;
     if (this.session === s) this.session = undefined;
-    const finish = (async () => {
-      await this.release(s);
+    const show = () => {
       if (gen !== this.gen || this.destroyed || this.session) return;
       this.state.set(next);
       this.afterCall();
-    })();
-    s.finish = finish;
+    };
+    const released = this.release(s);
+    if (now) show();
+    s.finish = now ? released : released.then(show);
   }
 
   /**

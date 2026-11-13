@@ -133,7 +133,7 @@ export interface IMeetingRoomLabels {
   previewTimeout?: string;
   /** After the call: it is over (the room closed or its time ran out). */
   callEnded?: string;
-  /** After the call: it ended for this person, and nobody can say why yet. */
+  /** After the call: this person is out of it, and nobody can say why yet. */
   callEndedForYou?: string;
   /** After the call: the host confirmed this person was removed. */
   removedFromCall?: string;
@@ -141,7 +141,7 @@ export interface IMeetingRoomLabels {
   connectedElsewhere?: string;
   /** The button that takes the call back to this device. */
   useThisDevice?: string;
-  /** Under `connectedElsewhere`: what `useThisDevice` does to the other one. */
+  /** Under the `useThisDevice` button: what it does to the other device. */
   useThisDeviceNote?: string;
   /*
    * Short words for the control row on phones (a room under 600 px wide),
@@ -319,7 +319,7 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   checkCameraAgain: 'Check camera again',
   previewTimeout: 'The camera did not start.',
   callEnded: 'The call has ended.',
-  callEndedForYou: 'The call ended.',
+  callEndedForYou: "You're no longer in the call.",
   removedFromCall: 'You were removed from this call.',
   connectedElsewhere: "You're connected on another device.",
   useThisDevice: 'Use this device instead',
@@ -445,6 +445,8 @@ export interface IMeetingAction {
   disabled: boolean;
   /** A spinner shows in the button. */
   busy: boolean;
+  /** A line under the button saying what it does (its description). */
+  note?: string;
 }
 
 export interface IMeetingActions {
@@ -494,8 +496,6 @@ export interface IMeetingStatus {
   tone: MeetingStatusTone;
   /** The text is the "who is here" count line. */
   isCount?: boolean;
-  /** A second, quieter sentence under the text (said with it). */
-  detail?: string;
 }
 
 /** The usual answer to "can trying again help?" for each reason. */
@@ -566,13 +566,13 @@ export function meetingStatus(input: IMeetingStatusInput): IMeetingStatus {
       case 'removed':
         return { text: r.removedFromCall, tone: 'calm' };
       case 'displaced':
-        return {
-          text: r.connectedElsewhere,
-          tone: 'calm',
-          detail: r.useThisDeviceNote,
-        };
+        return { text: r.connectedElsewhere, tone: 'calm' };
       case 'ended-for-you':
-        return { text: r.callEndedForYou, tone: 'calm' };
+        // A quiet spinner while the host is asked why.
+        return {
+          text: r.callEndedForYou,
+          tone: input.explainingEnding ? 'busy' : 'calm',
+        };
       default:
         return { text: r.callEnded, tone: 'calm' };
     }
@@ -672,17 +672,12 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
     return { primary, secondary, cancel: false, back: offerBack };
   }
   if (c.status === 'left') {
-    // A moment, while the host says why: no button that may change.
-    if (input.explainingEnding) return none;
     const cause = leftCause(c.cause);
-    const again = (
-      kind: MeetingActionKind,
-      label: string,
-    ): IMeetingActions => ({
-      primary: { ...entry(), kind, label },
+    const onlyBack: IMeetingActions = {
+      primary: offerBack ? back : undefined,
       cancel: false,
-      back: offerBack,
-    });
+      back: false,
+    };
     switch (cause) {
       case undefined: {
         // The person pressed Exit: back first, Rejoin as the second way.
@@ -694,19 +689,36 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
         if (!offerBack) return { primary: rejoin, cancel: false, back: false };
         return { primary: back, secondary: rejoin, cancel: false, back: false };
       }
-      case 'displaced':
+      case 'displaced': {
         // Through the entry again: this device then wins the slot.
-        return again('use-here', resolveMeetingLabels(l).useThisDevice);
-      case 'ended-for-you':
-        // Never the old credential: Try again asks for a fresh entry.
-        return again('retry', l.tryAgain);
+        const r = resolveMeetingLabels(l);
+        return {
+          primary: {
+            ...entry(),
+            kind: 'use-here',
+            label: r.useThisDevice,
+            note: r.useThisDeviceNote,
+          },
+          cancel: false,
+          back: offerBack,
+        };
+      }
+      case 'ended-for-you': {
+        // Most often the session simply closed: the way back leads, and Try
+        // again (a fresh entry, never the old credential) is the second way.
+        // While the host is asked why, only the way back.
+        if (input.explainingEnding) return onlyBack;
+        const retry: IMeetingAction = {
+          ...entry(),
+          kind: 'retry',
+          label: l.tryAgain,
+        };
+        if (!offerBack) return { primary: retry, cancel: false, back: false };
+        return { primary: back, secondary: retry, cancel: false, back: false };
+      }
       default:
         // Ended or removed: nothing to rejoin.
-        return {
-          primary: offerBack ? back : undefined,
-          cancel: false,
-          back: false,
-        };
+        return onlyBack;
     }
   }
   return { primary: entry(), cancel: false, back: false };

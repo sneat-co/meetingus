@@ -286,10 +286,11 @@ export class FakeDailyCall {
 
   async enumerateDevices() {
     this.alive();
-    await tick();
-    return {
-      devices: this.daily.deviceList.map((d) => ({ ...d, toJSON: () => d })),
-    };
+    // The list as it was when asked; the answer may come late.
+    const list = this.daily.deviceList.map((d) => ({ ...d, toJSON: () => d }));
+    const delay = this.daily.enumerateDelays.shift();
+    await (delay ? new Promise((r) => setTimeout(r, delay)) : tick());
+    return { devices: list };
   }
 
   async getInputDevices() {
@@ -385,7 +386,8 @@ export class FakeDailyCall {
     this.emit('network-connection', { type, event, session_id: sessionId });
   }
 
-  quality(networkState: 'good' | 'low' | 'bad'): void {
+  /** Daily's `networkState` values (daily-js 0.94 types). */
+  quality(networkState: 'good' | 'warning' | 'bad' | 'unknown'): void {
     this.emit('network-quality-change', {
       networkState,
       networkStateReasons: [],
@@ -574,6 +576,8 @@ export class FakeDaily implements DailyApi {
    */
   makeTrack?: (kind: 'audio' | 'video', remote?: IRemote) => FakeTrack;
   joinGate: Promise<void> | undefined;
+  /** Milliseconds each next `enumerateDevices()` answer takes (then a tick). */
+  enumerateDelays: number[] = [];
   destroyGate: Promise<void> | undefined;
   /** The server-issued identity the token carries. */
   tokenUserId = 'AbCdEfGhIjKlMnOpQrStUvWxYz012345-1';

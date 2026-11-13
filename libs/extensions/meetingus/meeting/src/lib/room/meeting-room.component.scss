@@ -249,8 +249,3 @@ sneat-meeting-room-people {
   border-bottom: 0;
   border-radius: var(--smr-radius, 12px) var(--smr-radius, 12px) 0 0;
 }
-/* The notice's words: the reason, then a quieter second line (.note). */
-.words {
-  display: grid;
-  gap: 2px;
-}

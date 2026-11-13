@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import type { Mocked } from 'vitest';
 import { of, throwError, lastValueFrom } from 'rxjs';
 import {
   BaseMeetingService,
@@ -142,7 +143,7 @@ describe('validateMeetingRequest', () => {
 
 describe('BaseMeetingService', () => {
   let service: TestMeetingService;
-  let mockApiService: jest.Mocked<SneatApiService>;
+  let mockApiService: Mocked<SneatApiService>;
 
   beforeEach(() => {
     mockApiService = {
@@ -167,7 +168,7 @@ describe('BaseMeetingService', () => {
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         await service.toggleMemberTimer(null as any).toPromise();
-        fail('Should have thrown an error');
+        expect.fail('Should have thrown an error');
       } catch (err) {
         expect(err).toBe('request parameter is required');
       }
@@ -182,7 +183,7 @@ describe('BaseMeetingService', () => {
 
       try {
         await service.toggleMemberTimer(request).toPromise();
-        fail('Should have thrown an error');
+        expect.fail('Should have thrown an error');
       } catch (err) {
         expect(err).toBe('date parameter is required');
       }

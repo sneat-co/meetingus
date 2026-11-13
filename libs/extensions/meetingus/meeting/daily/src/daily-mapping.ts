@@ -163,7 +163,8 @@ const DUPLICATE_USER = /duplicate user_id/i;
  *   (with `eject_at_room_exp`, never `exp-room`) and a token's `exp` (with
  *   `eject_at_token_exp`) all arrive exactly so; the adapter cannot tell
  *   them apart, so `ended-for-you` (the room asks the host which it was).
- * - `ejected` before joining: a banned person's entry, `entry-refused`.
+ * - `ejected` before joining: a banned person's entry, `entry-refused`
+ *   (unless it says "Duplicate user_id": `displaced` then too).
  * - `no-room` in the call: the room was deleted, which is how the server
  *   ends a call, so `ended`; at join, `room-closed`.
  * - `exp-room` arrives only at join ("This room is no longer available"):
@@ -172,7 +173,6 @@ const DUPLICATE_USER = /duplicate user_id/i;
 export function fatalState(
   type: DailyFatalErrorType | string | undefined,
   joined: boolean,
-  messages: IDailyRoomMessages = {},
   msg?: string,
 ): MeetingConnectionState {
   const failed = (f: IMeetingFailure): MeetingConnectionState => ({
@@ -181,11 +181,13 @@ export function fatalState(
   });
   switch (type) {
     case 'ejected':
-      if (!joined) return failed({ reason: 'entry-refused' });
-      return {
-        status: 'left',
-        cause: msg && DUPLICATE_USER.test(msg) ? 'displaced' : 'ended-for-you',
-      };
+      // Displaced even while still joining: the other device won the slot.
+      if (msg && DUPLICATE_USER.test(msg)) {
+        return { status: 'left', cause: 'displaced' };
+      }
+      return joined
+        ? { status: 'left', cause: 'ended-for-you' }
+        : failed({ reason: 'entry-refused' });
     case 'exp-room':
       return joined
         ? { status: 'left', cause: 'ended' }
@@ -206,11 +208,9 @@ export function fatalState(
     case 'not-allowed':
       return failed({ reason: 'entry-refused', retryable: true });
     case 'end-of-life':
-      return failed({
-        reason: 'provider-unavailable',
-        retryable: false,
-        message: messages.unsupportedBrowser,
-      });
+      // This daily-js version is retired by Daily: an upgrade is due, not
+      // the browser's fault, so no `unsupportedBrowser` words.
+      return failed({ reason: 'provider-unavailable', retryable: false });
     case 'connection-error':
       return failed({ reason: offline() ? 'offline' : 'network' });
     default:

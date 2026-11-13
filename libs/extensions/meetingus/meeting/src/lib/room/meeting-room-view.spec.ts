@@ -246,39 +246,48 @@ describe('meetingActions', () => {
       expect(kinds(meetingActions(left('removed')))).toEqual(['back']);
     });
 
-    it('displaced: names the other device and offers to take the call back, saying what that does', () => {
+    it('displaced: names the other device and offers to take the call back, its effect said under the button', () => {
       expect(meetingStatus(left('displaced'))).toEqual({
         text: "You're connected on another device.",
         tone: 'calm',
-        detail: 'This disconnects your other device.',
       });
       const a = meetingActions(left('displaced'));
       expect(a.primary).toMatchObject({
         kind: 'use-here',
         label: 'Use this device instead',
+        note: 'This disconnects your other device.',
         disabled: false,
       });
       expect(a.secondary).toBeUndefined();
       expect(a.back).toBe(true);
     });
 
-    it('ended-for-you: "The call ended." with Try again (a fresh entry), never Rejoin', () => {
+    it('ended-for-you: "You\'re no longer in the call." with the way back first and Try again (a fresh entry) second', () => {
       expect(meetingStatus(left('ended-for-you'))).toEqual({
-        text: 'The call ended.',
+        text: "You're no longer in the call.",
         tone: 'calm',
       });
       const a = meetingActions(left('ended-for-you'));
-      expect(a.primary).toMatchObject({ kind: 'retry', label: 'Try again' });
-      expect(a.back).toBe(true);
+      expect(a.primary).toMatchObject({ kind: 'back' });
+      expect(a.secondary).toMatchObject({ kind: 'retry', label: 'Try again' });
+      expect(a.back).toBe(false);
+      const noBack = meetingActions(left('ended-for-you', { showBack: false }));
+      expect(noBack.primary).toMatchObject({ kind: 'retry' });
+      expect(noBack.secondary).toBeUndefined();
     });
 
-    it('offers no button while the host is asked why', () => {
+    it('while the host is asked why: a quiet spinner and only the way back', () => {
+      const asking = left('ended-for-you', { explainingEnding: true });
+      expect(meetingStatus(asking)).toEqual({
+        text: "You're no longer in the call.",
+        tone: 'busy',
+      });
+      expect(kinds(meetingActions(asking))).toEqual(['back']);
       expect(
-        meetingActions(left('ended-for-you', { explainingEnding: true })),
-      ).toEqual({ cancel: false, back: false });
-      expect(
-        meetingStatus(left('ended-for-you', { explainingEnding: true })).text,
-      ).toBe('The call ended.');
+        meetingActions(
+          left('ended-for-you', { explainingEnding: true, showBack: false }),
+        ).primary,
+      ).toBeUndefined();
     });
 
     it('treats a cause it does not know as ended', () => {

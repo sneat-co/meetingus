@@ -168,13 +168,21 @@ describe('MeetingRoomComponent with DailyRoomAdapter', () => {
     daily.call.dailyError('displaced');
     await settle();
     expect(state()).toBe('left');
-    expect(notice()).toBe(
-      "You're connected on another device. This disconnects your other device.",
-    );
+    expect(notice()).toBe("You're connected on another device.");
     expect(buttons()).toEqual([
       'use-here:Use this device instead',
       'back:Back to session',
     ]);
+    // What the button does is said under it, and is its description.
+    const note = q('button-note');
+    expect(note?.textContent?.trim()).toBe(
+      'This disconnects your other device.',
+    );
+    expect(
+      el
+        .querySelector('[data-kind="use-here"]')
+        ?.getAttribute('aria-describedby'),
+    ).toBe(note?.id);
     expect(host.events).toEqual(['entered', 'exited:displaced']);
     expect(daily.liveCalls()).toBe(0);
     await click('entry');
@@ -183,13 +191,13 @@ describe('MeetingRoomComponent with DailyRoomAdapter', () => {
     expect(daily.call.joinOptions?.token).toBe(`${TOKEN}2`);
   });
 
-  it('ejected with no host answer (moderator, ban, room or token expiry look the same): "The call ended." and Try again through the entry', async () => {
+  it('ejected with no host answer (moderator, ban, room or token expiry look the same): "You\'re no longer in the call.", Back first, Try again through the entry', async () => {
     await click('entry');
     daily.call.dailyError('ejected');
     await settle();
     expect(state()).toBe('left');
-    expect(notice()).toBe('The call ended.');
-    expect(buttons()).toEqual(['retry:Try again', 'back:Back to session']);
+    expect(notice()).toBe("You're no longer in the call.");
+    expect(buttons()).toEqual(['back:Back to session', 'retry:Try again']);
     expect(host.events).toEqual(['entered', 'exited:ended-for-you']);
     await click('entry');
     expect(host.entries).toBe(2);
@@ -223,7 +231,7 @@ describe('MeetingRoomComponent with DailyRoomAdapter', () => {
     expect(host.events).toEqual(['entered', 'exited:ended']);
   });
 
-  it('shows no button while the host is asked, and keeps "The call ended." when it cannot say in time', async () => {
+  it('shows a spinner and only Back while the host is asked, and keeps "You\'re no longer in the call." when it cannot say in time', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       host.explainEnding.set(() => new Promise<never>(() => undefined));
@@ -231,12 +239,16 @@ describe('MeetingRoomComponent with DailyRoomAdapter', () => {
       await click('entry');
       daily.call.dailyError('ejected');
       await settle();
-      expect(notice()).toBe('The call ended.');
-      expect(buttons()).toEqual([]);
+      expect(notice()).toBe("You're no longer in the call.");
+      expect(
+        q('status')?.querySelector('sneat-meeting-spinner'),
+      ).not.toBeNull();
+      expect(buttons()).toEqual(['back:Back to session']);
       expect(host.events).toEqual(['entered']);
       vi.advanceTimersByTime(MEETING_EXPLAIN_ENDING_TIMEOUT_MS);
       await settle();
-      expect(buttons()).toEqual(['retry:Try again', 'back:Back to session']);
+      expect(q('status')?.querySelector('sneat-meeting-spinner')).toBeNull();
+      expect(buttons()).toEqual(['back:Back to session', 'retry:Try again']);
       expect(host.events).toEqual(['entered', 'exited:ended-for-you']);
     } finally {
       vi.useRealTimers();

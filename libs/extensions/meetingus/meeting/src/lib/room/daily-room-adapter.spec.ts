@@ -2,16 +2,19 @@ import type { DailyParticipant } from '@daily-co/daily-js';
 import {
   DailyRoomAdapter,
   DailyRoomAdapterOptions,
+} from '@sneat/ext-meeting/daily';
+// Internal to the daily entry (not exported): tested by path.
+import {
   cameraFailure,
   dailyRoomUrl,
   describeDailyError,
   fatalState,
   personAlias,
   redact,
-  stageColumns,
   toDevices,
   toParticipants,
-} from '@sneat/ext-meeting/daily';
+} from '../../../daily/src/daily-mapping';
+import { DailyStage, stageColumns } from '../../../daily/src/daily-stage';
 import { IMeetingJoinRequest } from './meeting-media-adapter';
 import {
   DAILY_METHODS_USED,
@@ -40,11 +43,11 @@ const playing = (el: Element | null): unknown => {
 describe('Daily mapping', () => {
   it('maps every fatal error type, joined or not', () => {
     // Real Daily's words (DAILY_ERRORS): only a displaced device says why.
-    expect(fatalState('ejected', true, {}, 'Duplicate user_id')).toEqual({
+    expect(fatalState('ejected', true, 'Duplicate user_id')).toEqual({
       status: 'left',
       cause: 'displaced',
     });
-    expect(fatalState('ejected', true, {}, 'Meeting has ended')).toEqual({
+    expect(fatalState('ejected', true, 'Meeting has ended')).toEqual({
       status: 'left',
       cause: 'ended-for-you',
     });
@@ -52,7 +55,7 @@ describe('Daily mapping', () => {
       status: 'left',
       cause: 'ended-for-you',
     });
-    expect(fatalState('ejected', false, {}, 'Meeting has ended')).toEqual({
+    expect(fatalState('ejected', false, 'Meeting has ended')).toEqual({
       status: 'failed',
       reason: 'entry-refused',
     });
@@ -69,12 +72,7 @@ describe('Daily mapping', () => {
     });
     // The room deleted mid-call is the server's normal end of a call.
     expect(
-      fatalState(
-        'no-room',
-        true,
-        {},
-        'Exiting meeting because room was deleted',
-      ),
+      fatalState('no-room', true, 'Exiting meeting because room was deleted'),
     ).toEqual({ status: 'left', cause: 'ended' });
     expect(fatalState('nbf-room', false)).toMatchObject({
       reason: 'room-closed',
@@ -95,13 +93,16 @@ describe('Daily mapping', () => {
       reason: 'entry-refused',
       retryable: true,
     });
-    expect(
-      fatalState('end-of-life', false, { unsupportedBrowser: 'Update' }),
-    ).toEqual({
+    // A retired daily-js version: an upgrade is due, not the browser's fault.
+    expect(fatalState('end-of-life', false)).toEqual({
       status: 'failed',
       reason: 'provider-unavailable',
       retryable: false,
-      message: 'Update',
+    });
+    // Displaced while still joining: the other device won, not a refusal.
+    expect(fatalState('ejected', false, 'Duplicate user_id')).toEqual({
+      status: 'left',
+      cause: 'displaced',
     });
     expect(fatalState('connection-error', true)).toMatchObject({
       reason: 'network',
@@ -236,7 +237,10 @@ describe('Daily mapping', () => {
   });
 
   const participant = (
-    over: Partial<DailyParticipant> & { video?: string; audio?: string },
+    over: Omit<Partial<DailyParticipant>, 'video' | 'audio'> & {
+      video?: string;
+      audio?: string;
+    },
   ): DailyParticipant =>
     ({
       session_id: 's',
@@ -344,6 +348,49 @@ describe('Daily mapping', () => {
     expect([0, 1, 2, 3, 4, 5, 9, 10, 12].map(stageColumns)).toEqual([
       1, 1, 2, 2, 2, 3, 3, 4, 4,
     ]);
+  });
+});
+
+describe('DailyStage', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('plays the voices the browser held back on the next press, once', async () => {
+    const blocked = Object.assign(new Error('needs a gesture'), {
+      name: 'NotAllowedError',
+    });
+    let refuse = true;
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockImplementation(() =>
+        refuse ? Promise.reject(blocked) : Promise.resolve(),
+      );
+    const failed: string[] = [];
+    const stage = new DailyStage(document, {
+      names: true,
+      onPlayFailed: (kind) => failed.push(kind),
+    });
+    document.body.append(stage.root);
+    stage.render([
+      {
+        sessionId: 'r1',
+        key: 'r1',
+        name: 'Remote',
+        isLocal: false,
+        audio: new FakeTrack('audio') as unknown as MediaStreamTrack,
+        speaking: false,
+      },
+    ]);
+    await flush();
+    expect(failed).toEqual(['audio']);
+    const before = play.mock.calls.length;
+    refuse = false;
+    document.dispatchEvent(new Event('pointerdown'));
+    await flush();
+    expect(play.mock.calls.length).toBe(before + 1);
+    document.dispatchEvent(new Event('keydown'));
+    await flush();
+    expect(play.mock.calls.length).toBe(before + 1);
+    stage.clear();
   });
 });
 
@@ -755,6 +802,36 @@ describe('DailyRoomAdapter', () => {
       expect(daily.capturing()).toBe(false);
     });
 
+    it('says the call ended at once, without waiting for destroy() to settle', async () => {
+      const a = make();
+      await joined(a);
+      let destroyed: () => void = () => undefined;
+      daily.destroyGate = new Promise<void>((r) => (destroyed = r));
+      daily.call.dailyError('roomDeleted');
+      expect(a.connection()).toEqual({ status: 'left', cause: 'ended' });
+      expect(a.participants()).toEqual([]);
+      destroyed();
+      await flush();
+      expect(daily.liveCalls()).toBe(0);
+    });
+
+    it('a second join replaces the first call: the first call object is let go first', async () => {
+      const a = make();
+      await joined(a);
+      const first = daily.call;
+      await joined(a);
+      expect(first.destroyed).toBe(true);
+      expect(daily.liveCalls()).toBe(1);
+    });
+
+    it('displaced while still joining (the other device won the slot): displaced, not refused', async () => {
+      const a = make();
+      daily.nextJoin = { daily: 'displaced' };
+      await a.join(request());
+      expect(a.connection()).toEqual({ status: 'left', cause: 'displaced' });
+      expect(daily.liveCalls()).toBe(0);
+    });
+
     it('ends as ended when the server deletes the room mid-call, not as a failure', async () => {
       const a = make();
       await joined(a);
@@ -856,9 +933,23 @@ describe('DailyRoomAdapter', () => {
       daily.call.quality('bad');
       vi.advanceTimersByTime(4000);
       expect(a.connectionQuality()).toBe('poor');
-      daily.call.quality('low');
+      daily.call.quality('warning');
       expect(a.connectionQuality()).toBe('good');
       vi.useRealTimers();
+    });
+
+    it('shows the newest device list when an older answer comes late', async () => {
+      const a = make();
+      await joined(a);
+      daily.enumerateDelays = [30];
+      daily.call.emit('available-devices-updated', {});
+      daily.deviceList = daily.deviceList.filter((d) => d.deviceId !== 'cam-2');
+      daily.call.emit('available-devices-updated', {});
+      await new Promise((r) => setTimeout(r, 60));
+      await flush();
+      expect(a.devices().cameras).toEqual([
+        { id: 'cam-1', label: 'Front camera' },
+      ]);
     });
 
     it('lists devices and switches them through Daily, the speaker on our audio too', async () => {
@@ -918,6 +1009,52 @@ describe('DailyRoomAdapter', () => {
   });
 
   describe('preview', () => {
+    /** daily-js still downloading: `load` settles only when told to. */
+    const slowLoad = () => {
+      let done: () => void = () => undefined;
+      const gate = new Promise<void>((r) => (done = r));
+      const a = make({
+        load: async () => {
+          loads++;
+          await gate;
+          return daily;
+        },
+      });
+      return { a, loaded: done };
+    };
+
+    it('Check camera, then Join before daily-js has loaded: joins, one call object, the preview never in the way', async () => {
+      const { a, loaded } = slowLoad();
+      const ac = new AbortController();
+      const preview = a.preview(container, ac.signal);
+      // The room aborts the preview for the join, then joins, in one task.
+      ac.abort('join');
+      const join = a.join(request());
+      loaded();
+      await Promise.all([preview, join]);
+      await flush();
+      expect(a.connection().status).toBe('joined');
+      expect(daily.liveCalls()).toBe(1);
+      expect(daily.call.joinOptions?.token).toBe(TOKEN);
+    });
+
+    it('Check, Hide, Check before daily-js has loaded: the second preview shows, one call object', async () => {
+      const { a, loaded } = slowLoad();
+      const first = new AbortController();
+      const one = a.preview(container, first.signal);
+      first.abort();
+      const second = new AbortController();
+      const two = a.preview(container, second.signal);
+      loaded();
+      await Promise.all([one, two]);
+      await flush();
+      expect(container.querySelector('video')).not.toBeNull();
+      expect(daily.liveCalls()).toBe(1);
+      second.abort();
+      await flush();
+      expect(daily.liveCalls()).toBe(0);
+    });
+
     it('starts the camera only (no microphone), resolves once the picture shows, and lets go on Hide', async () => {
       const a = make();
       const box = document.createElement('div');

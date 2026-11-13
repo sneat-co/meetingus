@@ -379,16 +379,10 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
                 <svg class="icon" aria-hidden="true" focusable="false">
                   <use href="#smr-info" />
                 </svg>
+              } @else if (status().tone === 'busy') {
+                <sneat-meeting-spinner />
               }
-              <span class="words">
-                <span>{{ status().text }}</span>
-                @if (status().detail) {
-                  <!-- The leading space keeps two sentences when read. -->
-                  <span class="note" data-testid="status-detail">
-                    {{ status().detail }}</span
-                  >
-                }
-              </span>
+              <span>{{ status().text }}</span>
             </p>
             @if (statusNote()) {
               <p class="note" aria-hidden="true">{{ statusNote() }}</p>
@@ -486,10 +480,11 @@ export class MeetingRoomComponent {
    * person without saying why (`ended-for-you`; with Daily, every eject but
    * a displaced device). Answer from the server's room state: `ended` (the
    * room is closing, closed, cancelled or moved), `removed` (the person's
-   * entry was revoked) or `unknown`. The room shows no button meanwhile, and
-   * waits at most `MEETING_EXPLAIN_ENDING_TIMEOUT_MS`; a rejection, a
-   * timeout or `unknown` keeps "The call ended." with Try again. `exited`
-   * fires once the answer is in, with it as the cause.
+   * entry was revoked) or `unknown`. Meanwhile the notice shows a quiet
+   * spinner and "Back to session"; the room waits at most
+   * `MEETING_EXPLAIN_ENDING_TIMEOUT_MS`, and a rejection, a timeout or
+   * `unknown` keeps "You're no longer in the call." with Try again as the
+   * second way. `exited` fires once the answer is in, with it as the cause.
    */
   readonly explainEnding = input<
     ((signal: AbortSignal) => Promise<MeetingEndingExplanation>) | undefined
@@ -715,11 +710,9 @@ export class MeetingRoomComponent {
     return list;
   });
   /** What is said aloud: the status, unless the focused notice says it already. */
-  protected readonly announcement = computed(() => {
-    if (this.view() === 'ended' && this.noticeFocused()) return '';
-    const s = this.status();
-    return s.detail ? `${s.text} ${s.detail}` : s.text;
-  });
+  protected readonly announcement = computed(() =>
+    this.view() === 'ended' && this.noticeFocused() ? '' : this.status().text,
+  );
   protected readonly namesLine = computed(() =>
     meetingNamesLine(this.presentNames(), this.presentCount(), this.text()),
   );

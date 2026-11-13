@@ -25,6 +25,10 @@ interface ITileNodes {
   audioTrack?: MediaStreamTrack;
 }
 
+/** A play() refused until the person interacts with the page. */
+const isAutoplayBlock = (e: unknown): boolean =>
+  (e as { name?: unknown } | null)?.name === 'NotAllowedError';
+
 const streamOf = (track: MediaStreamTrack): MediaStream | undefined =>
   typeof MediaStream === 'function' ? new MediaStream([track]) : undefined;
 
@@ -55,6 +59,8 @@ export class DailyStage {
   readonly root: HTMLElement;
   private readonly tiles = new Map<string, ITileNodes>();
   private sinkId: string | undefined;
+  /** Waiting for the person's next press to play voices the browser held back. */
+  private unlock: (() => void) | undefined;
 
   constructor(
     private readonly doc: Document,
@@ -123,6 +129,7 @@ export class DailyStage {
 
   /** Lets go of every element and track reference; the root stays empty. */
   clear(): void {
+    this.unlock?.();
     for (const [id, nodes] of this.tiles) this.drop(id, nodes);
     this.root.replaceChildren();
     this.root.remove();
@@ -210,11 +217,39 @@ export class DailyStage {
     try {
       const p = el.play?.();
       if (p && typeof p.catch === 'function') {
-        p.catch((e) => this.options.onPlayFailed(kind, e));
+        p.catch((e) => {
+          this.options.onPlayFailed(kind, e);
+          if (kind === 'audio' && isAutoplayBlock(e)) this.playOnNextPress();
+        });
       }
     } catch (e) {
       this.options.onPlayFailed(kind, e);
     }
+  }
+
+  /**
+   * The browser would not start a voice without a press (strict autoplay,
+   * as iOS Safari): on the person's next press or key, play every voice
+   * again, once. Without it they could sit in a call hearing nobody.
+   */
+  private playOnNextPress(): void {
+    if (this.unlock) return;
+    const again = () => {
+      this.unlock?.();
+      for (const nodes of this.tiles.values()) {
+        if (nodes.audio && nodes.audioTrack) this.play(nodes.audio, 'audio');
+      }
+    };
+    const events = ['pointerdown', 'keydown'] as const;
+    for (const e of events) {
+      this.doc.addEventListener(e, again, { capture: true });
+    }
+    this.unlock = () => {
+      this.unlock = undefined;
+      for (const e of events) {
+        this.doc.removeEventListener(e, again, { capture: true });
+      }
+    };
   }
 
   private applySink(el: HTMLAudioElement): void {
