@@ -18,6 +18,7 @@ import {
   consentFactsProblem,
   consentLabelsFor,
   consentMineText,
+  consentNoticeText,
   consentProblem,
   consentPrompt,
   consentStatusText,
@@ -583,5 +584,58 @@ describe('what the server says that the view model mirrors', () => {
     ]);
     // A known name is kept.
     expect(consentText(series, time, L).askedBy).toBe(series.askedBy);
+  });
+});
+
+describe('a "no" or a withdrawal still being retried', () => {
+  const ON: MeetingConsentRecordingState[] = [
+    'starting',
+    'recording',
+    'stopping',
+    'unknown',
+  ];
+  const OFF: (MeetingConsentRecordingState | undefined)[] = [
+    'off',
+    'waiting',
+    'failed',
+    undefined,
+  ];
+
+  it('never says recording stays off while capture is or may be on', () => {
+    for (const [, set] of SETS) {
+      for (const r of ON) {
+        expect(consentNoticeText('retrying', set, r)).toBe(
+          set.noticeRetryingWithdrawal,
+        );
+      }
+    }
+    expect(consentNoticeText('retrying', L, 'recording')).toBe(
+      'Not saved yet — retrying. Recording stops as soon as this is saved.',
+    );
+  });
+
+  it('says recording stays off only while nothing is captured', () => {
+    for (const [, set] of SETS) {
+      for (const r of OFF) {
+        expect(consentNoticeText('retrying', set, r)).toBe(set.noticeRetrying);
+      }
+    }
+    expect(consentNoticeText('retrying', L, 'off')).toBe(
+      'Not saved yet — retrying. Recording stays off.',
+    );
+  });
+
+  it('has distinct, non-empty words in every language', () => {
+    for (const [, set] of SETS) {
+      expect(set.noticeRetryingWithdrawal.trim()).not.toBe('');
+      expect(set.noticeRetryingWithdrawal).not.toBe(set.noticeRetrying);
+    }
+  });
+
+  it('leaves every other notice alone whatever is recording', () => {
+    expect(consentNoticeText('changed', L, 'recording')).toBe(L.noticeChanged);
+    expect(consentNoticeText('not_saved', L, 'recording')).toBe(
+      L.noticeNotSaved,
+    );
   });
 });

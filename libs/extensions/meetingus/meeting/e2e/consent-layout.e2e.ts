@@ -108,13 +108,16 @@ const STATES: readonly [string, string, Step, Shows][] = [
     join(),
     'prompt',
   ],
-  // A withdrawal being retried, no prompt open: the notice alone.
+  // A withdrawal being retried while the call records, no prompt open: the
+  // notice alone ("Recording stops as soon as this is saved").
   [
     'withdrawal-retrying',
     'present=3&cs=recording&ag=turn&notice=retrying',
     join(),
     'notice',
   ],
+  // A "no" being retried before anything records: "Recording stays off".
+  ['no-retrying', 'present=3&cs=no&ag=turn&notice=retrying', join(), 'notice'],
 ];
 
 const WIDE: Size[] = [
@@ -471,4 +474,26 @@ for (const run of RUNS) {
       expect(failures).toEqual([]);
     });
   }
+}
+
+// The retrying notice never says "stays off" while the call records.
+for (const [name, query, words] of [
+  [
+    'withdrawal-retrying',
+    'present=3&cs=recording&ag=turn&notice=retrying',
+    'Not saved yet — retrying. Recording stops as soon as this is saved.',
+  ],
+  [
+    'no-retrying',
+    'present=3&cs=no&ag=turn&notice=retrying',
+    'Not saved yet — retrying. Recording stays off.',
+  ],
+] as const) {
+  test(`consent ${name} words`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(`./?${query}&lang=en`);
+    await page.waitForSelector('sneat-meeting-room .room');
+    await join()(page);
+    await expect(page.getByTestId('consent-notice')).toHaveText(words);
+  });
 }

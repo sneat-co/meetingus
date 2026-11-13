@@ -768,7 +768,12 @@ the tab is hidden. It exposes `state()` (the component's `state`),
   replays it) until it is stored: after a 503 (`not_persisted`, `held`
   true or false: the same words), a 429 or no answer, waiting at least
   `Retry-After`, doubling up to 30 s. Meanwhile: "Not saved yet —
-  retrying. Recording stays off.", every choice disabled, reads going on.
+  retrying. Recording stays off." (`noticeRetrying`), or, while the call
+  is or may be recording (`starting`, `recording`, `stopping`, `unknown`),
+  "Not saved yet — retrying. Recording stops as soon as this is saved."
+  (`noticeRetryingWithdrawal`); every choice disabled, reads going on.
+  Hosts that render the notice themselves pass the state's `recording` to
+  `consentNoticeText(notice, labels, recording)`.
   It stops once stored or replayed, once a view shows it in force (a series
   no or withdrawal: `no_series` / `withdrawn`; a call one: `no_call`,
   `series_except_call` or `withdrawn`), or after a 400.

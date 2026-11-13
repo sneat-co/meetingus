@@ -683,6 +683,25 @@ describe('MeetingConsentComponent', () => {
       expect(consent.hidden).toBe(true);
     });
 
+    it('a withdrawal retried while the call records says recording stops once saved', async () => {
+      await set({ mine: 'series', recording: 'recording' });
+      host.notice.set('retrying');
+      await render();
+      expect(text('consent-notice')).toBe(
+        'Not saved yet — retrying. Recording stops as soon as this is saved.',
+      );
+      await set({ mine: 'withdrawn', recording: 'stopping' });
+      await render();
+      expect(text('consent-notice')).toBe(
+        'Not saved yet — retrying. Recording stops as soon as this is saved.',
+      );
+      await set({ mine: 'withdrawn', recording: 'off' });
+      await render();
+      expect(text('consent-notice')).toBe(
+        'Not saved yet — retrying. Recording stays off.',
+      );
+    });
+
     it('pending: no choice can be pressed, the way out neither', async () => {
       host.pending.set(true);
       await render();

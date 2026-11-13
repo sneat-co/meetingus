@@ -286,7 +286,7 @@ export class MeetingConsentComponent {
 
   protected readonly noticeText = computed(() => {
     const n = this.notice();
-    return n ? consentNoticeText(n, this.labels()) : '';
+    return n ? consentNoticeText(n, this.labels(), this.state().recording) : '';
   });
 
   protected readonly problem = computed(() => {

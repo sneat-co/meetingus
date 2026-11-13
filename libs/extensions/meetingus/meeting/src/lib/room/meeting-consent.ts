@@ -148,8 +148,14 @@ export interface IMeetingConsentLabels {
   askedByUnknown: (t: IMeetingConsentFacts) => string;
   /** An answer refused because the request changed (`stale_disclosure`, `state_changed`): NOT saved. */
   noticeChanged: string;
-  /** A "no" or a withdrawal not stored yet: the client keeps retrying it. */
+  /** A "no" or a withdrawal not stored yet while nothing is being captured: the client keeps retrying it. */
   noticeRetrying: string;
+  /**
+   * A withdrawal (or a "no") not stored yet while the call is, or may be,
+   * recording (`starting`, `recording`, `stopping`, `unknown`): never
+   * "Recording stays off", since capture goes on until the server stores it.
+   */
+  noticeRetryingWithdrawal: string;
   /** An answer that could not be saved (no answer from the server, or refused). */
   noticeNotSaved: string;
   /** An answer refused because consent is not available right now. */
@@ -242,6 +248,8 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
   noticeChanged:
     'Your answer was not saved. The recording request changed. Please read it again.',
   noticeRetrying: 'Not saved yet — retrying. Recording stays off.',
+  noticeRetryingWithdrawal:
+    'Not saved yet — retrying. Recording stops as soon as this is saved.',
   noticeNotSaved: 'Your answer was not saved. Please try again.',
   noticeUnavailable:
     'Your answer was not saved: recording consent is not available right now. Recording stays off.',
@@ -359,6 +367,8 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
     'Deine Antwort wurde nicht gespeichert. Die Anfrage zur Aufnahme hat sich geändert. Bitte lies sie noch einmal.',
   noticeRetrying:
     'Noch nicht gespeichert – wird erneut versucht. Es wird nicht aufgenommen.',
+  noticeRetryingWithdrawal:
+    'Noch nicht gespeichert – wird erneut versucht. Die Aufnahme endet, sobald das gespeichert ist.',
   noticeNotSaved:
     'Deine Antwort wurde nicht gespeichert. Bitte versuche es noch einmal.',
   noticeUnavailable:
@@ -481,6 +491,8 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
   noticeChanged:
     'Ваш ответ не сохранён. Запрос на запись изменился. Прочитайте его ещё раз.',
   noticeRetrying: 'Пока не сохранено — пробуем ещё раз. Запись не ведётся.',
+  noticeRetryingWithdrawal:
+    'Пока не сохранено — пробуем ещё раз. Запись остановится, как только это сохранится.',
   noticeNotSaved: 'Ваш ответ не сохранён. Попробуйте ещё раз.',
   noticeUnavailable:
     'Ваш ответ не сохранён: согласие на запись сейчас недоступно. Запись не ведётся.',
@@ -1044,16 +1056,27 @@ export type MeetingConsentNotice =
   | 'ask_limit'
   | 'ask_not_sent';
 
-/** The sentence of a notice. */
+/**
+ * The sentence of a notice. Give `recording` (the state's) for `retrying`:
+ * while capture is or may be on (`starting`, `recording`, `stopping`,
+ * `unknown`) the words say recording stops once the answer is saved, never
+ * that it "stays off".
+ */
 export function consentNoticeText(
   notice: MeetingConsentNotice,
   l: IMeetingConsentLabels,
+  recording?: MeetingConsentRecordingState,
 ): string {
   switch (notice) {
     case 'changed':
       return l.noticeChanged;
     case 'retrying':
-      return l.noticeRetrying;
+      return recording === 'starting' ||
+        recording === 'recording' ||
+        recording === 'stopping' ||
+        recording === 'unknown'
+        ? l.noticeRetryingWithdrawal
+        : l.noticeRetrying;
     case 'unavailable':
       return l.noticeUnavailable;
     case 'too_many':
