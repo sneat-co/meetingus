@@ -374,11 +374,25 @@ export class MeetingConsentComponent {
     });
     // Whether the text overflows its box (only in the wide call's column).
     let observer: ResizeObserver | undefined;
-    inject(DestroyRef).onDestroy(() => observer?.disconnect());
+    // measure() changes what the observer watches (data-flow, the compact
+    // class, max-height, the text's signals): run inside the callback, WebKit
+    // reports "ResizeObserver loop completed with undelivered notifications".
+    // The callback only asks for one measure in the next frame.
+    let frame = 0;
+    const view = this.host.ownerDocument.defaultView;
+    const unschedule = () => {
+      if (frame) view?.cancelAnimationFrame(frame);
+      frame = 0;
+    };
+    inject(DestroyRef).onDestroy(() => {
+      observer?.disconnect();
+      unschedule();
+    });
     effect(() => {
       const el = this.text()?.nativeElement;
       observer?.disconnect();
       observer = undefined;
+      unschedule();
       if (!el) {
         untracked(() => {
           this.scrolls.set(false);
@@ -391,7 +405,13 @@ export class MeetingConsentComponent {
         return;
       }
       if (typeof ResizeObserver !== 'undefined') {
-        observer = new ResizeObserver(() => this.measure());
+        observer = new ResizeObserver(() => {
+          if (frame || !view) return;
+          frame = view.requestAnimationFrame(() => {
+            frame = 0;
+            this.measure();
+          });
+        });
         observer.observe(el);
         const panel = this.panel()?.nativeElement;
         if (panel) observer.observe(panel);

@@ -743,3 +743,78 @@ describe('MeetingConsentComponent', () => {
     });
   });
 });
+
+// WebKit reports "ResizeObserver loop completed with undelivered
+// notifications" when the observer's own callback changes what it observes
+// (measure() toggles data-flow, the compact class and max-height, and sets
+// signals that re-render the text). The callback only schedules one
+// measure for the next animation frame.
+describe('MeetingConsentComponent text measure', () => {
+  const callbacks: (() => void)[] = [];
+  const frames = new Map<number, FrameRequestCallback>();
+  let next = 0;
+  const flushFrames = () => {
+    const due = [...frames.values()];
+    frames.clear();
+    due.forEach((f) => f(0));
+  };
+
+  beforeEach(() => {
+    callbacks.length = 0;
+    frames.clear();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          callbacks.push(cb);
+        }
+        observe(): void {
+          /* the test calls the callback itself */
+        }
+        disconnect(): void {
+          /* nothing to stop */
+        }
+      },
+    );
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => {
+      frames.set(++next, f);
+      return next;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      frames.delete(id);
+    });
+  });
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('measures in the next frame, once, never inside the observer callback', async () => {
+    TestBed.configureTestingModule({});
+    const fixture = TestBed.createComponent(HostComponent);
+    document.body.appendChild(fixture.nativeElement);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const consent = fixture.debugElement.children
+      .map((d) => d.componentInstance)
+      .find((c) => c instanceof MeetingConsentComponent) as unknown as {
+      measure: () => void;
+    };
+    expect(consent).toBeDefined();
+    expect(callbacks.length).toBeGreaterThan(0);
+    const measure = vi.spyOn(consent, 'measure');
+    const observed = callbacks[callbacks.length - 1];
+    observed();
+    observed();
+    expect(measure).not.toHaveBeenCalled();
+    flushFrames();
+    expect(measure).toHaveBeenCalledTimes(1);
+    observed();
+    fixture.nativeElement.remove();
+    fixture.destroy();
+    flushFrames();
+    expect(measure).toHaveBeenCalledTimes(1);
+  });
+});

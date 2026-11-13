@@ -158,6 +158,13 @@ ul {
   margin: 0;
   font-weight: 600;
 }
+/* Not the room's after-call notice card (meeting-room-theme.css styles
+   every p.notice in the room): this one is a line, never a box in a box. */
+.notice {
+  display: block;
+  padding: 0;
+  background: none;
+}
 :host > .notice + * {
   margin-top: 8px;
 }
