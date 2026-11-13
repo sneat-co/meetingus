@@ -25,7 +25,9 @@ import {
   IMeetingConsentRequest,
   IMeetingConsentState,
   IMeetingConsentWithdrawal,
+  MeetingConsentNotice,
   consentChoiceResult,
+  consentNoticeText,
   consentDisclosureRef,
   consentFactsProblem,
   consentProblem,
@@ -68,20 +70,25 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '[attr.lang]': 'labels().locale',
-    '[attr.hidden]': 'shown() ? null : ""',
+    '[attr.hidden]': 'shown() || noticeText() ? null : ""',
     '[attr.data-shows]': 'shown()',
     '[attr.data-flow]': 'flow() ? "" : null',
     '(keydown.escape)': 'escape()',
     '(window:resize)': 'measure()',
   },
   template: `
+    @if (noticeText() && shown() !== 'prompt') {
+      <p class="notice" role="status" data-testid="consent-notice">
+        {{ noticeText() }}
+      </p>
+    }
     @switch (shown()) {
       @case ('problem') {
         <p class="problem" role="status" data-testid="consent-problem">
           {{
-            problem() === 'facts'
-              ? labels().requestUnavailable
-              : labels().wordingMismatch
+            problem() === 'wording'
+              ? labels().wordingMismatch
+              : labels().requestUnavailable
           }}
         </p>
       }
@@ -149,6 +156,11 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
               }
             </div>
             <div class="foot">
+              @if (noticeText()) {
+                <p class="notice" role="status" data-testid="consent-notice">
+                  {{ noticeText() }}
+                </p>
+              }
               <div
                 class="choices"
                 role="group"
@@ -161,7 +173,7 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
                     [attr.data-testid]="'consent-' + c.id"
                     [attr.aria-describedby]="c.note ? id + '-' + c.id : null"
                     [attr.aria-busy]="busy() === c.id ? 'true' : null"
-                    [disabled]="!!busy()"
+                    [disabled]="!!busy() || pending()"
                     (click)="choose(c)"
                   >
                     <span class="c">{{ c.label }}</span>
@@ -179,7 +191,7 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
                   [attr.aria-describedby]="
                     p.mode === 'ask' ? id + '-later' : null
                   "
-                  [disabled]="!!busy()"
+                  [disabled]="!!busy() || pending()"
                   (click)="p.mode === 'ask' ? later() : close()"
                 >
                   @if (p.mode === 'ask') {
@@ -229,6 +241,13 @@ export class MeetingConsentComponent {
    *  "7:00 PM"); left out, the locale's is used. Pass a full locale
    *  (`en-GB`) as `locale` so the day reads the viewer's way too. */
   readonly hourCycle = input<'h12' | 'h23' | undefined>(undefined);
+  /**
+   * What the person is told about their last press (`MeetingConsentClient.notice`):
+   * shown in the prompt's foot, or alone when the prompt is closed.
+   */
+  readonly notice = input<MeetingConsentNotice | undefined>(undefined);
+  /** An answer is on its way or being retried (`MeetingConsentClient.pending`): no choice can be pressed. */
+  readonly pending = input(false);
   /** A "yes" or a "no" to the request, with the wording's identity as it came. */
   readonly answered = output<IMeetingConsentAnswer>();
   /** A "yes" taken back: the host stops recording at once; the person stays. */
@@ -265,6 +284,11 @@ export class MeetingConsentComponent {
   /** Where the keyboard was before the prompt took it. */
   private returnTo: HTMLElement | undefined;
 
+  protected readonly noticeText = computed(() => {
+    const n = this.notice();
+    return n ? consentNoticeText(n, this.labels()) : '';
+  });
+
   protected readonly problem = computed(() => {
     const r = this.state().request;
     return r ? consentProblem(r, this.labels()) : undefined;
@@ -273,11 +297,15 @@ export class MeetingConsentComponent {
   protected readonly prompt = computed(() => {
     const s = this.state();
     if (!s.request || this.problem()) return undefined;
-    const t = consentText(s.request, {
-      timeZone: this.timeZone(),
-      locale: this.locale() ?? this.labels().locale ?? this.localeId,
-      hourCycle: this.hourCycle(),
-    });
+    const t = consentText(
+      s.request,
+      {
+        timeZone: this.timeZone(),
+        locale: this.locale() ?? this.labels().locale ?? this.localeId,
+        hourCycle: this.hourCycle(),
+      },
+      this.labels(),
+    );
     return consentPrompt(s, this.changing(), this.labels(), t, this.inCall());
   });
 
@@ -300,10 +328,12 @@ export class MeetingConsentComponent {
     // recording state, someone else's answer) leaves them disabled. A
     // 15 s guard gives them back if no answer ever comes.
     // The first request is the one the host's `deferred` already speaks of.
+    // A new notice (the press was refused, failed or is being retried) gives
+    // them back too: the person reads it and decides again.
     let last: string | undefined;
     effect(() => {
       const s = this.state();
-      const key = `${requestKey(s.request)}#${s.mine ?? 'needed'}`;
+      const key = `${requestKey(s.request)}#${s.mine ?? 'needed'}#${this.notice() ?? ''}`;
       if (key === last) return;
       const newRequest =
         last !== undefined && last.split('#')[0] !== key.split('#')[0];
@@ -328,6 +358,7 @@ export class MeetingConsentComponent {
       if (!r || !why || key === reported) return;
       reported = key;
       const l = untracked(() => this.labels());
+      if (why === 'unverified') return;
       if (why === 'facts') {
         if (isDevMode()) {
           console.error(

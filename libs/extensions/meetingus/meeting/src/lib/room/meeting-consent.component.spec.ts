@@ -13,6 +13,7 @@ import {
   IMeetingConsentState,
   IMeetingConsentWithdrawal,
   MEETING_CONSENT_LABELS_EN,
+  MeetingConsentNotice,
 } from './meeting-consent';
 import { MeetingConsentComponent } from './meeting-consent.component';
 import { MeetingRecordingStatusComponent } from './meeting-recording-status.component';
@@ -30,6 +31,8 @@ import { MeetingRecordingStatusComponent } from './meeting-recording-status.comp
       timeZone="UTC"
       locale="en-GB"
       hourCycle="h23"
+      [notice]="notice()"
+      [pending]="pending()"
       (answered)="answers.push($event)"
       (withdrawn)="withdrawals.push($event)"
       (privacy)="privacyOpened = privacyOpened + 1"
@@ -50,6 +53,8 @@ class HostComponent {
   readonly inCall = signal(true);
   readonly changing = signal(false);
   readonly deferred = signal(false);
+  readonly notice = signal<MeetingConsentNotice | undefined>(undefined);
+  readonly pending = signal(false);
   readonly answers: IMeetingConsentAnswer[] = [];
   readonly withdrawals: IMeetingConsentWithdrawal[] = [];
   readonly mismatches: unknown[] = [];
@@ -636,5 +641,86 @@ describe('MeetingConsentComponent', () => {
     });
     await render();
     expect(document.activeElement).toBe(el('outside'));
+  });
+
+  describe('with the client (notice, pending, unverified)', () => {
+    const choices = () =>
+      Array.from(
+        root().querySelectorAll<HTMLButtonElement>(
+          'sneat-meeting-consent .choices button',
+        ),
+      );
+
+    it('says the notice in the prompt’s foot, beside the answers', async () => {
+      host.notice.set('changed');
+      await render();
+      const n = must('consent-notice');
+      expect(n.getAttribute('role')).toBe('status');
+      expect(n.closest('.foot')).not.toBeNull();
+      expect(text('consent-notice')).toBe(
+        'Your answer was not saved. The recording request changed. Please read it again.',
+      );
+      expect(
+        root().querySelectorAll('[data-testid="consent-notice"]').length,
+      ).toBe(1);
+    });
+
+    it('says the notice alone when no prompt is open', async () => {
+      await set({ mine: 'series', recording: 'off' });
+      const consent = root().querySelector(
+        'sneat-meeting-consent',
+      ) as HTMLElement;
+      expect(consent.hidden).toBe(true);
+      host.notice.set('retrying');
+      await render();
+      expect(consent.hidden).toBe(false);
+      expect(el('consent')).toBeNull();
+      expect(text('consent-notice')).toBe(
+        'Not saved yet — retrying. Recording stays off.',
+      );
+      host.notice.set(undefined);
+      await render();
+      expect(consent.hidden).toBe(true);
+    });
+
+    it('pending: no choice can be pressed, the way out neither', async () => {
+      host.pending.set(true);
+      await render();
+      expect(choices().length).toBe(4);
+      expect(choices().every((b) => b.disabled)).toBe(true);
+      host.pending.set(false);
+      await render();
+      expect(choices().some((b) => b.disabled)).toBe(false);
+    });
+
+    it('a new notice gives the buttons back after a press', async () => {
+      must('consent-series').click();
+      await render();
+      expect(choices().every((b) => b.disabled)).toBe(true);
+      host.notice.set('changed');
+      await render();
+      expect(choices().some((b) => b.disabled)).toBe(false);
+    });
+
+    it('an unverified request: "can’t be shown right now", no answer, no mismatch report', async () => {
+      const error = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+      await set({ request: { ...consentRequest('series'), unverified: true } });
+      expect(el('consent')).toBeNull();
+      expect(text('consent-problem')).toBe(
+        "The recording request can't be shown right now. Recording stays off.",
+      );
+      expect(choices().length).toBe(0);
+      expect(host.mismatches).toEqual([]);
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it('an unknown asker is named neutrally', async () => {
+      await set({ request: { ...consentRequest('series'), askedBy: '' } });
+      expect(must('consent').querySelector('.body')?.textContent?.trim()).toBe(
+        'Someone in this group has asked to record the calls of Morning builders.',
+      );
+    });
   });
 });

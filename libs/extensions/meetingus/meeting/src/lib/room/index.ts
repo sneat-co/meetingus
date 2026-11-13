@@ -12,6 +12,8 @@ export * from './meeting-agenda-client';
 export * from './meeting-agenda.component';
 export { agendaVoteAnnouncement } from './meeting-agenda-vote.component';
 export * from './meeting-consent';
+export * from './meeting-consent-wire';
+export * from './meeting-consent-client';
 export * from './meeting-consent.component';
 export * from './meeting-recording-status.component';
 export * from './meeting-entry-flow';

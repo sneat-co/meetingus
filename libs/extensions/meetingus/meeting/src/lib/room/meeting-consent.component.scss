@@ -153,9 +153,13 @@ ul {
   border-radius: 50%;
 }
 /* A plain line of the section it sits in, never a box in a box. */
-.problem {
+.problem,
+.notice {
   margin: 0;
   font-weight: 600;
+}
+:host > .notice + * {
+  margin-top: 8px;
 }
 button:disabled {
   opacity: 0.6;

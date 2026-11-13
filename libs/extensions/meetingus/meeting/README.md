@@ -479,7 +479,7 @@ of your own must be complete: there is no silent English fallback).
   }
   <sneat-meeting-recording-status [state]="consent" [labels]="consentLabels" (changeAnswer)="changing.set(true)" (startRecording)="..." (stopRecording)="..." />
   <!-- 2. the question that outlives Join -->
-  <sneat-meeting-consent roomConsent [state]="consent" [labels]="consentLabels" [inCall]="inCall" [(changing)]="changing" [(deferred)]="deferred" (answered)="answer($event)" (withdrawn)="withdraw($event)" (privacy)="openPrivacyNotice()" (wordingMismatch)="report($event)" />
+  <sneat-meeting-consent roomConsent [state]="consent" [labels]="consentLabels" [inCall]="inCall" [notice]="consentClient.notice()" [pending]="consentClient.pending()" [(changing)]="changing" [(deferred)]="deferred" (answered)="consentClient.answer($event)" (withdrawn)="consentClient.answer($event)" (privacy)="openPrivacyNotice()" (wordingMismatch)="report($event)" />
   <!-- 3. under the busy Join while the entry waits to ask again -->
   <sneat-meeting-entry-wait roomPrejoin [state]="entry.state()" [labels]="entryLabels" />
 </sneat-meeting-room>
@@ -513,10 +513,14 @@ whatever shows, so it returns to the column when the window grows.
 
 The layout guarantee is a Playwright test, `e2e/consent-layout.e2e.ts`,
 over a harness that serves this library's sources through Vite (no
-backend). CI runs it in the `e2e-smoke` job (`build-nx.yml`): every
-consent state in English at 1280×720, 1024×576 and 800×450, German and
-Russian at 1024×576 and 800×450, English dark at two sizes, each page
-resized through its sizes and back. `MEETING_LAYOUT_FULL=1` runs every
+backend). CI runs it in the `e2e-smoke` job (`build-nx.yml`; it runs
+even when the login smoke step before it failed, and uploads
+`test-results/meeting-layout` on failure): every consent state in English
+at 1280×720, 1024×576, 960×540, 800×450 and 640×360, German and Russian
+at 1024×576 and 800×450, English dark at two sizes, each page resized
+through its sizes and back. Each state names what must show (the prompt
+with at least two answers and its text, the chip, the "can't be shown"
+line, or a notice alone), so a prompt that stops showing fails. `MEETING_LAYOUT_FULL=1` runs every
 state at 1280×720, 1280×800, 1366×768, 1440×900, 1920×1080, 1280×600,
 1152×648, 1024×576, 960×540, 800×450, 640×360, 390×600 and 390×844 in
 English, German and Russian, light, dark and under a toolbar. From the
@@ -646,8 +650,17 @@ exactly as they came.
 
 `IMeetingConsentState` is `{ request?, mine?, recording,
 canControlRecording? }`, with `mine` one of `needed`, `series`, `call`,
-`series-except-call`, `no`, `withdrawn`, and `recording` one of `off`,
-`waiting`, `starting`, `recording`, `stopping`, `failed`, `unknown`.
+`series-except-call`, `no` (by the request's scope), `no-series`,
+`no-call`, `withdrawn`, and `recording` one of `off`, `waiting`,
+`starting`, `recording`, `stopping`, `failed`, `unknown`. A request may
+carry `unverified` (not what the server hashed, or no wording in this
+locale: "can't be shown right now", no answer) and `withdrawOnly` (no
+request is open but a yes stands: only taking it back is offered).
+`askedBy` is a display name; '' reads as the set's neutral
+`askedByUnknown` ("Someone in this group", one-to-one "The other
+person"). `notice` (`MeetingConsentNotice`) is a line in the prompt's
+foot, or alone (over the video's foot, wide) when no prompt is open;
+`pending` disables every choice.
 
 - **Asking** (`mine` is `needed`): a title, the asker, the points of the
   disclosure in full, and the choices, none of them selected. A series: "Yes,
@@ -699,12 +712,79 @@ region says the status sentence once (`IMeetingRecording.spoken`).
    failure sentence and the wording-mismatch sentence are new text, not in
    the draft.
 
-**What the server must send that it does not yet** (the client derives
-none of it): the disclosure's `wordingId`, `locale` and `facts` (the
-backend's `Disclosure` has `version`, `hash`, `kind` only); a
-`series-except-call` answer state (the backend has `refused_call` beside
-`consented_series`); a `failed` recording state; and the answer's echo of
-`wordingId` / `locale`.
+#### The server (`MeetingConsentClient`, `meeting-consent-wire.ts`)
+
+The server is the reference: sneat-work `meetingus`
+(`roomconsent4meetingus`, endpoints `room_consent`,
+`room_consent_request` and `room_consent_answer`). The wire mirror lives in
+one file, `meeting-consent-wire.ts`; a spec parses the backend's goldens,
+copied to `src/lib/room/testdata/` (source commit named there), and fails
+on any key or value the mirror does not declare, on any key it requires
+that is missing, and on any declared key no golden carries (two are listed
+as not covered yet: the ask's `locale`, the answer's `recordedAs`).
+
+| Server (wire)                                                                                                                                                    | View model / client                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `disclosure` (series prompt), `request.disclosure` (the prompt's own; a call request's hash also covers the call)                                                | `request.disclosure`; the answer echoes the request's                                                                   |
+| `request.askedBy` (a contact id)                                                                                                                                 | `request.askedBy` = the host's `name(id)`, or '' (neutral words); never the id                                          |
+| `occurrence {id, revision, start}`                                                                                                                               | kept in `client.view()`; echoed by every answer (a `yes_call` must match it)                                            |
+| `mine`: `none`, `answer_needed`, `yes_series`, `yes_call`, `no_series`, `no_call`, `series_except_call`, `withdrawn`                                             | `mine`: no request shown, `needed`, `series`, `call`, `no-series`, `no-call`, `series-except-call`, `withdrawn`         |
+| `recording`: `off`, `waiting`, `starting`, `recording`, `stopping`, `failed` (only `off`/`waiting` until F25)                                                    | `recording`, unchanged                                                                                                  |
+| `canRequest`, `canControlRecording`                                                                                                                              | `client.canRequest()`, `canControlRecording`                                                                            |
+| `locales`, `reason: wording_unsupported` (no disclosure)                                                                                                         | read once more in the first of `locales` an app set has; else `unverified`                                              |
+| `{reason: not_found \| consent_unavailable}`                                                                                                                     | no state; `client.error()`                                                                                              |
+| `basedOnSeq`, `etag`, `{notModified: true}`                                                                                                                      | echoed by the answer; sent back by the next read                                                                        |
+| answer `{requestId?, choice, basedOnSeq, disclosure, occurrence}`; `choice` `yes_series`, `yes_call`, `no_series`, `no_call`, `withdraw_series`, `withdraw_call` | from the component's `(answered)` / `(withdrawn)` (`meetingConsentWireChoice`); `requestId` is the open request's id    |
+| answer `{outcome: recorded \| replayed \| refused, reason?, recordedAs?, mismatch?, view}`                                                                       | the view is adopted; a refusal sets `notice`                                                                            |
+| ask `{requestID, scope, locale?}` → `{outcome: requested \| refused, reason?, view}` (`request_open`, `request_limit`, `request_conflict`, `not_allowed`)        | `client.ask(scope)`: a fresh `requestID`, the same one on its retries; `notice` `ask_open`, `ask_limit`, `ask_not_sent` |
+| 400 `invalid_request`, 429 `rate_limited` + `Retry-After`, 503 `{error: not_persisted, held}` + `Retry-After`, 503 `service_unavailable`                         | thrown by the host's transport as `{status, error, held?, retryAfter?}`                                                 |
+
+The disclosure hash (`meetingConsentDisclosureHash`, WebCrypto SHA-256 of
+`meetingConsentCanonical`: `JSON.stringify` of `{facts, kind, locale,
+occurrence?, scheme, textDigest?, version, wordingId}` with sorted keys and
+NFC strings, the start in UTC with microseconds) reproduces the backend's
+seven vectors. The client recomputes it for the request it would show and
+marks the request `unverified` when it differs: it only notices "what I
+show is not what the server hashed"; it never trusts itself over the
+server.
+
+`MeetingConsentClient` is a plain class with signals (no Angular DI),
+created per room. It reads every 5 s while a request is open or recording
+is not off and every 15 s otherwise (never under 2 s), sends the last
+`etag`, backs off after failures, waits out `Retry-After`, and stops while
+the tab is hidden. It exposes `state()` (the component's `state`),
+`labels()`, `notice()`, `pending()`, `canRequest()`, `view()` and
+`error()`.
+
+- **A yes** is sent once, never resubmitted. Refused as
+  `stale_disclosure`, `state_changed`, `no_request` or
+  `scope_not_offered`: the fresh view is shown and the person is told
+  "Your answer was not saved. The recording request changed. Please read
+  it again." A yes whose request changed on screen since it was drawn, or
+  that is `unverified`, is not sent. No answer: "Your answer was not saved.
+  Please try again."; a 429: "Too many tries…"; `consent_unavailable`:
+  "…not available right now. Recording stays off."
+- **A "no" or a withdrawal** is retried with the same body (so the server
+  replays it) until it is stored: after a 503 (`not_persisted`, `held`
+  true or false: the same words), a 429 or no answer, waiting at least
+  `Retry-After`, doubling up to 30 s. Meanwhile: "Not saved yet —
+  retrying. Recording stays off.", every choice disabled, reads going on.
+  Only a 400 or `destroy()` stops it, so keep the client for the room's
+  life.
+- One press at a time: a second one while `pending` is `busy`.
+
+**What the host injects:** `read`, `ask` and `answer` (its transport for
+the three endpoints, with the location `{product, spaceID, meetingID}`;
+throw `{status, error, held, retryAfter}` for a non-200, `retryAfter` from
+the `Retry-After` header in seconds), `id()` (request ids,
+`[A-Za-z0-9_-]{16,64}`), `name(contactId)` (the asker's display name, or
+undefined), `locale` (the viewer's language), and, if the product gives
+the server text digests, `textDigest({wordingId, locale, version})`
+(without it such a hash cannot be reproduced and the request shows as
+"can't be shown"). Call `remap()` when names arrive later.
+
+Not built yet: a per-member consent list and a "group requires recording"
+check at the door.
 
 **The host's duty for a "no" or a withdrawal.** The components only emit
 `(answered)` and `(withdrawn)`; the host sends them (`room_consent_answer`).

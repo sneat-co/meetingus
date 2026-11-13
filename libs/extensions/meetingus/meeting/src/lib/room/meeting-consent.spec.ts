@@ -522,3 +522,66 @@ describe('meetingConsentRecording (the room’s one source of truth)', () => {
     expect(t(series)).toMatchObject({ ...CONSENT_FACTS, askedBy: 'Maria' });
   });
 });
+
+describe('what the server says that the view model mirrors', () => {
+  it('a no keeps its own scope, whatever is asked now', () => {
+    expect(
+      consentMineText(state({ mine: 'no-series', request: call }), L),
+    ).toBe("You said no to recording this group's calls.");
+    expect(
+      consentMineText(state({ mine: 'no-call', request: series }), L),
+    ).toBe('You said no to recording this call.');
+    for (const mine of ['no-series', 'no-call'] as const) {
+      const p = consentPrompt(state({ mine }), true, L, t(series));
+      expect(p?.mode).toBe('change');
+      expect(p?.choices.map((c) => c.id)).toEqual(['series', 'call']);
+      expect(p?.points.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('withdrawOnly: only taking a yes back, never a yes', () => {
+    const r = { ...series, withdrawOnly: true };
+    const ids = (mine: MeetingConsentMine) =>
+      consentPrompt(state({ mine, request: r }), true, L, t(r))?.choices.map(
+        (c) => c.id,
+      );
+    expect(ids('series')).toEqual(['withdraw-call', 'withdraw-series']);
+    expect(ids('series-except-call')).toEqual(['withdraw-series']);
+    expect(ids('call')).toEqual(['withdraw-call']);
+    expect(ids('no-series')).toBeUndefined();
+    expect(ids('withdrawn')).toBeUndefined();
+  });
+
+  it('unverified comes first: the request is not shown, in every language', () => {
+    for (const [, set] of SETS) {
+      const r = {
+        ...consentRequest('series', consentDisclosure(set.locale)),
+        unverified: true,
+      };
+      expect(consentProblem(r, set)).toBe('unverified');
+      expect(meetingConsentRecording(state({ request: r }), set)?.spoken).toBe(
+        set.requestUnavailable,
+      );
+      expect(consentMineText(state({ request: r, mine: 'series' }), set)).toBe(
+        '',
+      );
+    }
+  });
+
+  it('an unknown asker reads neutrally in every language, never as an id', () => {
+    const r = { ...series, askedBy: '' };
+    expect(SETS.map(([, set]) => consentText(r, time, set).askedBy)).toEqual([
+      'Someone in this group',
+      'Jemand aus dieser Gruppe',
+      'Один из участников группы',
+    ]);
+    const o = { ...oneToOne('series'), askedBy: '  ' };
+    expect(SETS.map(([, set]) => consentText(o, time, set).askedBy)).toEqual([
+      'The other person',
+      'Die andere Person',
+      'Ваш собеседник',
+    ]);
+    // A known name is kept.
+    expect(consentText(series, time, L).askedBy).toBe(series.askedBy);
+  });
+});
