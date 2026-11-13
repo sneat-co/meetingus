@@ -56,13 +56,24 @@ export interface IMeetingConsentRequest {
   readonly requestId?: string;
   /** `series`: all the group's calls; `call`: this one call. */
   readonly scope: 'series' | 'call';
-  /** Display name of who asked (from the host's names, never an id). */
+  /** Display name of who asked (from the host's names, never an id); '' when unknown: the labels' neutral `askedByUnknown` is said. */
   readonly askedBy: string;
   /** The call the prompt is about (opaque id). */
   readonly occurrenceId: string;
   /** Its scheduled start, as the server sent it. */
   readonly occurrenceStart: string;
   readonly disclosure: IMeetingConsentDisclosure;
+  /**
+   * What would be shown is not what the server hashed (the client
+   * recomputes the disclosure hash): the request is not shown and nothing
+   * can be answered ("can't be shown right now").
+   */
+  readonly unverified?: boolean;
+  /**
+   * No request is open (the viewer's yes stands): only taking it back is
+   * offered, never a yes.
+   */
+  readonly withdrawOnly?: boolean;
 }
 
 /** The viewer's own effective answer, as the server holds it. */
@@ -75,8 +86,12 @@ export type MeetingConsentMine =
   | 'call'
   /** Yes to the series, but not this call (a "Not this call"). */
   | 'series-except-call'
-  /** No: to the series (`scope: none`) or to this call. */
+  /** No, by the request's scope: to the series (`scope: none`) or to this call. */
   | 'no'
+  /** No to every call of the series (the server's `no_series`), whatever is asked now. */
+  | 'no-series'
+  /** No to this call (the server's `no_call`), whatever is asked now. */
+  | 'no-call'
   /** A series yes taken back: no call is recorded from now on. */
   | 'withdrawn';
 
@@ -127,8 +142,32 @@ export interface IMeetingConsentLabels {
   draftNotice: string;
   /** Shown instead of a request in a wording this set is not. */
   wordingMismatch: string;
-  /** Shown instead of a request whose disclosure lacks a fact. */
+  /** Shown instead of a request whose disclosure lacks a fact, or that is not what the server hashed. */
   requestUnavailable: string;
+  /** Who asked, when the host has no name for them (never an id). */
+  askedByUnknown: (t: IMeetingConsentFacts) => string;
+  /** An answer refused because the request changed (`stale_disclosure`, `state_changed`): NOT saved. */
+  noticeChanged: string;
+  /** A "no" or a withdrawal not stored yet while nothing is being captured: the client keeps retrying it. */
+  noticeRetrying: string;
+  /**
+   * A withdrawal (or a "no") not stored yet while the call is, or may be,
+   * recording (`starting`, `recording`, `stopping`, `unknown`): never
+   * "Recording stays off", since capture goes on until the server stores it.
+   */
+  noticeRetryingWithdrawal: string;
+  /** An answer that could not be saved (no answer from the server, or refused). */
+  noticeNotSaved: string;
+  /** An answer refused because consent is not available right now. */
+  noticeUnavailable: string;
+  /** Too many answers or requests in a short time (429). */
+  noticeTooMany: string;
+  /** Asking refused: someone else's request is open. */
+  askOpen: string;
+  /** Asking refused: the person holds the most open single-call requests. */
+  askLimit: string;
+  /** Asking failed or was refused for another reason. */
+  askNotSent: string;
   seriesTitle: (t: IMeetingConsentText) => string;
   callTitle: string;
   changeTitle: string;
@@ -204,6 +243,21 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
     "We can't show the recording request in this version of the app. Recording stays off.",
   requestUnavailable:
     "The recording request can't be shown right now. Recording stays off.",
+  askedByUnknown: (t) =>
+    t.oneToOne ? 'The other person' : 'Someone in this group',
+  noticeChanged:
+    'Your answer was not saved. The recording request changed. Please read it again.',
+  noticeRetrying: 'Not saved yet — retrying. Recording stays off.',
+  noticeRetryingWithdrawal:
+    'Not saved yet — retrying. Recording stops as soon as this is saved.',
+  noticeNotSaved: 'Your answer was not saved. Please try again.',
+  noticeUnavailable:
+    'Your answer was not saved: recording consent is not available right now. Recording stays off.',
+  noticeTooMany: 'Too many tries. Please wait a moment and try again.',
+  askOpen: 'Someone else has already asked. Their request is still open.',
+  askLimit:
+    'You already have the most open requests for single calls. Wait until one of them ends.',
+  askNotSent: 'Your request was not sent. Please try again.',
   seriesTitle: (t) =>
     t.oneToOne ? 'Record your calls together?' : "Record this group's calls?",
   callTitle: 'Record this call?',
@@ -307,6 +361,25 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
     'Die Anfrage zur Aufnahme kann in dieser App-Version nicht angezeigt werden. Es wird nicht aufgenommen.',
   requestUnavailable:
     'Die Anfrage zur Aufnahme kann gerade nicht angezeigt werden. Es wird nicht aufgenommen.',
+  askedByUnknown: (t) =>
+    t.oneToOne ? 'Die andere Person' : 'Jemand aus dieser Gruppe',
+  noticeChanged:
+    'Deine Antwort wurde nicht gespeichert. Die Anfrage zur Aufnahme hat sich geändert. Bitte lies sie noch einmal.',
+  noticeRetrying:
+    'Noch nicht gespeichert – wird erneut versucht. Es wird nicht aufgenommen.',
+  noticeRetryingWithdrawal:
+    'Noch nicht gespeichert – wird erneut versucht. Die Aufnahme endet, sobald das gespeichert ist.',
+  noticeNotSaved:
+    'Deine Antwort wurde nicht gespeichert. Bitte versuche es noch einmal.',
+  noticeUnavailable:
+    'Deine Antwort wurde nicht gespeichert: Die Zustimmung zur Aufnahme ist gerade nicht verfügbar. Es wird nicht aufgenommen.',
+  noticeTooMany:
+    'Zu viele Versuche. Bitte warte einen Moment und versuche es dann noch einmal.',
+  askOpen: 'Jemand anderes hat schon gefragt. Diese Anfrage ist noch offen.',
+  askLimit:
+    'Du hast schon die meisten offenen Anfragen für einzelne Treffen. Warte, bis eine davon endet.',
+  askNotSent:
+    'Deine Anfrage wurde nicht gesendet. Bitte versuche es noch einmal.',
   seriesTitle: (t) =>
     t.oneToOne
       ? 'Eure Treffen aufnehmen?'
@@ -413,6 +486,21 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
     'В этой версии приложения нельзя показать запрос на запись. Запись не ведётся.',
   requestUnavailable:
     'Запрос на запись сейчас нельзя показать. Запись не ведётся.',
+  askedByUnknown: (t) =>
+    t.oneToOne ? 'Ваш собеседник' : 'Один из участников группы',
+  noticeChanged:
+    'Ваш ответ не сохранён. Запрос на запись изменился. Прочитайте его ещё раз.',
+  noticeRetrying: 'Пока не сохранено — пробуем ещё раз. Запись не ведётся.',
+  noticeRetryingWithdrawal:
+    'Пока не сохранено — пробуем ещё раз. Запись остановится, как только это сохранится.',
+  noticeNotSaved: 'Ваш ответ не сохранён. Попробуйте ещё раз.',
+  noticeUnavailable:
+    'Ваш ответ не сохранён: согласие на запись сейчас недоступно. Запись не ведётся.',
+  noticeTooMany: 'Слишком много попыток. Подождите немного и попробуйте снова.',
+  askOpen: 'Кто-то уже предложил запись. Этот запрос ещё открыт.',
+  askLimit:
+    'У вас уже максимум открытых запросов на отдельные встречи. Дождитесь, пока один из них закончится.',
+  askNotSent: 'Ваш запрос не отправлен. Попробуйте ещё раз.',
   seriesTitle: (t) =>
     t.oneToOne ? 'Записывать ваши встречи?' : 'Записывать встречи этой группы?',
   callTitle: 'Записать эту встречу?',
@@ -563,11 +651,16 @@ export function consentFactsProblem(
   return undefined;
 }
 
-/** Why a request cannot be shown with these labels, if it cannot. */
+/**
+ * Why a request cannot be shown with these labels, if it cannot: a
+ * disclosure that is not what the server hashed, or none in this locale
+ * (`unverified`), a missing fact, or a wording this app does not have.
+ */
 export function consentProblem(
   request: IMeetingConsentRequest,
   l: IMeetingConsentLabels,
-): 'wording' | 'facts' | undefined {
+): 'wording' | 'facts' | 'unverified' | undefined {
+  if (request.unverified) return 'unverified';
   if (consentFactsProblem(request.disclosure)) return 'facts';
   if (!consentWordingMatches(request.disclosure, l)) return 'wording';
   return undefined;
@@ -606,14 +699,20 @@ export function formatConsentCallTime(
   }).format(d);
 }
 
-/** The facts the sentences need: the disclosure's facts and the request's. */
+/**
+ * The facts the sentences need: the disclosure's facts and the request's.
+ * With `l`, an unknown asker ('') reads as `l.askedByUnknown`.
+ */
 export function consentText(
   request: IMeetingConsentRequest,
   time: IMeetingConsentTimeFormat = {},
+  l?: Pick<IMeetingConsentLabels, 'askedByUnknown'>,
 ): IMeetingConsentText {
+  const facts = request.disclosure.facts;
   return {
-    ...request.disclosure.facts,
-    askedBy: request.askedBy,
+    ...facts,
+    askedBy:
+      request.askedBy.trim() || (l ? l.askedByUnknown(facts) : request.askedBy),
     callTime: formatConsentCallTime(request.occurrenceStart, time),
   };
 }
@@ -653,6 +752,10 @@ function mineSentence(
       return l.yourAnswerSeriesExceptCall;
     case 'no':
       return series ? l.yourAnswerNoSeries(t) : l.yourAnswerNoCall;
+    case 'no-series':
+      return l.yourAnswerNoSeries(t);
+    case 'no-call':
+      return l.yourAnswerNoCall;
     case 'withdrawn':
       return l.yourAnswerWithdrawn;
     default:
@@ -704,6 +807,16 @@ export function consentPrompt(
   }
   if (!changing) return undefined;
   const change = (
+    offered: IMeetingConsentChoice[],
+    withText: boolean,
+  ): IMeetingConsentPrompt | undefined => {
+    // No open request: a yes cannot be given, only taken back.
+    const choices = r.withdrawOnly
+      ? offered.filter((c) => c.id.startsWith('withdraw-'))
+      : offered;
+    return choices.length ? changePrompt(choices, withText) : undefined;
+  };
+  const changePrompt = (
     choices: IMeetingConsentChoice[],
     withText: boolean,
   ): IMeetingConsentPrompt => ({
@@ -908,7 +1021,7 @@ export function meetingConsentRecording(
   const said =
     needed && r
       ? consentProblem(r, l)
-        ? consentProblem(r, l) === 'facts'
+        ? consentProblem(r, l) !== 'wording'
           ? l.requestUnavailable
           : l.wordingMismatch
         : l.promptAnnouncement(
@@ -924,5 +1037,57 @@ export function meetingConsentRecording(
       return { state: 'stopping', spoken: said };
     default:
       return said ? { state: 'off', spoken: said } : undefined;
+  }
+}
+
+/**
+ * What the person is told about their last press, beside the prompt
+ * (`MeetingConsentClient.notice`, the consent component's `notice`).
+ */
+export type MeetingConsentNotice =
+  /** Refused because the request changed: NOT saved; the fresh request is shown. */
+  | 'changed'
+  /** A "no" or a withdrawal not stored yet: retried until it is. */
+  | 'retrying'
+  | 'not_saved'
+  | 'unavailable'
+  | 'too_many'
+  | 'ask_open'
+  | 'ask_limit'
+  | 'ask_not_sent';
+
+/**
+ * The sentence of a notice. Give `recording` (the state's) for `retrying`:
+ * while capture is or may be on (`starting`, `recording`, `stopping`,
+ * `unknown`) the words say recording stops once the answer is saved, never
+ * that it "stays off".
+ */
+export function consentNoticeText(
+  notice: MeetingConsentNotice,
+  l: IMeetingConsentLabels,
+  recording?: MeetingConsentRecordingState,
+): string {
+  switch (notice) {
+    case 'changed':
+      return l.noticeChanged;
+    case 'retrying':
+      return recording === 'starting' ||
+        recording === 'recording' ||
+        recording === 'stopping' ||
+        recording === 'unknown'
+        ? l.noticeRetryingWithdrawal
+        : l.noticeRetrying;
+    case 'unavailable':
+      return l.noticeUnavailable;
+    case 'too_many':
+      return l.noticeTooMany;
+    case 'ask_open':
+      return l.askOpen;
+    case 'ask_limit':
+      return l.askLimit;
+    case 'ask_not_sent':
+      return l.askNotSent;
+    default:
+      return l.noticeNotSaved;
   }
 }

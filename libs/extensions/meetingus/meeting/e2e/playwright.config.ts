@@ -21,6 +21,8 @@ export default defineConfig({
     ...devices['Desktop Chrome'],
     deviceScaleFactor: 1,
     locale: 'en-GB',
+    // CI uploads test-results/meeting-layout when this fails.
+    trace: 'retain-on-failure',
   },
   webServer: {
     // Run from this directory (the config's); never pnpm inside the lib.
