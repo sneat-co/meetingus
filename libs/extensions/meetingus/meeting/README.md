@@ -452,7 +452,7 @@ Page requirements:
   Internet. Others fail as `provider-unavailable` before any call object is
   made.
 
-Qualified against real Daily on 2026-11-13 ([results](docs/daily-qualification.md#results-2026-11-13)):
+Qualified against real Daily on 2026-11-13 ([results](https://github.com/sneat-co/sneat-apps/blob/main/libs/meeting/docs/daily-qualification.md#results-2026-11-13)):
 two and three people see and hear each other, and every ending and entry
 error above was observed as mapped. Still provisional (not yet run): how an
 expired token behaves on Daily's own reconnect (Q4), a ban while offline
