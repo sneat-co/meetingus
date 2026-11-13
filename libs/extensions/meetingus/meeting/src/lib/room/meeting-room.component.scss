@@ -1,4 +1,12 @@
 :host {
+  /* Tallest the stage may be: the viewport, less what sits above the room
+     (host-set, else measured) and the row of controls and people below it. */
+  --smr-cap: max(
+    220px,
+    calc(
+      100dvh - var(--smr-viewport-offset, var(--smr-auto-offset, 0px)) - 236px
+    )
+  );
   display: block;
   min-width: 0;
   container-type: inline-size;
@@ -29,13 +37,11 @@
   opacity: 0.7;
 }
 .room,
-.main {
+.main,
+.ended {
   display: flex;
   flex-direction: column;
   gap: var(--smr-gap, 16px);
-  min-width: 0;
-}
-.aside {
   min-width: 0;
 }
 .aside:empty {
@@ -51,30 +57,36 @@
   }
   .aside {
     flex: 1 1 320px;
+    min-width: 0;
     max-width: 420px;
   }
 }
-
 .stage {
   position: relative;
-  aspect-ratio: 16 / 10;
-  min-height: 220px;
+  width: 100%;
+  margin-inline: auto;
   overflow: hidden;
-  border: 1px solid
-    var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
+  box-sizing: border-box;
+  border: 1px solid var(--smr-line);
   border-radius: var(--smr-radius, 12px);
   background: var(--smr-stage, #0e0f12);
   color: var(--smr-stage-text, #e9eaee);
+  /* The stage is dark in every theme: what sits on it (buttons of the
+     invitation, the list of people) takes the stage's colours. */
+  --smr-text: var(--smr-stage-text, #e9eaee);
+  --smr-surface: rgb(255 255 255 / 0.1);
+  --smr-line: rgb(255 255 255 / 0.28);
+  --smr-panel: #1b1d22;
 }
 :host([data-view='call']) .stage {
-  max-height: max(220px, calc(100dvh - 250px));
+  aspect-ratio: 16 / 10;
+  min-height: 220px;
+  max-height: var(--smr-cap);
+  /* Never wider than 16:9 of that height: centred, not letterboxed. */
+  max-width: calc(var(--smr-cap) * 16 / 9);
 }
 :host([data-view='invite']) .stage {
-  aspect-ratio: auto;
-  min-height: 0;
-  width: 100%;
   max-width: 720px;
-  margin-inline: auto;
 }
 :host([data-view='ended']) .stage {
   display: none;
@@ -86,9 +98,7 @@
   position: absolute;
   inset: 0;
 }
-:host ::ng-deep .media > .sneat-meeting-media-root,
-:host ::ng-deep .media > iframe,
-:host ::ng-deep .media > video {
+:host ::ng-deep :is(.media, .preview) > * {
   width: 100%;
   height: 100%;
   border: 0;
@@ -98,9 +108,6 @@ sneat-meeting-room-badges {
   z-index: 1;
   inset: 10px 10px auto;
 }
-:host([data-view='ended']) sneat-meeting-room-badges {
-  position: static;
-}
 .overlay {
   position: relative;
   display: flex;
@@ -109,6 +116,7 @@ sneat-meeting-room-badges {
   justify-content: center;
   gap: 12px;
   min-height: 220px;
+  box-sizing: border-box;
   padding: 44px 16px 24px;
   text-align: center;
 }
@@ -117,34 +125,34 @@ sneat-meeting-room-badges {
   inset: 0;
   background: rgb(0 0 0 / 0.45);
 }
-.overlay p,
-.line,
-.note {
-  flex: none;
+p {
   margin: 0;
   line-height: 1.4;
 }
 .names {
+  max-width: 40ch;
   font-size: 1.125rem;
   font-weight: 600;
+  text-wrap: balance;
 }
-.note,
-.hint {
+.note {
   opacity: 0.8;
 }
-
+.preview {
+  position: relative;
+  width: min(100%, 360px);
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--smr-radius, 12px);
+  background: #000;
+}
 .line {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-width: 0;
-  font-size: 1rem;
 }
 .ended {
-  display: flex;
-  flex-direction: column;
-  gap: var(--smr-gap, 16px);
   width: 100%;
   max-width: 560px;
   margin-inline: auto;
@@ -153,14 +161,12 @@ sneat-meeting-room-badges {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  margin: 0;
   padding: 12px 14px;
   border-radius: var(--smr-radius, 12px);
   background: color-mix(in srgb, currentColor 8%, transparent);
   line-height: 1.5;
 }
-.notice[data-tone='problem'] .icon {
-  margin-top: 1px;
+.notice .icon {
   stroke: var(--smr-danger-fg, #c5221f);
 }
 .spinner {
@@ -181,73 +187,17 @@ sneat-meeting-room-badges {
     transform: rotate(360deg);
   }
 }
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-}
-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 0 22px;
-  border: 1px solid
-    var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
-  border-radius: var(--smr-radius, 12px);
-  background: var(
-    --smr-surface,
-    color-mix(in srgb, currentColor 6%, transparent)
-  );
-  color: var(--smr-text, inherit);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-.btn.primary {
-  min-width: 160px;
-  border-color: var(--smr-accent, Highlight);
-  background: var(--smr-accent, Highlight);
-  color: var(--smr-accent-text, HighlightText);
-}
-.btn.primary:disabled {
-  border-color: transparent;
-  background: color-mix(in srgb, currentColor 14%, transparent);
-  color: inherit;
-  opacity: 1;
-}
-button:disabled {
-  opacity: 0.7;
-}
-button:focus-visible {
-  outline: 3px solid currentColor;
-  outline-offset: 2px;
-}
-
 @container (max-width: 600px) {
-  .stage,
+  /* Phones: a tall stage that still leaves the controls in view. */
   :host([data-view='call']) .stage {
-    aspect-ratio: 4 / 5;
-    min-height: 0;
-    max-height: 70dvh;
-  }
-  :host([data-view='invite']) .stage {
     aspect-ratio: auto;
-    max-height: none;
-  }
-  .actions {
-    align-self: stretch;
-  }
-  .actions .btn {
-    flex: 1 1 100%;
+    height: min(var(--smr-cap), 135cqi);
+    min-height: 0;
+    max-width: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .spinner {
-    animation: none;
+    animation-duration: 3s;
   }
 }

@@ -27,3 +27,21 @@
   border-radius: 50%;
   background: currentColor;
 }
+.pulse {
+  animation: smr-rec 1.1s ease-out 1;
+}
+@keyframes smr-rec {
+  from {
+    box-shadow: 0 0 0 0 var(--smr-danger, #c5221f);
+    scale: 1.08;
+  }
+  to {
+    box-shadow: 0 0 0 14px transparent;
+    scale: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}

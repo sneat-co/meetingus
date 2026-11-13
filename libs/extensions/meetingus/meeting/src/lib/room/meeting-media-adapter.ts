@@ -9,7 +9,8 @@ import { InjectionToken, Signal } from '@angular/core';
  * Rules every adapter follows:
  * - `join` after `destroy` rejects without touching a camera or microphone.
  * - `failed` means the media has been released: nothing is capturing.
- * - Do not touch `window`, devices or the network before `join`: the surface
+ * - Do not touch `window`, devices or the network before `join` (or the
+ *   optional `preview`, which runs only on the person's press): the surface
  *   creates the adapter only in the browser, after its first render, but a
  *   host-provided instance may be built earlier.
  * - If `leave` rejects, release the media anyway: the surface cannot tell.
@@ -129,6 +130,9 @@ export interface IMeetingJoinRequest {
   readonly container: HTMLElement;
 }
 
+/** How well the call is carried right now; only `poor` is ever shown. */
+export type MeetingConnectionQuality = 'good' | 'poor';
+
 export interface MeetingMediaAdapter {
   readonly connection: Signal<MeetingConnectionState>;
   readonly participants: Signal<readonly IMeetingMediaParticipant[]>;
@@ -139,6 +143,12 @@ export interface MeetingMediaAdapter {
   readonly drawsParticipantNames?: boolean;
   /** The provider draws its own microphone, camera and leave controls. */
   readonly drawsOwnControls?: boolean;
+  /**
+   * Optional: `poor` while the network cannot carry the call well. Report it
+   * only once it has lasted a few seconds, so the hint does not flicker; the
+   * surface then says "Your connection is unstable" in the status line.
+   */
+  readonly connectionQuality?: Signal<MeetingConnectionQuality | undefined>;
 
   /** Resolves once the attempt has started; progress and failure arrive in `connection`. */
   join(request: IMeetingJoinRequest): Promise<void>;
@@ -151,6 +161,16 @@ export interface MeetingMediaAdapter {
   selectDevice(kind: MeetingDeviceKind, id: string): void;
   /** Optional: show this participant large in the provider's own layout. */
   focusParticipant?(alias: string | undefined): void;
+  /**
+   * Optional: show the person their own camera before they join. Called only
+   * after they press "Check camera" (never on its own, so no permission
+   * prompt appears unasked). Draw into `container` (one root element, as for
+   * `join`) and resolve once the picture shows; reject with
+   * `{ reason, message? }` (for example `permission-denied-camera`). When
+   * `signal` aborts (hidden, Join pressed, the room destroyed) release the
+   * camera and empty the container. It never joins the call.
+   */
+  preview?(container: HTMLElement, signal: AbortSignal): Promise<void>;
 }
 
 /**

@@ -131,4 +131,33 @@ describe('FakeMeetingMediaAdapter', () => {
     a.restoreConnection();
     a.holdJoin();
   });
+
+  it('draws a placeholder preview, touching no camera, and clears it on abort', async () => {
+    const a = new FakeMeetingMediaAdapter();
+    const box = document.createElement('div');
+    const ac = new AbortController();
+    await a.preview(box, ac.signal);
+    expect(a.previewActive).toBe(true);
+    expect(box.children.length).toBe(1);
+    expect(box.firstElementChild?.className).toBe('sneat-meeting-media-root');
+    ac.abort();
+    expect(a.previewActive).toBe(false);
+    expect(box.children.length).toBe(0);
+    a.failNextPreviewWith('permission-denied-camera');
+    await expect(a.preview(box, new AbortController().signal)).rejects.toEqual({
+      reason: 'permission-denied-camera',
+    });
+    a.destroy();
+    await expect(
+      a.preview(box, new AbortController().signal),
+    ).rejects.toThrow();
+    expect(a.previewCount).toBe(2);
+  });
+
+  it('reports the connection quality it is told', () => {
+    const a = new FakeMeetingMediaAdapter();
+    expect(a.connectionQuality()).toBeUndefined();
+    a.setConnectionQuality('poor');
+    expect(a.connectionQuality()).toBe('poor');
+  });
 });

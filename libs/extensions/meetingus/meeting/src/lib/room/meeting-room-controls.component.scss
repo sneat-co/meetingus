@@ -1,7 +1,9 @@
 :host {
+  position: relative;
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
   justify-content: center;
+  gap: 12px;
 }
 button {
   display: flex;
@@ -10,9 +12,10 @@ button {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  max-width: 160px;
-  min-height: 56px;
-  padding: 6px 8px;
+  min-width: 0;
+  max-width: 152px;
+  min-height: 60px;
+  padding: 6px;
   border: 1px solid
     var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
   border-radius: var(--smr-radius, 12px);
@@ -22,9 +25,19 @@ button {
   );
   color: inherit;
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: clamp(0.65625rem, 3cqi, 0.8125rem);
   font-weight: 600;
   cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+/* One line under the icon; a label too long is cut, its full text stays the name. */
+.label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 svg {
   width: 22px;
@@ -35,9 +48,12 @@ svg {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.off {
+/* Off is a strong, filled state (never the faded look of a disabled button). */
+.off,
+.open {
   border-color: transparent;
-  background: color-mix(in srgb, currentColor 22%, transparent);
+  background: var(--smr-off, #2b2f36);
+  color: var(--smr-off-text, #fff);
 }
 .exit {
   border-color: transparent;
@@ -52,14 +68,33 @@ button:focus-visible {
   outline: 3px solid currentColor;
   outline-offset: 2px;
 }
+.exit:focus-visible {
+  outline-color: var(--smr-danger, #c5221f);
+}
+sneat-meeting-room-settings {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  width: min(560px, 100%);
+  translate: -50%;
+}
 @container (max-width: 600px) {
   :host {
-    gap: 8px;
+    gap: 6px;
   }
   button {
     max-width: none;
+    padding-inline: 2px;
+  }
+  sneat-meeting-room-settings {
+    position: static;
+    flex: 1 1 100%;
+    translate: none;
   }
 }
-.exit:focus-visible {
-  outline-color: var(--smr-danger, #c5221f);
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
 }

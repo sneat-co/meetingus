@@ -4,6 +4,7 @@ import {
   IMeetingMediaDevices,
   IMeetingMediaParticipant,
   MEETING_MEDIA_ROOT_CLASS,
+  MeetingConnectionQuality,
   MeetingConnectionState,
   MeetingDeviceKind,
   MeetingLeftCause,
@@ -19,11 +20,13 @@ export type RecordedJoinRequest = Omit<IMeetingJoinRequest, 'credential'> & {
 /**
  * An in-memory adapter for tests and demos: nothing is captured or sent.
  * Script it from the test: `failNextJoinWith`, `setParticipants`, `speak`,
- * `dropConnection` / `restoreConnection`, `kick`. It follows the adapter
- * contract: `join` after `destroy` rejects.
+ * `dropConnection` / `restoreConnection`, `kick`, `setConnectionQuality`,
+ * `failNextPreviewWith`. It follows the adapter contract: `join` and
+ * `preview` after `destroy` reject.
  *
- * It draws nothing but an empty root element (class
+ * In the call it draws nothing but an empty root element (class
  * `sneat-meeting-media-root`) into the container, so a demo can paint tiles.
+ * Its `preview` draws a placeholder (a silhouette, no camera is touched).
  */
 export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   private readonly connectionState = signal<MeetingConnectionState>({
@@ -42,7 +45,11 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     selectedMicrophoneId: 'mic-1',
     selectedSpeakerId: 'spk-1',
   });
+  private readonly quality = signal<MeetingConnectionQuality | undefined>(
+    undefined,
+  );
   private nextFailure: MeetingMediaFailureReason | undefined;
+  private nextPreviewFailure: MeetingMediaFailureReason | undefined;
   private failuresLeft = 0;
   private autoComplete = true;
   private destroyed = false;
@@ -52,6 +59,7 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   readonly cameraOn = this.camera.asReadonly();
   readonly micOn = this.mic.asReadonly();
   readonly devices = this.deviceState.asReadonly();
+  readonly connectionQuality = this.quality.asReadonly();
   drawsParticipantNames = false;
   drawsOwnControls = false;
 
@@ -68,6 +76,9 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   destroyCount = 0;
   /** Make the next `leave()` reject. */
   failNextLeave = false;
+  /** How often `preview` was called, and whether one is showing now. */
+  previewCount = 0;
+  previewActive = false;
 
   /** The people already in the room when the local user joins. */
   remoteParticipants: IMeetingMediaParticipant[] = [];
@@ -120,6 +131,54 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     extra: { message?: string; retryable?: boolean } = {},
   ): void {
     this.connectionState.set({ status: 'failed', reason, ...extra });
+  }
+
+  setConnectionQuality(quality: MeetingConnectionQuality | undefined): void {
+    this.quality.set(quality);
+  }
+
+  /** Make the next `preview` reject with this reason. */
+  failNextPreviewWith(reason: MeetingMediaFailureReason | undefined): void {
+    this.nextPreviewFailure = reason;
+  }
+
+  async preview(container: HTMLElement, signal: AbortSignal): Promise<void> {
+    if (this.destroyed) throw new Error('adapter destroyed');
+    this.previewCount++;
+    if (this.nextPreviewFailure) {
+      const reason = this.nextPreviewFailure;
+      this.nextPreviewFailure = undefined;
+      throw { reason };
+    }
+    if (signal.aborted) return;
+    const doc = container.ownerDocument;
+    const root = doc.createElement('div');
+    root.className = MEETING_MEDIA_ROOT_CLASS;
+    root.dataset['fakePreview'] = '';
+    root.style.cssText =
+      'display:grid;place-items:end center;overflow:hidden;' +
+      'background:radial-gradient(circle at 50% 35%,#4a5568,#1a202c 70%)';
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 100 80');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.style.cssText = 'width:62%;height:auto;fill:#cbd5e0;opacity:.85';
+    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute(
+      'd',
+      'M50 12a15 15 0 1 1 0 30a15 15 0 1 1 0-30ZM18 80c2-18 15-28 32-28s30 10 32 28Z',
+    );
+    svg.append(path);
+    root.append(svg);
+    container.replaceChildren(root);
+    this.previewActive = true;
+    signal.addEventListener(
+      'abort',
+      () => {
+        this.previewActive = false;
+        container.replaceChildren();
+      },
+      { once: true },
+    );
   }
 
   setDevices(devices: IMeetingMediaDevices): void {

@@ -11,6 +11,7 @@ import {
 } from './meeting-media-adapter';
 import {
   IMeetingRecording,
+  IMeetingRoomDelight,
   IMeetingRoomLabels,
   MEETING_ROOM_LABELS_EN,
   withMeetingLabels,
@@ -41,12 +42,15 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       [showBack]="showBack()"
       [entryTimeoutMs]="timeoutMs()"
       [labels]="labels()"
+      [delight]="delight()"
       (entered)="events.push('entered')"
+      (cancelled)="events.push('cancelled')"
       (exited)="events.push('exited:' + $event.cause)"
       (failed)="events.push('failed:' + $event.reason)"
       (back)="events.push('back')"
     >
       <p class="agenda">{{ agenda() }}</p>
+      <button type="button" class="elsewhere">Notes</button>
       <p roomPrejoin class="prejoin">Consent</p>
     </sneat-meeting-room>
   `,
@@ -68,6 +72,7 @@ class HostComponent {
   readonly timeoutMs = signal(20000);
   readonly labels = signal<IMeetingRoomLabels>(MEETING_ROOM_LABELS_EN);
   readonly agenda = signal('Opening');
+  readonly delight = signal<IMeetingRoomDelight>({});
   readonly events: string[] = [];
   entryCalls = 0;
   lastSignal: AbortSignal | undefined;
@@ -132,6 +137,13 @@ describe('MeetingRoomComponent', () => {
     await settle();
   };
   const live = () => q('[data-testid="live"]')?.children[0].textContent?.trim();
+  /** What a screen reader is given: the focused notice, else the live region. */
+  const spoken = () => {
+    const notice = q('.notice');
+    return notice && document.activeElement === notice
+      ? notice.textContent?.trim()
+      : live();
+  };
   const enter = async () => {
     await click('entry');
     await settle();
@@ -168,12 +180,13 @@ describe('MeetingRoomComponent', () => {
       expect(q('.names')).toBeNull();
       host.presentNames.set(['Maria', 'Daniel']);
       fixture.detectChanges();
+      // The last two words never part: no orphan word on a second line.
       expect(q('.names')?.textContent).toBe(
-        'Maria, Daniel and 1 more are here',
+        'Maria, Daniel and 1 more are\u00a0here',
       );
       host.presentCount.set(2);
       fixture.detectChanges();
-      expect(q('.names')?.textContent).toBe('Maria and Daniel are here');
+      expect(q('.names')?.textContent).toBe('Maria and Daniel are\u00a0here');
     });
 
     it('hands the credential to the adapter and nowhere else', async () => {
@@ -239,7 +252,7 @@ describe('MeetingRoomComponent', () => {
       await vi.advanceTimersByTimeAsync(5000);
       fixture.detectChanges();
       expect(host.lastSignal?.aborted).toBe(true);
-      expect(live()).toBe('This is taking too long.');
+      expect(spoken()).toBe('This is taking too long.');
       expect(q('[data-testid="entry"]')?.textContent?.trim()).toBe('Try again');
       expect(q<HTMLButtonElement>('[data-testid="entry"]')?.disabled).toBe(
         false,
@@ -274,7 +287,7 @@ describe('MeetingRoomComponent', () => {
     it.each(cases)('says what happened for %s, once', async (reason, text) => {
       adapter.failNextJoinWith(reason, reason === 'entry-expired' ? 2 : 1);
       await enter();
-      expect(live()).toBe(text);
+      expect(spoken()).toBe(text);
       expect(q('[data-testid="status"]')?.textContent?.trim()).toBe(text);
       expect(view()).toBe('ended');
       expect(host.events).toEqual([`failed:${reason}`]);
@@ -319,20 +332,20 @@ describe('MeetingRoomComponent', () => {
       adapter.failNextJoinWith('no-camera');
       await enter();
       expect(
-        all('.actions button[data-kind]').map((b) =>
+        all('sneat-meeting-room-actions button[data-kind]').map((b) =>
           b.getAttribute('data-kind'),
         ),
-      ).toEqual(['audio-only', 'retry']);
-      expect(q('.actions .primary')?.getAttribute('data-kind')).toBe(
-        'audio-only',
-      );
+      ).toEqual(['audio-only', 'retry', 'back']);
+      expect(
+        q('sneat-meeting-room-actions .primary')?.getAttribute('data-kind'),
+      ).toBe('audio-only');
       adapter.failNextJoinWith('permission-denied-camera');
       await click('entry');
       expect(
-        all('.actions button[data-kind]').map((b) =>
+        all('sneat-meeting-room-actions button[data-kind]').map((b) =>
           b.getAttribute('data-kind'),
         ),
-      ).toEqual(['retry', 'audio-only']);
+      ).toEqual(['retry', 'audio-only', 'back']);
       host.allowAudioOnly.set(false);
       fixture.detectChanges();
       expect(q('[data-testid="audio-only"]')).toBeNull();
@@ -344,7 +357,7 @@ describe('MeetingRoomComponent', () => {
           new MeetingEntryError('other', 'Ask Daniel to add you.', false),
         );
       await enter();
-      expect(live()).toBe('Ask Daniel to add you.');
+      expect(spoken()).toBe('Ask Daniel to add you.');
       expect(q('[data-testid="entry"]')).toBeNull();
       expect(host.events).toEqual(['failed:other']);
       host.events.length = 0;
@@ -355,7 +368,7 @@ describe('MeetingRoomComponent', () => {
     it('reads an untyped rejection as a network problem, not a refusal', async () => {
       host.entryResult = () => Promise.reject(new Error('500'));
       await enter();
-      expect(live()).toBe('Connection problem. Check your network.');
+      expect(spoken()).toBe('Connection problem. Check your network.');
       expect(q('[data-testid="entry"]')?.textContent?.trim()).toBe('Try again');
       host.entryResult = () =>
         Promise.reject({
@@ -363,14 +376,14 @@ describe('MeetingRoomComponent', () => {
           retryable: true,
         } as IMeetingFailure);
       await click('entry');
-      expect(live()).toBe('We could not check your entry right now.');
+      expect(spoken()).toBe('We could not check your entry right now.');
     });
 
     it('hides entry and shows the host refusal text once, with a way back', () => {
       host.refusal.set("This session isn't available to you");
       fixture.detectChanges();
       expect(q('[data-testid="entry"]')).toBeNull();
-      expect(live()).toBe("This session isn't available to you");
+      expect(spoken()).toBe("This session isn't available to you");
       expect(all('.notice').length).toBe(1);
       expect(q('[data-testid="back"]')).not.toBeNull();
       expect(q('.stage')?.querySelector('.overlay')).toBeNull();
@@ -411,7 +424,7 @@ describe('MeetingRoomComponent', () => {
       };
       await enter();
       expect(adapter.leaveCount).toBe(1);
-      expect(live()).toBe('Connection problem. Check your network.');
+      expect(spoken()).toBe('Connection problem. Check your network.');
       expect(q('[data-testid="exit"]')).toBeNull();
     });
   });
@@ -476,7 +489,7 @@ describe('MeetingRoomComponent', () => {
     it('offers Back to session first and Rejoin second after Exit', async () => {
       await enter();
       await click('exit');
-      const buttons = all('.actions button');
+      const buttons = all('sneat-meeting-room-actions button');
       expect(buttons.map((b) => b.textContent?.trim())).toEqual([
         'Back to session',
         'Rejoin',
@@ -511,7 +524,7 @@ describe('MeetingRoomComponent', () => {
       host.presentNames.set(['Ann', 'Bob']);
       fixture.detectChanges();
       expect(q('[data-testid="names"]')).not.toBeNull();
-      expect(q('.overlay .line')).toBeNull();
+      expect(q('[data-testid="count"]')).toBeNull();
     });
 
     it('fails clearly when no adapter is provided', () => {
@@ -588,7 +601,7 @@ describe('MeetingRoomComponent', () => {
       exit?.click();
       await settle();
       expect(adapter.leaveCount).toBe(1);
-      expect(live()).toBe('You left the room');
+      expect(spoken()).toBe('You left the room');
       expect(host.events).toEqual(['entered', 'exited:user']);
       expect(q('[data-testid="back"]')).not.toBeNull();
     });
@@ -597,7 +610,7 @@ describe('MeetingRoomComponent', () => {
       await enter();
       adapter.failNextLeave = true;
       await click('exit');
-      expect(live()).toBe('You left the room');
+      expect(spoken()).toBe('You left the room');
       expect(adapter.destroyCount).toBe(1);
       expect(host.events).toEqual(['entered', 'exited:user']);
     });
@@ -902,6 +915,504 @@ describe('MeetingRoomComponent', () => {
       document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
       fixture.detectChanges();
       expect(q('select')).toBeNull();
+    });
+  });
+
+  describe('controls row', () => {
+    const twoCameras = () =>
+      adapter.setDevices({
+        cameras: [
+          { id: 'c1', label: 'One' },
+          { id: 'c2', label: 'Two' },
+        ],
+        microphones: [],
+        speakers: [],
+        selectedCameraId: 'c1',
+      });
+
+    it('puts Settings in the row, before Exit and before the people', async () => {
+      adapter.remoteParticipants = [remote('ann')];
+      await enter();
+      twoCameras();
+      fixture.detectChanges();
+      expect(
+        all('sneat-meeting-room-controls > button').map((b) =>
+          b.getAttribute('data-testid'),
+        ),
+      ).toEqual(['mic-toggle', 'camera-toggle', 'settings', 'exit']);
+      const order = all('button');
+      const settings = order.indexOf(q('[data-testid="settings"]') as Element);
+      const firstPerson = order.indexOf(
+        q('sneat-meeting-room-people button') as Element,
+      );
+      expect(settings).toBeGreaterThan(-1);
+      expect(settings).toBeLessThan(firstPerson);
+    });
+
+    it('opens Settings next to the row, closes on Escape and gives focus back', async () => {
+      await enter();
+      twoCameras();
+      fixture.detectChanges();
+      const gear = q<HTMLButtonElement>('[data-testid="settings"]');
+      gear?.click();
+      fixture.detectChanges();
+      const panel = q('sneat-meeting-room-settings');
+      expect(panel?.closest('sneat-meeting-room-controls')).not.toBeNull();
+      expect(panel?.getAttribute('role')).toBe('group');
+      expect(panel?.getAttribute('aria-label')).toBe('Settings');
+      expect(panel?.id).toBe(gear?.getAttribute('aria-controls'));
+      // Mute and Exit stay where they are, and stay usable.
+      expect(q('[data-testid="mic-toggle"]')).not.toBeNull();
+      q<HTMLSelectElement>('[data-testid="camera-select"]')?.focus();
+      q('[data-testid="camera-select"]')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+      fixture.detectChanges();
+      expect(q('sneat-meeting-room-settings')).toBeNull();
+      expect(document.activeElement).toBe(gear);
+      expect(gear?.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('scrolls the opened Settings panel into view (it opens under the row on phones)', async () => {
+      const scrolled: Element[] = [];
+      const proto = HTMLElement.prototype as unknown as {
+        scrollIntoView?: (o?: unknown) => void;
+      };
+      const before = proto.scrollIntoView;
+      proto.scrollIntoView = function (this: Element) {
+        scrolled.push(this);
+      };
+      try {
+        await enter();
+        twoCameras();
+        fixture.detectChanges();
+        q<HTMLButtonElement>('[data-testid="settings"]')?.click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+        expect(scrolled).toEqual([q('sneat-meeting-room-settings')]);
+      } finally {
+        proto.scrollIntoView = before;
+      }
+    });
+
+    it('shows off as a strong state with the action to take, never disabled', async () => {
+      await enter();
+      await click('mic-toggle');
+      await click('camera-toggle');
+      const mic = q<HTMLButtonElement>('[data-testid="mic-toggle"]');
+      const cam = q<HTMLButtonElement>('[data-testid="camera-toggle"]');
+      expect(mic?.classList.contains('off')).toBe(true);
+      expect(mic?.disabled).toBe(false);
+      expect(mic?.textContent?.trim()).toBe('Unmute');
+      expect(mic?.querySelector('use')?.getAttribute('href')).toBe(
+        '#smr-mic-off',
+      );
+      expect(cam?.textContent?.trim()).toBe('Start video');
+      expect(cam?.querySelector('use')?.getAttribute('href')).toBe(
+        '#smr-cam-off',
+      );
+    });
+
+    it('keeps a long label whole in the name, on one line under the icon', async () => {
+      host.labels.set(
+        withMeetingLabels(MEETING_ROOM_LABELS_EN, {
+          lang: 'de',
+          unmute: 'Stummschaltung aufheben',
+          stopVideo: 'Video beenden',
+        }),
+      );
+      await enter();
+      await click('mic-toggle');
+      const mic = q('[data-testid="mic-toggle"]');
+      expect(mic?.querySelectorAll('.label').length).toBe(1);
+      expect(mic?.textContent?.trim()).toBe('Stummschaltung aufheben');
+      expect(q('[data-testid="camera-toggle"]')?.textContent?.trim()).toBe(
+        'Video beenden',
+      );
+    });
+
+    it('renders no empty status row while joining', async () => {
+      adapter.holdJoin();
+      await enter();
+      expect(view()).toBe('call');
+      expect(q('[data-testid="status"]')).toBeNull();
+      adapter.completeJoin();
+      await settle();
+      expect(q('[data-testid="status"]')?.textContent?.trim()).toBe(
+        'Connected · you are the only one here',
+      );
+    });
+  });
+
+  describe('focus and announcements', () => {
+    it('after a refusal that follows a press, focuses the notice and offers Back to session as primary', async () => {
+      document.body.appendChild(el);
+      host.entryResult = async () => {
+        throw new MeetingEntryError('entry-refused', 'Ask Daniel to add you.');
+      };
+      q('[data-testid="entry"]')?.focus();
+      await enter();
+      await settle();
+      const notice = q('.notice');
+      expect(document.activeElement).toBe(notice);
+      const buttons = all('sneat-meeting-room-actions button');
+      expect(buttons.map((b) => b.getAttribute('data-testid'))).toEqual([
+        'back',
+      ]);
+      expect(buttons[0].classList.contains('primary')).toBe(true);
+      el.remove();
+    });
+
+    it('focuses the notice for a host refusal set while the entry was asked for', async () => {
+      document.body.appendChild(el);
+      host.entryResult = async () => {
+        host.refusal.set('Members only.');
+        throw { reason: 'entry-refused', message: 'Members only.' };
+      };
+      q('[data-testid="entry"]')?.focus();
+      await enter();
+      await settle();
+      expect(document.activeElement).toBe(q('.notice'));
+      expect(
+        q('sneat-meeting-room-actions .primary')?.textContent?.trim(),
+      ).toBe('Back to session');
+      el.remove();
+    });
+
+    it('says a failure once: by the focused notice, not also the live region', async () => {
+      document.body.appendChild(el);
+      adapter.failNextJoinWith('room-full');
+      q('[data-testid="entry"]')?.focus();
+      await enter();
+      await settle();
+      expect(document.activeElement).toBe(q('.notice'));
+      expect(q('.notice')?.textContent?.trim()).toBe('This room is full.');
+      expect(live()).toBe('');
+      el.remove();
+    });
+
+    it('announces through the live region when focus is elsewhere, and leaves it there', async () => {
+      document.body.appendChild(el);
+      await enter();
+      const elsewhere = q<HTMLButtonElement>('.elsewhere');
+      elsewhere?.focus();
+      adapter.failConnection('network');
+      await settle();
+      expect(document.activeElement).toBe(elsewhere);
+      expect(live()).toBe('Connection problem. Check your network.');
+      el.remove();
+    });
+  });
+
+  describe('Exit while joining', () => {
+    it('emits cancelled, not exited, and shows the invitation again', async () => {
+      adapter.holdJoin();
+      await enter();
+      expect(adapter.connection().status).toBe('joining');
+      await click('exit');
+      await settle();
+      expect(host.events).toEqual(['cancelled']);
+      expect(view()).toBe('invite');
+      expect(q('[data-testid="entry"]')?.textContent?.trim()).toBe('Start');
+      expect(adapter.leaveCount).toBe(1);
+    });
+
+    it('still emits exited for a call that was joined', async () => {
+      await enter();
+      await click('exit');
+      expect(host.events).toEqual(['entered', 'exited:user']);
+    });
+  });
+
+  describe('stage height', () => {
+    it('measures its own top offset on resize when the host sets none', async () => {
+      vi.useFakeTimers();
+      const room = el.querySelector('sneat-meeting-room') as HTMLElement;
+      room.getBoundingClientRect = () => ({ top: 72 }) as DOMRect;
+      window.dispatchEvent(new Event('resize'));
+      await vi.advanceTimersByTimeAsync(20);
+      fixture.detectChanges();
+      expect(room.style.getPropertyValue('--smr-auto-offset')).toBe('72px');
+    });
+
+    it('uses the offset the host sets instead of measuring', async () => {
+      vi.useFakeTimers();
+      const room = el.querySelector('sneat-meeting-room') as HTMLElement;
+      room.style.setProperty('--smr-viewport-offset', '56px');
+      room.getBoundingClientRect = () => ({ top: 300 }) as DOMRect;
+      window.dispatchEvent(new Event('resize'));
+      await vi.advanceTimersByTimeAsync(20);
+      fixture.detectChanges();
+      expect(room.style.getPropertyValue('--smr-auto-offset')).not.toBe(
+        '300px',
+      );
+    });
+  });
+
+  describe('people strip overflow', () => {
+    /** Lay the strip out as a 400 px row of 150 px chips. */
+    const layOut = () => {
+      const ul = q('sneat-meeting-room-people ul') as HTMLElement;
+      ul.getBoundingClientRect = () => ({ left: 0, right: 400 }) as DOMRect;
+      Array.from(ul.children).forEach((li, i) => {
+        (li as HTMLElement).getBoundingClientRect = () =>
+          ({ left: i * 150, right: i * 150 + 140 }) as DOMRect;
+      });
+    };
+    const fiveInRoom = async () => {
+      adapter.remoteParticipants = ['ann', 'bob', 'cy', 'dee'].map((a) =>
+        remote(a),
+      );
+      await enter();
+      layOut();
+      // A new speaker re-renders the strip, which measures itself again.
+      adapter.speak('bob');
+      fixture.detectChanges();
+      await settle();
+    };
+
+    it('shows +N for the people out of view, named for the whole list', async () => {
+      await fiveInRoom();
+      const more = q('[data-testid="people-more"]');
+      // Chips at 0, 150, 300, 450 and 600 px, 140 px wide, in a 400 px
+      // strip: the third is shown (its middle is in view), two are not.
+      expect(more?.textContent?.trim()).toBe('+2');
+      expect(more?.getAttribute('aria-label')).toBe('Show all 5 people');
+      expect(more?.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('fades only the edge there is more to scroll to', async () => {
+      await fiveInRoom();
+      const ul = q('sneat-meeting-room-people ul') as HTMLElement;
+      const size = { scrollWidth: 750, clientWidth: 400, scrollLeft: 0 };
+      for (const [k, v] of Object.entries(size)) {
+        Object.defineProperty(ul, k, {
+          configurable: true,
+          writable: true,
+          value: v,
+        });
+      }
+      ul.dispatchEvent(new Event('scroll'));
+      fixture.detectChanges();
+      expect([...ul.classList]).toEqual(['fade-end']);
+      ul.scrollLeft = 350;
+      ul.dispatchEvent(new Event('scroll'));
+      fixture.detectChanges();
+      expect([...ul.classList]).toEqual(['fade-start']);
+      ul.scrollLeft = 120;
+      ul.dispatchEvent(new Event('scroll'));
+      fixture.detectChanges();
+      expect([...ul.classList].sort()).toEqual(['fade-end', 'fade-start']);
+    });
+
+    it('opens everyone as a list over the stage, focused, and closes it with Escape', async () => {
+      document.body.appendChild(el);
+      await fiveInRoom();
+      const more = q<HTMLButtonElement>('[data-testid="people-more"]');
+      more?.click();
+      await settle();
+      const roster = q('.stage [data-testid="roster"]');
+      expect(roster?.getAttribute('role')).toBe('group');
+      expect(roster?.id).toBe(more?.getAttribute('aria-controls'));
+      expect(more?.getAttribute('aria-expanded')).toBe('true');
+      const names = Array.from(roster?.querySelectorAll('li button') ?? []).map(
+        (b) => b.getAttribute('aria-label'),
+      );
+      expect(names).toEqual(['You', 'ANN', 'BOB, speaking', 'CY', 'DEE']);
+      expect(document.activeElement).toBe(roster?.querySelector('li button'));
+      (roster?.querySelectorAll('li button')[3] as HTMLElement).click();
+      fixture.detectChanges();
+      expect(adapter.focusedAlias).toBe('cy');
+      roster?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+      await settle();
+      expect(q('[data-testid="roster"]')).toBeNull();
+      expect(document.activeElement).toBe(q('[data-testid="people-more"]'));
+      el.remove();
+    });
+
+    it('closes the list on a tap outside it', async () => {
+      await fiveInRoom();
+      await click('people-more');
+      expect(q('[data-testid="roster"]')).not.toBeNull();
+      q('[data-testid="roster"] li button')?.dispatchEvent(
+        new Event('pointerdown', { bubbles: true }),
+      );
+      fixture.detectChanges();
+      expect(q('[data-testid="roster"]')).not.toBeNull();
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      fixture.detectChanges();
+      expect(q('[data-testid="roster"]')).toBeNull();
+    });
+
+    it('shows no chip when everyone fits', async () => {
+      adapter.remoteParticipants = [remote('ann')];
+      await enter();
+      layOut();
+      adapter.speak('ann');
+      await settle();
+      expect(q('[data-testid="people-more"]')).toBeNull();
+    });
+  });
+
+  describe('camera check before joining', () => {
+    it('never asks for the camera until Check camera is pressed', async () => {
+      await settle();
+      expect(adapter.previewCount).toBe(0);
+      const check = q('[data-testid="preview-toggle"]');
+      expect(check?.textContent?.trim()).toBe('Check camera');
+      expect(check?.getAttribute('aria-expanded')).toBe('false');
+      expect(q('[data-testid="preview"]')).toBeNull();
+      await click('preview-toggle');
+      await settle();
+      expect(adapter.previewCount).toBe(1);
+      expect(adapter.previewActive).toBe(true);
+      const box = q('[data-testid="preview"]');
+      expect(box?.querySelector('[data-fake-preview]')).not.toBeNull();
+      // The picture comes first, above the sentence and the buttons.
+      const invite = q('[data-testid="invite"]') as HTMLElement;
+      expect(invite.firstElementChild).toBe(box);
+      expect(q('[data-testid="preview-toggle"]')?.textContent?.trim()).toBe(
+        'Hide preview',
+      );
+      await click('preview-toggle');
+      expect(adapter.previewActive).toBe(false);
+      expect(q('[data-testid="preview"]')).toBeNull();
+    });
+
+    it('lets go of the preview camera when Join is pressed', async () => {
+      await click('preview-toggle');
+      await settle();
+      expect(adapter.previewActive).toBe(true);
+      await enter();
+      expect(adapter.previewActive).toBe(false);
+      expect(view()).toBe('call');
+    });
+
+    it('lets go of the preview camera when the room goes away', async () => {
+      await click('preview-toggle');
+      await settle();
+      fixture.destroy();
+      expect(adapter.previewActive).toBe(false);
+    });
+
+    it('says why the preview could not start', async () => {
+      adapter.failNextPreviewWith('permission-denied-camera');
+      await click('preview-toggle');
+      await settle();
+      await settle();
+      const text = 'Camera blocked. Allow it in your browser settings.';
+      expect(q('[data-testid="preview-problem"]')?.textContent?.trim()).toBe(
+        text,
+      );
+      expect(q('[data-testid="live"]')?.textContent).toContain(text);
+      expect(q('[data-testid="preview"]')).toBeNull();
+    });
+
+    it('offers no camera check when the adapter has none', async () => {
+      TestBed.resetTestingModule();
+      adapter = new FakeMeetingMediaAdapter();
+      (adapter as { preview?: unknown }).preview = undefined;
+      setup([
+        { provide: MEETING_MEDIA_ADAPTER_FACTORY, useValue: () => adapter },
+      ]);
+      await settle();
+      expect(q('[data-testid="entry"]')).not.toBeNull();
+      expect(q('[data-testid="preview-toggle"]')).toBeNull();
+    });
+  });
+
+  describe('small touches', () => {
+    it('rings whoever speaks, unless the ring is turned off', async () => {
+      adapter.remoteParticipants = [remote('ann')];
+      await enter();
+      expect(q('sneat-meeting-room-people')?.classList.contains('ring')).toBe(
+        true,
+      );
+      host.delight.set({ speakingRing: false });
+      fixture.detectChanges();
+      expect(q('sneat-meeting-room-people')?.classList.contains('ring')).toBe(
+        false,
+      );
+    });
+
+    it('fades a newcomer into the strip, unless the transition is turned off', async () => {
+      const calls: Keyframe[][] = [];
+      const proto = HTMLElement.prototype as { animate?: unknown };
+      const had = proto.animate;
+      proto.animate = function (k: Keyframe[]) {
+        calls.push(k);
+        return {} as Animation;
+      };
+      try {
+        adapter.remoteParticipants = [remote('ann')];
+        await enter();
+        adapter.addRemote(remote('bob'));
+        await settle();
+        expect(calls.length).toBe(1);
+        expect(calls[0][0]).toMatchObject({ opacity: 0 });
+        host.delight.set({ layoutTransition: false });
+        fixture.detectChanges();
+        adapter.addRemote(remote('cy'));
+        await settle();
+        expect(calls.length).toBe(1);
+      } finally {
+        proto.animate = had;
+      }
+    });
+
+    it('shows who is there while joining, unless turned off', async () => {
+      host.presentCount.set(3);
+      host.presentNames.set(['Maria', 'Daniel']);
+      adapter.holdJoin();
+      await enter();
+      expect(q('.stage [data-testid="joining-who"]')?.textContent).toBe(
+        'Maria, Daniel and 1 more are here',
+      );
+      host.delight.set({ joiningPeople: false });
+      fixture.detectChanges();
+      expect(q('[data-testid="joining-who"]')).toBeNull();
+    });
+
+    it('says the connection is unstable only while the adapter says it is poor', async () => {
+      adapter.remoteParticipants = [remote('ann')];
+      await enter();
+      adapter.setConnectionQuality('poor');
+      fixture.detectChanges();
+      expect(q('[data-testid="status"]')?.textContent?.trim()).toBe(
+        'Your connection is unstable',
+      );
+      expect(live()).toBe('Your connection is unstable');
+      adapter.setConnectionQuality('good');
+      fixture.detectChanges();
+      expect(live()).toBe('Connected · 2 people here');
+      host.delight.set({ connectionHint: false });
+      adapter.setConnectionQuality('poor');
+      fixture.detectChanges();
+      expect(live()).toBe('Connected · 2 people here');
+    });
+
+    it('pulses the recording pill once each time recording starts, unless turned off', async () => {
+      const pill = () => q('[data-testid="recording"]');
+      host.recording.set({ state: 'starting' });
+      fixture.detectChanges();
+      expect(pill()?.classList.contains('pulse')).toBe(false);
+      host.recording.set({ state: 'recording' });
+      fixture.detectChanges();
+      expect(pill()?.classList.contains('pulse')).toBe(true);
+      pill()?.dispatchEvent(new Event('animationend'));
+      fixture.detectChanges();
+      expect(pill()?.classList.contains('pulse')).toBe(false);
+      host.recording.set({ state: 'recording' });
+      fixture.detectChanges();
+      expect(pill()?.classList.contains('pulse')).toBe(false);
+      host.delight.set({ recordingPulse: false });
+      host.recording.set({ state: 'stopping' });
+      fixture.detectChanges();
+      host.recording.set({ state: 'recording' });
+      fixture.detectChanges();
+      expect(pill()?.classList.contains('pulse')).toBe(false);
     });
   });
 });

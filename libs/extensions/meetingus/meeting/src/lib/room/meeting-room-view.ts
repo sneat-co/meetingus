@@ -102,7 +102,23 @@ export interface IMeetingRoomLabels {
   authorityUnavailable: string;
   entryRefused: string;
   otherFailure: string;
+  /*
+   * Added after the first release, so optional: a set that leaves one out
+   * gets the English word (and `withMeetingLabels` warns in dev mode).
+   */
+  /** Pre-join: start the camera preview. */
+  checkCamera?: string;
+  /** Pre-join: stop the camera preview. */
+  hidePreview?: string;
+  /** Shown while the adapter reports a poor connection. */
+  poorConnection?: string;
+  /** Name of the "+N" chip that opens the full list of people. */
+  showEveryone?: (count: number) => string;
+  close?: string;
 }
+
+/** The optional words, as the surface uses them. */
+export type IMeetingRoomLabelsResolved = Required<IMeetingRoomLabels>;
 
 const listEn = (items: string[]) =>
   new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(
@@ -181,7 +197,36 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   authorityUnavailable: 'We could not check your entry right now.',
   entryRefused: "You can't enter right now.",
   otherFailure: 'Something went wrong.',
+  checkCamera: 'Check camera',
+  hidePreview: 'Hide preview',
+  poorConnection: 'Your connection is unstable',
+  showEveryone: (n) => `Show all ${n} people`,
+  close: 'Close',
 };
+
+/** A label set with every optional word filled in from English. */
+export function resolveMeetingLabels(
+  l: IMeetingRoomLabels,
+): IMeetingRoomLabelsResolved {
+  return { ...(MEETING_ROOM_LABELS_EN as IMeetingRoomLabelsResolved), ...l };
+}
+
+/**
+ * The small touches of the room, each on by default and each removable:
+ * `speakingRing` (a gentle ring around whoever speaks), `layoutTransition`
+ * (people slide into place when someone joins or leaves), `joiningPeople`
+ * (who is there, under "Joining…"), `connectionHint` ("Your connection is
+ * unstable", only when the adapter says so) and `recordingPulse` (the
+ * recording pill pulses once when recording starts). Every motion also stops
+ * under `prefers-reduced-motion`.
+ */
+export interface IMeetingRoomDelight {
+  speakingRing?: boolean;
+  layoutTransition?: boolean;
+  joiningPeople?: boolean;
+  connectionHint?: boolean;
+  recordingPulse?: boolean;
+}
 
 declare const ngDevMode: boolean | object | undefined;
 
@@ -266,7 +311,11 @@ export interface IMeetingActions {
   /** Countdown beside a button that is not yet enabled (not announced). */
   hint?: string;
   cancel: boolean;
-  /** "Back to session" is offered (failed, refused and left states). */
+  /**
+   * "Back to session" is offered as a further, secondary button. When it is
+   * the only way on (refused, or a failure that cannot be retried), it is the
+   * `primary` action instead.
+   */
   back: boolean;
 }
 
@@ -288,6 +337,8 @@ export interface IMeetingStatusInput {
   showBack?: boolean;
   /** A host-provided adapter would not confirm it left. */
   leaveUnconfirmed?: boolean;
+  /** The adapter reports a poor connection (and the hint is wanted). */
+  connectionPoor?: boolean;
   labels: IMeetingRoomLabels;
 }
 
@@ -341,6 +392,12 @@ export function meetingStatus(input: IMeetingStatusInput): IMeetingStatus {
     case 'reconnecting':
       return { text: l.reconnecting, tone: 'busy' };
     case 'joined': {
+      if (input.connectionPoor) {
+        return {
+          text: resolveMeetingLabels(l).poorConnection,
+          tone: 'problem',
+        };
+      }
       const n = input.joinedCount ?? 1;
       return {
         text: n > 1 ? l.connected(n) : l.connectedAlone,
@@ -390,7 +447,21 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
   if (input.requesting) {
     return { primary: entry(true), cancel: true, back: false };
   }
-  if (input.refusal) return { cancel: false, back: true };
+  const back: IMeetingAction = {
+    kind: 'back',
+    label: l.backToSession,
+    disabled: false,
+    busy: false,
+  };
+  const offerBack = input.showBack !== false;
+  // With nothing else to do, "Back to session" is the primary action.
+  if (input.refusal) {
+    return {
+      primary: offerBack ? back : undefined,
+      cancel: false,
+      back: false,
+    };
+  }
   const mins = input.opensAt
     ? minutesUntilOpen(input.opensAt, input.now)
     : undefined;
@@ -424,20 +495,18 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
     const audioOk =
       input.allowAudioOnly !== false &&
       (c.reason === 'no-camera' || c.reason === 'permission-denied-camera');
-    if (audioOk && c.reason === 'no-camera') {
+    const [primary, secondary] =
+      audioOk && c.reason === 'no-camera'
+        ? [audio, canRetry ? retry : undefined]
+        : [canRetry ? retry : undefined, audioOk ? audio : undefined];
+    if (!primary) {
       return {
-        primary: audio,
-        secondary: canRetry ? retry : undefined,
+        primary: offerBack ? back : undefined,
         cancel: false,
-        back: true,
+        back: false,
       };
     }
-    return {
-      primary: canRetry ? retry : undefined,
-      secondary: audioOk ? audio : undefined,
-      cancel: false,
-      back: true,
-    };
+    return { primary, secondary, cancel: false, back: offerBack };
   }
   if (c.status === 'left') {
     const rejoin: IMeetingAction = {
@@ -445,20 +514,8 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
       kind: 'rejoin',
       label: l.rejoin,
     };
-    if (input.showBack === false) {
-      return { primary: rejoin, cancel: false, back: false };
-    }
-    return {
-      primary: {
-        kind: 'back',
-        label: l.backToSession,
-        disabled: false,
-        busy: false,
-      },
-      secondary: rejoin,
-      cancel: false,
-      back: false,
-    };
+    if (!offerBack) return { primary: rejoin, cancel: false, back: false };
+    return { primary: back, secondary: rejoin, cancel: false, back: false };
   }
   return { primary: entry(), cancel: false, back: false };
 }
