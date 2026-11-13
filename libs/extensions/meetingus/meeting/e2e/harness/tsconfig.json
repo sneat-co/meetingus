@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "useDefineForClassFields": false,
+    "strict": true,
+    "skipLibCheck": true,
+    "lib": [
+      "ES2022",
+      "dom"
+    ],
+    "types": [
+      "vite/client"
+    ],
+    "paths": {
+      "@sneat/ext-meeting": [
+        "../../src/lib/room/index.ts"
+      ],
+      "@sneat/ext-meeting/testing": [
+        "../../testing/src/index.ts"
+      ]
+    }
+  },
+  "files": [
+    "main.ts"
+  ],
+  "include": [
+    "../../src/lib/room/*.ts",
+    "../../testing/src/*.ts"
+  ],
+  "exclude": [
+    "../../src/lib/room/*.spec.ts"
+  ]
+}

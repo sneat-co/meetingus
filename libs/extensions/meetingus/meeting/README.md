@@ -258,13 +258,32 @@ and one row ("No" beside the "yes" answers), label only: each note stays
 the answer's description for screen readers and repeats the points;
 "Decide later" spans the row below with its note. A change from a full yes keeps
 its notes stacked (they say what stops; there are no points). Phones keep the page's flow: the
-whole text, then the choices with their notes. The screenshot harness's
-layout script checks every consent state at 1280×720, 1280×800, 1366×768
-(with and without a toolbar), 1440×900 and 1920×1080 in English, German
-and Russian: each choice, the reassurance and the link inside the viewport
-and unclipped, exactly one hint while the text scrolls (none otherwise)
-with three lines visible above it, and side-by-side answers of one size in
-one row. The agenda draws itself as a panel
+whole text, then the choices with their notes. No answer is ever shown
+without the disclosure: where the column or the window leaves less than
+the title and three lines of the text above the answers (a short window,
+or a laptop at 125–200 % zoom), the prompt leaves the column and lies in
+the page's flow as on a phone (`data-flow` on `<sneat-meeting-consent>`;
+the stage gets short and the prompt sits under the controls): the whole
+text first, then the answers. The prompt decides this as if bounded,
+whatever shows, so it returns to the column when the window grows.
+
+The layout guarantee is a Playwright test, `e2e/consent-layout.e2e.ts`,
+over a harness that serves this library's sources through Vite (no
+backend). CI runs it in the `e2e-smoke` job (`build-nx.yml`): every
+consent state in English at 1280×720, 1024×576 and 800×450, German and
+Russian at 1024×576 and 800×450, English dark at two sizes, each page
+resized through its sizes and back. `MEETING_LAYOUT_FULL=1` runs every
+state at 1280×720, 1280×800, 1366×768, 1440×900, 1920×1080, 1280×600,
+1152×648, 1024×576, 960×540, 800×450, 640×360, 390×600 and 390×844 in
+English, German and Russian, light, dark and under a toolbar. From the
+repo root: `pnpm exec playwright test --config=libs/meeting/e2e/playwright.config.ts`.
+Beside the video it checks that each choice, the reassurance and the link
+are inside the viewport and unclipped, exactly one hint while the text
+scrolls (none otherwise) with three lines above it, side-by-side answers of
+one size in one row, and Exit and Mute in view; in the flow, the whole text
+before the answers, nothing clipped, pinned or over the controls; in both,
+no answer in view without a line of the text, and "No" drawn as a "Yes"
+(fill, border, weight). The agenda draws itself as a panel
 beside the video and as a sheet under the controls on phones, with the
 one-line summary ("Maria's turn · 1:45 left") always shown and the list
 folded behind it. `plain` takes its border and fill away for a host that

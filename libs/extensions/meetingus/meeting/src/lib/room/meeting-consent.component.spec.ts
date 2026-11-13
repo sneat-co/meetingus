@@ -185,6 +185,29 @@ describe('MeetingConsentComponent', () => {
     }
   });
 
+  /** Lays the prompt out as a browser would (the test DOM has none): the
+   *  text `whole` px tall, the box the room leaves it `box` px. */
+  const layout = (box: number, whole = 600) => {
+    const text = must('consent-text');
+    const read = text.parentElement as HTMLElement;
+    const last = text.lastElementChild as HTMLElement;
+    Object.defineProperty(read, 'clientHeight', {
+      configurable: true,
+      get: () => box,
+    });
+    Object.defineProperty(last, 'offsetHeight', {
+      configurable: true,
+      get: () => whole,
+    });
+  };
+  const flowing = () =>
+    !!root().querySelector('sneat-meeting-consent')?.hasAttribute('data-flow');
+  const resized = async (box: number) => {
+    layout(box);
+    window.dispatchEvent(new Event('resize'));
+    await render();
+  };
+
   it('bounded, only the text scrolls: the answers, the reassurance and the privacy link never do', async () => {
     // In the page's flow (phones): nothing bounded, every note on show.
     const read = () => root().querySelector<HTMLElement>('.read');
@@ -193,8 +216,8 @@ describe('MeetingConsentComponent', () => {
     // The wide call's column (--smc-h; set on the panel: the test DOM
     // does not inherit it), shorter than 640 px.
     must('consent').style.setProperty('--smc-h', '100%');
-    window.dispatchEvent(new Event('resize'));
-    await render();
+    await resized(300);
+    expect(flowing()).toBe(false);
     // The text's box is never taller than the text, so the choices follow.
     expect(read()?.style.maxHeight).toMatch(/^\d+px$/);
     // The answers side by side, one size, label only; each note stays its
@@ -234,28 +257,64 @@ describe('MeetingConsentComponent', () => {
     host.changing.set(true);
     await render();
     must('consent').style.setProperty('--smc-h', '100%');
-    window.dispatchEvent(new Event('resize'));
-    await render();
+    await resized(300);
     expect(must('consent').classList.contains('compact')).toBe(false);
     host.changing.set(false);
     await set({ mine: 'no', recording: 'off' });
     host.changing.set(true);
     await render();
     must('consent').style.setProperty('--smc-h', '100%');
-    window.dispatchEvent(new Event('resize'));
-    await render();
+    await resized(300);
     expect(must('consent').classList.contains('compact')).toBe(true);
     host.changing.set(false);
   });
 
   it('a wide invitation fits the window: the prompt gets a height, the text scrolls', async () => {
     must('consent').style.setProperty('--smc-fit', '1');
-    window.dispatchEvent(new Event('resize'));
-    await render();
+    await resized(300);
+    // From the prompt's top to the window's foot, no floor: the foot is
+    // never pushed below the window.
     const max = Number.parseInt(must('consent').style.maxHeight, 10);
-    expect(max).toBeGreaterThanOrEqual(360);
-    expect(max).toBeLessThanOrEqual(Math.max(360, window.innerHeight - 40));
+    expect(max).toBe(Math.floor(window.innerHeight - 40));
     expect(must('consent').classList.contains('compact')).toBe(max < 640);
+  });
+
+  it('too short for the title and 3 lines above the answers: in the page flow, the whole text first', async () => {
+    const read = () => root().querySelector<HTMLElement>('.read');
+    for (const bound of ['--smc-h', '--smc-fit']) {
+      must('consent').style.setProperty(
+        bound,
+        bound === '--smc-h' ? '100%' : '1',
+      );
+      // A short or zoomed window: 60 px for the text.
+      await resized(60);
+      expect(flowing(), bound).toBe(true);
+      expect(read()?.style.maxHeight, bound).toBe('');
+      expect(must('consent').style.maxHeight, bound).toBe('');
+      expect(must('consent').classList.contains('compact'), bound).toBe(false);
+      expect(must('consent-text').hasAttribute('tabindex'), bound).toBe(false);
+      // Decided bounded whatever shows: the window grows, it goes back.
+      await resized(300);
+      expect(flowing(), bound).toBe(false);
+      expect(read()?.style.maxHeight, bound).toMatch(/^\d+px$/);
+      // Short is under 640 px: the column (no layout here: 0 px) is; the
+      // test window may not be.
+      expect(must('consent').classList.contains('compact'), bound).toBe(
+        bound === '--smc-h' || window.innerHeight - 40 < 640,
+      );
+      must('consent').style.removeProperty(bound);
+    }
+    // The room's slot leaves a flowing prompt under the controls.
+    const slot = readFileSync(
+      resolve(__dirname, 'meeting-room-consent-slot.component.scss'),
+      'utf8',
+    );
+    expect(slot).toMatch(/:not\(:has\(> \[data-flow\]\)\)/);
+    const room = readFileSync(
+      resolve(__dirname, 'meeting-room.component.scss'),
+      'utf8',
+    );
+    expect(room).toMatch(/\.consent > \[data-flow\]\)/);
   });
 
   it('makes the way out the quiet one, the same size, with its note', () => {

@@ -102,13 +102,20 @@
   );
   --smr-consent-w: min(440px, 54%);
 }
-/* Wide, while the consent prompt shows: the stage takes the height the
-   people row had (the controls stay in view) and the video moves left of
-   the prompt's column. */
+/* Wide, while the consent prompt shows in its column: the stage takes the
+   height the people row had (the controls stay in view) and the video
+   moves left of the column. In the page's flow (data-flow, a short
+   window) as on a phone: a short stage, the prompt under the controls. */
+:host([data-view='call']) ::ng-deep .main:has(> .consent > [data-flow]) {
+  --smr-stage-h: min(calc(var(--smr-cap) - var(--smr-peek, 0px)), 40dvh);
+}
 @container sneat-meeting-room (min-width: 601px) {
   :host([data-view='call'])
     ::ng-deep
-    .main:has(> .consent > :is([data-shows='prompt'], [data-shows='problem'])) {
+    .main:has(
+      > .consent
+        > :is([data-shows='prompt'], [data-shows='problem']):not([data-flow])
+    ) {
     --smr-stage-h: max(
       220px,
       calc(var(--smr-cap) + var(--smr-people-h, 100px) - var(--smr-peek, 0px))

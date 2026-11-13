@@ -21,9 +21,10 @@
   --smc-fade: var(--smr-stage, #0e0f12);
 }
 /* Wide calls: a column at the stage's right, its full height; the room
-   moves the video's right edge in to it (--smr-consent-w). */
+   moves the video's right edge in to it (--smr-consent-w). A prompt too
+   short for it (data-flow) stays under the controls, as on a phone. */
 @container sneat-meeting-room (min-width: 601px) {
-  :host-context(sneat-meeting-room[data-view='call']) {
+  :host-context(sneat-meeting-room[data-view='call']):not(:has(> [data-flow])) {
     position: absolute;
     z-index: 2;
     inset: 0 0 auto auto;
@@ -46,7 +47,7 @@
   }
   :host-context(sneat-meeting-room[data-view='call'])
     ::ng-deep
-    > :is([data-shows='prompt'], [data-shows='problem']) {
+    > :is([data-shows='prompt'], [data-shows='problem']):not([data-flow]) {
     box-sizing: border-box;
     height: 100%;
     padding: 18px 18px 14px;

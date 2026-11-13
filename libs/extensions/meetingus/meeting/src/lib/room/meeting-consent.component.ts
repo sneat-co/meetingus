@@ -59,7 +59,9 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
  * section under the controls (phones). The same element throughout, so
  * joining never dismisses it. Wide, the prompt fits its column or the
  * window and only its text scrolls: every answer, the reassurance and the
- * privacy link are always in view together.
+ * privacy link are always in view together. Too short for that (the title
+ * and 3 lines of the text above the answers), it lies in the page's flow
+ * as on a phone (`data-flow`): the whole text, then the answers.
  */
 @Component({
   selector: 'sneat-meeting-consent',
@@ -68,6 +70,7 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
     '[attr.lang]': 'labels().locale',
     '[attr.hidden]': 'shown() ? null : ""',
     '[attr.data-shows]': 'shown()',
+    '[attr.data-flow]': 'flow() ? "" : null',
     '(keydown.escape)': 'escape()',
     '(window:resize)': 'measure()',
   },
@@ -254,6 +257,9 @@ export class MeetingConsentComponent {
   protected readonly fitMax = signal<string | null>(null);
   /** Bounded and short: the answers side by side, label only. */
   protected readonly compact = signal(false);
+  /** Bounded, but too short for the title and 3 lines of the text above
+   *  the answers: in the page's flow instead, the whole text first. */
+  protected readonly flow = signal(false);
   private readonly text = viewChild<ElementRef<HTMLElement>>('text');
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
   /** Where the keyboard was before the prompt took it. */
@@ -349,6 +355,7 @@ export class MeetingConsentComponent {
           this.readMax.set(null);
           this.fitMax.set(null);
           this.compact.set(false);
+          this.flow.set(false);
         });
         return;
       }
@@ -412,33 +419,67 @@ export class MeetingConsentComponent {
    * Bounded, only the text scrolls: the choices, the reassurance and the
    * privacy link never do, so no answer is ever shown without the others.
    * The room bounds the prompt (`--smc-h`, the wide call's column) or asks
-   * it to fit the window (`--smc-fit`, a wide invitation).
+   * it to fit the window (`--smc-fit`, a wide invitation). Where that
+   * leaves less than the title and 3 lines of the text above the answers
+   * (a short or zoomed window), no answer is shown beside a hidden text:
+   * the prompt goes into the page's flow (`data-flow`, the room lays it out
+   * as on a phone), the whole text first, then the answers.
    */
   protected measure(): void {
     const el = this.text()?.nativeElement;
     const panel = this.panel()?.nativeElement;
     const win = this.host.ownerDocument.defaultView;
     if (!el || !panel || !win) return;
+    // Decided bounded whatever shows now, so the answer never depends on
+    // it: tried bounded and put back at once (nothing is painted between).
+    const host = this.host;
+    const flowed = host.hasAttribute('data-flow');
+    const wasCompact = panel.classList.contains('compact');
+    const wasMax = panel.style.maxHeight;
+    if (flowed) host.removeAttribute('data-flow');
     const css = win.getComputedStyle(panel);
     const column = css.getPropertyValue('--smc-h').trim() !== '';
     const fit = !column && css.getPropertyValue('--smc-fit').trim() !== '';
-    let room = column ? panel.clientHeight : 0;
-    if (fit) {
-      // From the prompt's top (in the page) to the window's foot.
-      const top = panel.getBoundingClientRect().top + win.scrollY;
-      room = Math.max(360, Math.floor(win.innerHeight - top - 40));
-    }
-    this.fitMax.set(fit ? `${room}px` : null);
-    const last = el.lastElementChild as HTMLElement | null;
-    const whole = Math.ceil(last ? last.offsetTop + last.offsetHeight + 4 : 0);
-    this.readMax.set(column || fit ? `${whole}px` : null);
+    // The column's height, or from the prompt's top (in the page) to the
+    // window's foot.
+    const top = panel.getBoundingClientRect().top + win.scrollY;
+    const room = column
+      ? panel.clientHeight
+      : Math.max(0, Math.floor(win.innerHeight - top - 40));
     // Under 640 px the answers go side by side, label only, wherever the
     // disclosure's points are shown (their notes repeat them and stay their
     // descriptions); a change from a full yes keeps its notes.
-    this.compact.set(
-      (column || fit) && room < 640 && !!this.prompt()?.points.length,
-    );
-    this.scrolls.set(el.scrollHeight - el.clientHeight > 2);
+    const compact = room < 640 && !!this.prompt()?.points.length;
+    const last = el.lastElementChild as HTMLElement | null;
+    const whole = Math.ceil(last ? last.offsetTop + last.offsetHeight + 4 : 0);
+    let fits = false;
+    if (column || fit) {
+      panel.classList.toggle('compact', compact);
+      if (fit) panel.style.maxHeight = `${room}px`;
+      // The title and 3 lines of the text, above the hint's fade.
+      const title = el.querySelector('h2');
+      const body = el.querySelector('.body') ?? el;
+      const line = parseFloat(win.getComputedStyle(body).lineHeight) || 22;
+      const least = title
+        ? title.offsetTop + title.offsetHeight + 10 + 3 * line + 52
+        : whole;
+      fits =
+        (el.parentElement?.clientHeight ?? 0) >= Math.min(whole, least) - 1 &&
+        (panel.lastElementChild?.getBoundingClientRect().bottom ?? 0) <=
+          panel.getBoundingClientRect().bottom + 1 &&
+        top + panel.offsetHeight <= win.innerHeight + 1;
+      panel.classList.toggle('compact', wasCompact);
+      panel.style.maxHeight = wasMax;
+    }
+    if (flowed) host.setAttribute('data-flow', '');
+    const bounded = (column || fit) && fits;
+    this.flow.set((column || fit) && !fits);
+    this.fitMax.set(bounded && fit ? `${room}px` : null);
+    this.readMax.set(bounded ? `${whole}px` : null);
+    this.compact.set(bounded && compact);
+    // A few pixels over (a line's leading) is not more to read: no hint,
+    // no scroll stop.
+    this.scrolls.set(el.scrollHeight - el.clientHeight > 8);
     this.more.set(el.scrollHeight - el.clientHeight - el.scrollTop > 8);
   }
 
