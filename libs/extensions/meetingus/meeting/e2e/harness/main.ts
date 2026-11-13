@@ -1,0 +1,302 @@
+// The room with a recording-consent prompt, for the layout test: the
+// library's own components, the fake media adapter and the fixtures (the
+// testing entry's own `@sneat/ext-meeting` import is aliased to the same
+// sources by vite.config.mts).
+// Query: cs=<consent state> lang=en|de|ru ag=turn (the agenda beside the
+// call) present=<n> pnames=<a,b> toolbar=1 dark=1.
+import '../../styles/meeting-room-theme.css';
+import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
+import { bootstrapApplication } from '@angular/platform-browser';
+import {
+  IMeetingConsentState,
+  IMeetingMediaParticipant,
+  IMeetingRoomLabels,
+  MEETING_AGENDA_LABELS_DE,
+  MEETING_AGENDA_LABELS_EN,
+  MEETING_AGENDA_LABELS_RU,
+  MEETING_CONSENT_LABELS_DE,
+  MEETING_CONSENT_LABELS_EN,
+  MEETING_CONSENT_LABELS_RU,
+  MEETING_MEDIA_ADAPTER_FACTORY,
+  MEETING_ROOM_LABELS_EN,
+  MEETING_ROOM_SHORT_LABELS_DE,
+  MEETING_ROOM_SHORT_LABELS_RU,
+  MeetingAgendaComponent,
+  MeetingConsentComponent,
+  MeetingRecordingStatusComponent,
+  MeetingRoomComponent,
+  meetingConsentRecording,
+} from '../../src/lib/room';
+import {
+  FakeMeetingMediaAdapter,
+  agendaAt,
+  agendaView,
+  consentDisclosure,
+  consentRequest,
+  runningAgenda,
+} from '../../testing/src';
+
+const q = new URLSearchParams(location.search);
+const LANG = (q.get('lang') ?? 'en') as 'en' | 'de' | 'ru';
+const dark = q.get('dark') === '1';
+document.documentElement.lang = LANG;
+document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+document.body.style.cssText =
+  'margin:0;font-family:system-ui,sans-serif;' +
+  (dark ? 'background:#121212;color:#eee' : 'background:#fff;color:#111');
+
+// The words of the room that set the controls' and status line's width.
+const ROOM: Record<string, Partial<IMeetingRoomLabels>> = {
+  de: {
+    ...MEETING_ROOM_SHORT_LABELS_DE,
+    join: 'Beitreten',
+    exit: 'Verlassen',
+    mute: 'Stummschalten',
+    unmute: 'Stummschaltung aufheben',
+    stopVideo: 'Video beenden',
+    startVideo: 'Video starten',
+    settings: 'Einstellungen',
+    connectedAlone: 'Verbunden · du bist allein hier',
+    connected: (n: number) => `Verbunden · ${n} Personen hier`,
+    recordingAsking: 'Aufnahme wird angefragt',
+    recordingOn: 'Aufnahme',
+  },
+  ru: {
+    ...MEETING_ROOM_SHORT_LABELS_RU,
+    join: 'Присоединиться',
+    exit: 'Выйти',
+    mute: 'Выключить микрофон',
+    unmute: 'Включить микрофон',
+    stopVideo: 'Выключить видео',
+    startVideo: 'Включить видео',
+    settings: 'Настройки',
+    connectedAlone: 'Подключено · вы здесь один',
+    connected: (n: number) => `Подключено · людей в комнате: ${n}`,
+    recordingAsking: 'Запрос на запись',
+    recordingOn: 'Запись',
+  },
+};
+const CL = {
+  en: MEETING_CONSENT_LABELS_EN,
+  de: MEETING_CONSENT_LABELS_DE,
+  ru: MEETING_CONSENT_LABELS_RU,
+}[LANG];
+const AL = {
+  en: MEETING_AGENDA_LABELS_EN,
+  de: MEETING_AGENDA_LABELS_DE,
+  ru: MEETING_AGENDA_LABELS_RU,
+}[LANG];
+const NAMES =
+  LANG === 'ru'
+    ? { A: 'Мария', B: 'Даниил', C: 'Сэм', D: 'Айко', E: 'Томас' }
+    : { A: 'Maria', B: 'Daniel', C: 'Sam', D: 'Aiko', E: 'Tomás' };
+
+const FACTS = {
+  company: 'Petamatic Limited',
+  moderators: {
+    en: 'CommittedMe moderators',
+    de: 'CommittedMe-Moderatoren',
+    ru: 'модераторы CommittedMe',
+  }[LANG],
+  privacyEmail: 'privacy@committedme.com',
+  groupName: LANG === 'ru' ? 'Утренние строители' : 'Morning builders',
+  approver: 'creator' as const,
+  missedMembersCanWatch: false,
+  oneToOne: false,
+};
+const req = (scope: 'series' | 'call', facts = {}, over = {}) => ({
+  ...consentRequest(
+    scope,
+    consentDisclosure(LANG, { ...over, facts: { ...FACTS, ...facts } }),
+  ),
+  askedBy: LANG === 'ru' ? 'Мария' : 'Maria',
+});
+const series = req('series');
+const CONSENT: Record<string, IMeetingConsentState> = {
+  series: { request: series, mine: 'needed', recording: 'waiting' },
+  single: { request: req('call'), mine: 'needed', recording: 'waiting' },
+  series121: {
+    request: req('series', { oneToOne: true }),
+    mine: 'needed',
+    recording: 'waiting',
+  },
+  single121: {
+    request: req('call', { oneToOne: true }),
+    mine: 'needed',
+    recording: 'waiting',
+  },
+  recording: { request: series, mine: 'series', recording: 'recording' },
+  no: { request: series, mine: 'no', recording: 'waiting' },
+  change: { request: series, mine: 'series', recording: 'recording' },
+  mismatch: {
+    request: req('series', {}, { locale: LANG === 'en' ? 'fr' : 'en' }),
+    mine: 'needed',
+    recording: 'waiting',
+  },
+  facts: {
+    request: req('series', { privacyEmail: '' }),
+    mine: 'needed',
+    recording: 'waiting',
+  },
+};
+
+const fake = new FakeMeetingMediaAdapter();
+fake.localDisplayName = 'Sam Hughes';
+fake.setDevices({
+  cameras: [
+    { id: 'c1', label: 'FaceTime HD Camera (Built-in)' },
+    { id: 'c2', label: 'Logitech BRIO 4K Webcam' },
+  ],
+  microphones: [
+    { id: 'm1', label: 'MacBook Pro Microphone' },
+    { id: 'm2', label: 'AirPods Pro' },
+  ],
+  speakers: [
+    { id: 's1', label: 'MacBook Pro Speakers' },
+    { id: 's2', label: 'AirPods Pro' },
+  ],
+  selectedCameraId: 'c1',
+  selectedMicrophoneId: 'm1',
+  selectedSpeakerId: 's1',
+});
+const PEOPLE = [
+  'Maria Kowalska',
+  'Daniel O’Brien',
+  'Aiko Tanaka',
+  'Priya Raman',
+  'Tomás Álvarez',
+];
+/** The call's people once joined: the viewer and n - 1 others. */
+(window as unknown as { __setPeople: (n: number) => void }).__setPeople = (
+  n,
+) => {
+  const others: IMeetingMediaParticipant[] = PEOPLE.slice(0, n - 1).map(
+    (displayName, i) => ({
+      alias: `r${i}`,
+      displayName,
+      isLocal: false,
+      audioOn: true,
+      videoOn: true,
+      isActiveSpeaker: i === 0,
+    }),
+  );
+  fake.setParticipants([
+    {
+      alias: 'local',
+      displayName: fake.localDisplayName,
+      isLocal: true,
+      audioOn: true,
+      videoOn: true,
+      isActiveSpeaker: false,
+    },
+    ...others,
+  ]);
+};
+
+const agenda =
+  q.get('ag') === 'turn'
+    ? agendaView(
+        runningAgenda(210, {
+          master: 'A',
+          expected: ['A', 'B', 'C', 'D', 'E'].map((id) => ({
+            id,
+            state: 'connected' as const,
+          })),
+        }),
+        { early_end_propose: true },
+        'C',
+      )
+    : undefined;
+
+@Component({
+  selector: 'harness-room',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [
+    MeetingRoomComponent,
+    MeetingConsentComponent,
+    MeetingRecordingStatusComponent,
+    MeetingAgendaComponent,
+  ],
+  providers: [{ provide: MEETING_MEDIA_ADAPTER_FACTORY, useValue: () => fake }],
+  template: `
+    @if (toolbar) {
+      <header
+        style="position:sticky;top:0;z-index:5;box-sizing:border-box;height:56px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid #c8c7cc;font-weight:600"
+      >
+        Morning builders · Daily stand-up
+      </header>
+    }
+    <div style="padding:16px">
+      <sneat-meeting-room
+        [requestEntry]="entry"
+        [presentCount]="present"
+        [presentNames]="names"
+        [recording]="recording()"
+        [labels]="labels"
+        timeZone="Europe/Dublin"
+        hourCycle="h23"
+        [recordingAction]="action()"
+        (recordingPressed)="changing.set(true)"
+        (entered)="inCall.set(true)"
+      >
+        <sneat-meeting-consent
+          roomConsent
+          [state]="consent"
+          [labels]="consentLabels"
+          [inCall]="inCall()"
+          [(changing)]="changing"
+          [(deferred)]="deferred"
+          timeZone="Europe/Dublin"
+          [locale]="locale"
+        />
+        @if (consent.mine !== 'needed') {
+          <sneat-meeting-recording-status
+            [state]="consent"
+            [labels]="consentLabels"
+            (changeAnswer)="changing.set(true)"
+          />
+        }
+        @if (agenda) {
+          <sneat-meeting-agenda
+            [view]="agenda"
+            [labels]="agendaLabels"
+            [names]="agendaNames"
+            [now]="agendaNow"
+            timeZone="Europe/Dublin"
+            hourCycle="h23"
+          />
+        }
+      </sneat-meeting-room>
+    </div>
+  `,
+})
+class HarnessRoomComponent {
+  protected readonly toolbar = q.get('toolbar') === '1';
+  protected readonly present = q.has('present')
+    ? Number(q.get('present'))
+    : undefined;
+  protected readonly names = q.get('pnames')?.split(',');
+  protected readonly labels: IMeetingRoomLabels = {
+    ...MEETING_ROOM_LABELS_EN,
+    ...ROOM[LANG],
+  };
+  protected readonly consent = CONSENT[q.get('cs') ?? 'series'];
+  protected readonly consentLabels = CL;
+  protected readonly locale = LANG === 'en' ? 'en-GB' : LANG;
+  protected readonly agenda = agenda;
+  protected readonly agendaLabels = AL;
+  protected readonly agendaNames = NAMES;
+  protected readonly agendaNow = new Date(agendaAt(210));
+  protected readonly inCall = signal(false);
+  protected readonly changing = signal(q.get('cs') === 'change');
+  protected readonly deferred = signal(false);
+  protected readonly recording = () =>
+    meetingConsentRecording(this.consent, CL);
+  protected readonly action = () =>
+    this.consent.mine && this.consent.mine !== 'needed' ? CL.changeAnswer : '';
+  protected readonly entry = () => Promise.resolve({ credential: 'harness' });
+}
+
+bootstrapApplication(HarnessRoomComponent).catch((e: unknown) =>
+  console.error(e),
+);
