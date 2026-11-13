@@ -705,6 +705,27 @@ describe('DailyRoomAdapter', () => {
       ]);
     });
 
+    it("draws your own tile's initials from your name, never from the room's word for you", async () => {
+      const placeholder = () =>
+        (
+          container.querySelector('.sneat-daily-tile[data-local="true"]')
+            ?.firstElementChild as HTMLElement
+        ).textContent;
+      const named = make({
+        participantName: (p) => (p.isLocal ? 'Sam Hughes' : p.providerName),
+      });
+      await joined(named, { selfLabel: 'You' });
+      expect(placeholder()).toBe('SH');
+      await named.leave();
+      named.destroy();
+      container.replaceChildren();
+      const unnamed = make({
+        participantName: (p) => p.providerName || (p.isLocal ? 'You' : ''),
+      });
+      await joined(unnamed, { selfLabel: 'You' });
+      expect(placeholder()).toBe('');
+    });
+
     it('draws our own tiles: one per connection, live video (yours mirrored), remote voices, names', async () => {
       daily.waiting = [
         { session_id: 'r1', user_id: 'r1', user_name: 'Remote one' },

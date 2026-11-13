@@ -227,6 +227,9 @@ describe('MeetingRoomComponent', () => {
         roomRef: 'room-1',
         startCameraOn: true,
         credential: '[redacted]',
+        // The room's word for your own tile: an adapter that draws names
+        // never makes initials of it.
+        selfLabel: 'You',
       });
       expect(el.innerHTML).not.toContain(SECRET);
       expect(JSON.stringify(adapter.joinRequests)).not.toContain(SECRET);
@@ -914,6 +917,21 @@ describe('MeetingRoomComponent', () => {
       (all('sneat-meeting-room-people button')[1] as HTMLElement).click();
       fixture.detectChanges();
       expect(adapter.focusedAlias).toBeUndefined();
+    });
+
+    it('shows your initials from your name, and no badge when the host\'s only name for you is "You"', async () => {
+      adapter.localDisplayName = 'Sam Hughes';
+      await enter();
+      const mine = () =>
+        q('sneat-meeting-room-people li:first-child button') as HTMLElement;
+      expect(mine().querySelector('.initials')?.textContent).toBe('SH');
+      expect(mine().querySelector('.name')?.textContent).toBe('You');
+      adapter.setParticipants([
+        { ...adapter.participants()[0], displayName: 'You' },
+      ]);
+      fixture.detectChanges();
+      expect(mine().querySelector('.initials')).toBeNull();
+      expect(mine().querySelector('.name')?.textContent).toBe('You');
     });
 
     it('drops the pin when that person leaves', async () => {

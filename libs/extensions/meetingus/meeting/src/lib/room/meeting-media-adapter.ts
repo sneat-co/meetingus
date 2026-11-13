@@ -162,6 +162,12 @@ export interface IMeetingJoinRequest {
   readonly roomRef?: string;
   readonly startCameraOn: boolean;
   readonly startMicOn: boolean;
+  /**
+   * The room's word for the person's own tile ("You", `labels.you`). An
+   * adapter that draws names may show it, but never makes initials of it:
+   * a name the host gave that is only this word is no name.
+   */
+  readonly selfLabel?: string;
   /** The element to draw into. The surface never re-creates it. */
   readonly container: HTMLElement;
 }

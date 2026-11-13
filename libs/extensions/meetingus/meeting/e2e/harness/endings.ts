@@ -18,9 +18,11 @@
 // reconnecting); `__checks(n)` makes the next n `room_enter` answers
 // `checking_devices` (a departed device slot not yet freed);
 // `__nextJoin(name, times)` makes the next joins fail with one.
+// walk=<steps>: a scripted walk for a manual look (see walk.ts).
 import '../../styles/meeting-room-theme.css';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
+import { walk } from './walk';
 import { DailyRoomAdapter } from '@sneat/ext-meeting/daily';
 import {
   IMeetingRoomEnterResponse,
@@ -239,3 +241,4 @@ class EndingsComponent {
 }
 
 bootstrapApplication(EndingsComponent).catch((e: unknown) => console.error(e));
+void walk(q.get('walk'));

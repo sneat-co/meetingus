@@ -1716,6 +1716,7 @@ export class MeetingRoomComponent {
             ...(issuedAt === undefined ? {} : { credentialIssuedAt: issuedAt }),
             startCameraOn: cameraOn,
             startMicOn: micOn,
+            selfLabel: this.labels().you,
             container: this.media().nativeElement,
           });
         } catch {

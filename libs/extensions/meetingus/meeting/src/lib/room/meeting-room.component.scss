@@ -1,12 +1,10 @@
 :host {
-  /* Tallest the stage may be: the viewport, less what sits above the room
-     (host-set, else measured) and the row of controls and people below it. */
-  --smr-cap: max(
-    220px,
-    calc(
-      100dvh - var(--smr-viewport-offset, var(--smr-auto-offset, 0px)) - 236px
-    )
+  /* The viewport below what sits above the room (host-set, else measured);
+     the tallest the stage may be is that less the rows below it. */
+  --smr-vh: calc(
+    100dvh - var(--smr-viewport-offset, var(--smr-auto-offset, 0px))
   );
+  --smr-cap: max(220px, calc(var(--smr-vh) - 236px));
   display: block;
   min-width: 0;
   container: sneat-meeting-room / inline-size;
@@ -90,13 +88,11 @@
   width: 100%;
   max-width: calc(var(--smr-cap) * 16 / 9);
   margin-inline: auto;
+  /* The cap less what side content peeks below the call. */
+  --smr-fit: calc(var(--smr-cap) - var(--smr-peek, 0px));
   /* 16:10 of the column, within the cap (one value, so the consent panel
      can sit exactly over the stage's lower part). */
-  --smr-stage-h: clamp(
-    220px,
-    62.5cqi,
-    calc(var(--smr-cap) - var(--smr-peek, 0px))
-  );
+  --smr-stage-h: clamp(220px, 62.5cqi, var(--smr-fit));
   --smr-consent-w: min(440px, 54%);
 }
 /* Wide, while the consent prompt shows in its column: the stage takes the
@@ -104,7 +100,7 @@
    moves left of the column. In the page's flow (data-flow, a short
    window) as on a phone: a short stage, the prompt under the controls. */
 :host([data-view='call']) ::ng-deep .main:has(> .consent > [data-flow]) {
-  --smr-stage-h: min(calc(var(--smr-cap) - var(--smr-peek, 0px)), 40dvh);
+  --smr-stage-h: min(var(--smr-fit), 40dvh);
 }
 @container sneat-meeting-room (min-width: 601px) {
   :host([data-view='call'])
@@ -115,7 +111,7 @@
     ) {
     --smr-stage-h: max(
       220px,
-      calc(var(--smr-cap) + var(--smr-people-h, 100px) - var(--smr-peek, 0px))
+      calc(var(--smr-fit) + var(--smr-people-h, 100px))
     );
     > .stage > .media {
       right: var(--smr-consent-w);
@@ -196,15 +192,22 @@ p {
   margin-inline: auto;
 }
 @container sneat-meeting-room (max-width: 600px) {
-  /* Phones: a tall stage that still leaves the controls in view; compact
-     while the consent prompt is open under them. */
+  /* Phones: the call takes the whole screen (less 16 px at the bottom and
+     what side content peeks) and the video grows into what the rows below
+     leave, so the controls sit in the lower third, where a thumb reaches;
+     a short video while the consent prompt is open under the controls. */
   :host([data-view='call']) .main {
-    --smr-stage-h: min(calc(var(--smr-cap) - var(--smr-peek, 0px)), 135cqi);
+    --smr-stage-h: min(var(--smr-fit), 135cqi);
+    min-height: calc(var(--smr-vh) - 16px - var(--smr-peek, 0px));
+    > .stage {
+      flex-grow: 1;
+    }
   }
   :host([data-view='call'])
     ::ng-deep
     .main:has(> .consent > :is([data-shows='prompt'], [data-shows='problem'])) {
-    --smr-stage-h: min(calc(var(--smr-cap) - var(--smr-peek, 0px)), 40dvh);
+    --smr-stage-h: min(var(--smr-fit), 40dvh);
+    min-height: 0;
   }
 }
 /* Side content under the call (phones): its first line stays in view too.

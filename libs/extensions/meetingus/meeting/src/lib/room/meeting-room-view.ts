@@ -843,6 +843,10 @@ export interface IMeetingTile {
   alias: string;
   /** What is shown: "You" for the local tile. */
   name: string;
+  /**
+   * From the person's own name; for you, from yours when the host gave one
+   * (never from "You"), else empty.
+   */
   initials: string;
   isLocal: boolean;
   audioOn: boolean;
@@ -866,7 +870,9 @@ export function meetingPeople(input: {
     return {
       alias: p.alias,
       name,
-      initials: initialsOf(p.displayName),
+      initials: p.isLocal
+        ? ownInitials(p.displayName, l.you)
+        : initialsOf(p.displayName),
       isLocal: p.isLocal,
       audioOn: p.audioOn,
       videoOn: p.videoOn,
@@ -881,6 +887,22 @@ export function meetingPeople(input: {
       }),
     };
   });
+}
+
+/**
+ * Initials of your own name: none when the host had no name for you (empty,
+ * or only the room's word for you, such as "You", which is no initial).
+ */
+function ownInitials(name: string, selfLabel: string | undefined): string {
+  const n = name.trim();
+  if (!n || isSelfLabel(n, selfLabel)) return '';
+  return initialsOf(n);
+}
+
+/** `name` is only the room's word for you ("You", "you"), not a name. */
+function isSelfLabel(name: string, selfLabel: string | undefined): boolean {
+  const l = selfLabel?.trim();
+  return !!l && name.trim().toLocaleLowerCase() === l.toLocaleLowerCase();
 }
 
 function initialsOf(name: string): string {

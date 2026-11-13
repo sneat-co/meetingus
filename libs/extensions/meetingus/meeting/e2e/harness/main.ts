@@ -5,9 +5,12 @@
 // Query: cs=<consent state> lang=en|de|ru ag=turn|topic (the agenda beside
 // the call: a turn, or the backend's agenda-items golden with a running topic
 // seen by the master) present=<n> pnames=<a,b> toolbar=1 dark=1.
+// cs=none: no consent question (the plain room, for the room-state shots).
+// walk=<steps>: a scripted walk for a manual look (see walk.ts).
 import '../../styles/meeting-room-theme.css';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
+import { walk } from './walk';
 import {
   IMeetingAgendaView,
   IMeetingConsentState,
@@ -265,17 +268,19 @@ const agenda =
         (recordingPressed)="changing.set(true)"
         (entered)="inCall.set(true)"
       >
-        <sneat-meeting-consent
-          roomConsent
-          [state]="consent"
-          [labels]="consentLabels"
-          [inCall]="inCall()"
-          [(changing)]="changing"
-          [(deferred)]="deferred"
-          timeZone="Europe/Dublin"
-          [locale]="locale"
-        />
-        @if (consent.mine !== 'needed') {
+        @if (consent) {
+          <sneat-meeting-consent
+            roomConsent
+            [state]="consent"
+            [labels]="consentLabels"
+            [inCall]="inCall()"
+            [(changing)]="changing"
+            [(deferred)]="deferred"
+            timeZone="Europe/Dublin"
+            [locale]="locale"
+          />
+        }
+        @if (consent && consent.mine !== 'needed') {
           <sneat-meeting-recording-status
             [state]="consent"
             [labels]="consentLabels"
@@ -306,7 +311,8 @@ class HarnessRoomComponent {
     ...MEETING_ROOM_LABELS_EN,
     ...ROOM[LANG],
   };
-  protected readonly consent = CONSENT[q.get('cs') ?? 'series'];
+  protected readonly consent: IMeetingConsentState | undefined =
+    CONSENT[q.get('cs') ?? 'series'];
   protected readonly consentLabels = CL;
   protected readonly locale = LANG === 'en' ? 'en-GB' : LANG;
   protected readonly agenda = agenda;
@@ -319,12 +325,13 @@ class HarnessRoomComponent {
   protected readonly changing = signal(q.get('cs') === 'change');
   protected readonly deferred = signal(false);
   protected readonly recording = () =>
-    meetingConsentRecording(this.consent, CL);
+    this.consent ? meetingConsentRecording(this.consent, CL) : undefined;
   protected readonly action = () =>
-    this.consent.mine && this.consent.mine !== 'needed' ? CL.changeAnswer : '';
+    this.consent?.mine && this.consent.mine !== 'needed' ? CL.changeAnswer : '';
   protected readonly entry = () => Promise.resolve({ credential: 'harness' });
 }
 
 bootstrapApplication(HarnessRoomComponent).catch((e: unknown) =>
   console.error(e),
 );
+void walk(q.get('walk'));

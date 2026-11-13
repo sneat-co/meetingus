@@ -686,4 +686,24 @@ describe('meetingPeople', () => {
     expect(one('Игорь Петров')).toBe('ИП');
     expect(one('Ann B. Cee')).toBe('AC');
   });
+
+  it('takes your initials from your real name, never from the "You" label', () => {
+    const mine = (displayName: string, labels = L) =>
+      meetingPeople({ participants: [p('me', { displayName })], labels })[0];
+    // A host that names your connection by your account (the Daily
+    // adapter's participantName): your initials, under the label "You".
+    expect(mine('Sam Hughes')).toMatchObject({ name: 'You', initials: 'SH' });
+    // A host that only had the word "You" for you: no "Y", no "?".
+    expect(mine('You').initials).toBe('');
+    expect(mine(' you ').initials).toBe('');
+    expect(mine('').initials).toBe('');
+    expect(mine('Du', { ...L, you: 'Du' }).initials).toBe('');
+    // Someone else who is really called that keeps their initial.
+    expect(
+      meetingPeople({
+        participants: [p('ann', { displayName: 'You' })],
+        labels: L,
+      })[0].initials,
+    ).toBe('Y');
+  });
 });

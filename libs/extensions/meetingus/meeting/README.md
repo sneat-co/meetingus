@@ -102,7 +102,12 @@ ancestor when the host knows what is above it (an Ionic toolbar, a session
 header); left unset, the room measures its own distance from the top of the
 page at the first render, when the call starts, and whenever the window, the
 visual viewport or anything from the room up to its scrolling container
-changes size (a header above it that loads later). On wide screens the stage
+changes size (a header above it that loads later). On phones (the room under
+600 px wide) the call takes the whole screen below that offset, less a 16 px
+gap (`--smr-gap`) at the bottom: the video grows into what the status line,
+the controls and the people leave, so the controls sit in the lower third
+where a thumb reaches (while the consent prompt is open, or side content
+peeks below, the video stays short as before). On wide screens the stage
 is never wider than 16:9 of that height and is centred, and the status line,
 the controls and the people line up with its edges. The status line keeps its
 place while joining, so the controls do not move when the call connects.
@@ -304,7 +309,11 @@ Adapter rules: do not touch `window`, devices or the network before `join`
 (the room creates a factory adapter only in the browser, after its first
 render); `join` after `destroy` rejects; `failed` means media has been
 released; draw one root element with class `sneat-meeting-media-root` that
-fills the container. `drawsParticipantNames` hides the people strip
+fills the container. `selfLabel` in the join request is the room's word for
+the person's own tile (`labels.you`): an adapter that draws names never makes
+initials of it (a host whose only name for you is "You" gives your tile no
+initials, not a "Y"; the room's people strip does the same and takes your
+initials from your real name when the host gives one). `drawsParticipantNames` hides the people strip
 (`roster="auto"`); `drawsOwnControls` hides Mute and Stop video. Optional:
 `preview(container, signal)` shows the person their own camera before they
 join, called only after they press "Check camera" (never on its own, so no
@@ -346,9 +355,11 @@ import { provideDailyRoomAdapter } from '@sneat/ext-meeting/daily';
   providers: [
     provideDailyRoomAdapter({
       // The backend's token carries no user_name: name connections from
-      // the host's own map of aliases ({alias}-{slot} user ids).
+      // the host's own map of aliases ({alias}-{slot} user ids), and your
+      // own from your account, so your tile has your initials. The room
+      // labels your tile "You" itself: never return "You" as a name.
       participantName: ({ personAlias, isLocal, providerName }) =>
-        names.get(personAlias ?? '') || providerName || (isLocal ? 'You' : ''),
+        names.get(personAlias ?? '') || providerName || (isLocal ? ownName : ''),
       messages: { unsupportedBrowser: '…', deviceInUse: '…' },
     }),
   ],
