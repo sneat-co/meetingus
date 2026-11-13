@@ -12,7 +12,13 @@
     "@sneat/dto": "^0.26.1 || ^0.27.0",
     "@sneat/extension-contactus-contract": "^0.12.10",
     "@sneat/space-models": "^0.26.1 || ^0.27.0",
-    "rxjs": "^7.8.0"
+    "rxjs": "^7.8.0",
+    "@daily-co/daily-js": "~0.94.0"
+  },
+  "peerDependenciesMeta": {
+    "@daily-co/daily-js": {
+      "optional": true
+    }
   },
   "dependencies": {
     "tslib": "2.8.1"
