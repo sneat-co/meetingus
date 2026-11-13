@@ -1,6 +1,7 @@
 /**
- * The mirror against the backend's final goldens (`./testdata`, copied
- * byte for byte from sneat-work `roomagenda4meetingus/testdata`): every body
+ * The mirror against the backend's goldens (`./testdata`, copied byte for
+ * byte from sneat-work `roomagenda4meetingus/testdata` and
+ * `agenda4meetingus/testdata`, see its README): every body
  * classifies with the guards, every key and value is declared by the mirror
  * (a structural walk that fails on any key the mirror lacks), and the step
  * function runs on the golden timelines. The key and value lists below are
@@ -8,7 +9,10 @@
  * or removed from a type without updating its list fails to compile.
  */
 import adjustGolden from './testdata/agenda-adjust-wire.json';
+import itemsGolden from './testdata/agenda-view-items-wire.json';
 import viewGolden from './testdata/agenda-view-wire.json';
+import timelineGolden from './testdata/timeline-wire.json';
+import topicsGolden from './testdata/timeline-wire-topics.json';
 import { agendaRows, agendaStep } from './meeting-agenda-timeline';
 import {
   IMeetingAgendaAdjustResponse,
@@ -59,6 +63,7 @@ const SLOT_KINDS = members<MeetingAgendaSlotKind>({
   opening: true,
   turn: true,
   closing: true,
+  topic: true,
 });
 const SLOT_STATUSES = members<MeetingAgendaSlotStatus>({
   pending: true,
@@ -202,11 +207,14 @@ const VIEWER = obj<IMeetingAgendaViewer>({ participantId: ['string', false] });
 const PENDING_TURN = obj<IMeetingAgendaPendingTurn>({
   slotId: ['string', false],
   ownerId: ['string', false],
+  kind: [oneOf(SLOT_KINDS), true],
+  title: ['string', true],
 });
 const SLOT = obj<IMeetingAgendaSlot>({
   id: ['string', false],
   kind: [oneOf(SLOT_KINDS), false],
   ownerId: ['string', false],
+  title: ['string', true],
   attempt: ['number', false],
   late: ['boolean', false],
   plannedMs: ['number', false],
@@ -367,6 +375,11 @@ const allViews: [string, IMeetingAgendaView][] = [
 
 describe('the agenda wire mirror against the backend goldens', () => {
   it('carries the documented bodies', () => {
+    expect(Object.keys(itemsGolden)).toEqual([
+      'view',
+      'doneRefused',
+      'skipApplied',
+    ]);
     expect(Object.keys(viewGolden)).toEqual([
       'view',
       'notModified',
@@ -524,5 +537,167 @@ describe('the agenda wire mirror against the backend goldens', () => {
         'upcoming',
       ]);
     }
+  });
+});
+
+/** A plan with agenda items: `kind: "topic"` slots with a `title` (backend T1, B1). */
+describe('the agenda wire mirror against the topic goldens', () => {
+  const items = itemsGolden as unknown as {
+    view: IMeetingAgendaView;
+    doneRefused: IMeetingAgendaAdjustResponse;
+    skipApplied: IMeetingAgendaAdjustResponse;
+  };
+  const topics = topicsGolden as unknown as IMeetingAgendaTimeline;
+  const plain = timelineGolden as unknown as IMeetingAgendaTimeline;
+  const stepAt = (tl: IMeetingAgendaTimeline, me?: string) =>
+    agendaStep(tl, Date.parse(tl.serverNow), 0, me);
+
+  it('declares every key and value of the topic bodies and timelines', () => {
+    expect(items.doneRefused).toMatchObject({
+      outcome: 'refused',
+      reason: 'not_speaker',
+    });
+    expect(items.skipApplied.outcome).toBe('applied');
+    const errors = [
+      ...check(items.view, VIEW, 'items.view'),
+      ...check(items.doneRefused, ADJUST_RESPONSE, 'items.doneRefused'),
+      ...check(items.skipApplied, ADJUST_RESPONSE, 'items.skipApplied'),
+      ...check(topics, TIMELINE, 'timeline-wire-topics'),
+      ...check(plain, TIMELINE, 'timeline-wire'),
+    ];
+    expect(errors).toEqual([]);
+  });
+
+  it('a timeline without topics keeps its bytes: no title, no next kind', () => {
+    for (const s of [...theView.timeline.slots, ...plain.slots]) {
+      expect('title' in s).toBe(false);
+    }
+    expect(theView.timeline.next).toEqual({
+      slotId: 'turn-c-u1',
+      ownerId: 'c-u1',
+    });
+  });
+
+  it('a running topic shows its title and its own countdown, never "ended"', () => {
+    const step = stepAt(items.view.timeline, items.view.viewer.participantId);
+    expect(step).toMatchObject({
+      kind: 'topic',
+      index: 1,
+      slotKey: 'item-budget#1',
+      title: 'Budget',
+      presenter: 'c-u1',
+      remainingMs: 299000,
+      elapsedMs: 1000,
+      nextTopic: 'Hiring',
+    });
+    // A topic's owner presents it; the agenda never calls it their turn,
+    // and the next item is a topic, not a speaker.
+    expect(step.speaker).toBeUndefined();
+    expect(step.next).toBeUndefined();
+    // Projected past the server's current topic: the next one, by title.
+    const projected = agendaStep(
+      items.view.timeline,
+      Date.parse('2027-01-15T09:06:30.000Z'),
+    );
+    expect(projected).toMatchObject({
+      kind: 'topic',
+      title: 'Hiring',
+      presenter: undefined,
+      provisional: true,
+      nextTopic: 'Any other business',
+    });
+    expect(agendaRows(items.view.timeline, step).map((r) => r.state)).toEqual([
+      'done',
+      'current',
+      'upcoming',
+      'upcoming',
+      'upcoming',
+    ]);
+  });
+
+  it('follows the server after a skipped topic, and an ownerless one has no presenter', () => {
+    const v = items.skipApplied.view as IMeetingAgendaView;
+    const step = stepAt(v.timeline, v.viewer.participantId);
+    expect(step).toMatchObject({
+      kind: 'topic',
+      title: 'Hiring',
+      presenter: undefined,
+      remainingMs: 240000,
+      nextTopic: 'Any other business',
+    });
+    expect(agendaRows(v.timeline, step).map((r) => r.state)).toEqual([
+      'done',
+      'skipped',
+      'current',
+      'upcoming',
+      'upcoming',
+      'upcoming',
+    ]);
+  });
+
+  it('pending lists turns only: no kind or title there, in any golden', () => {
+    const timelines = [
+      items.view.timeline,
+      (items.skipApplied.view as IMeetingAgendaView).timeline,
+      topics,
+      plain,
+      ...allViews.map(([, v]) => v.timeline),
+    ];
+    for (const tl of timelines) {
+      for (const p of tl.pending) {
+        expect('kind' in p || 'title' in p).toBe(false);
+      }
+    }
+  });
+
+  it('a slot kind this client does not know runs as an item, never as "ended"', () => {
+    const tl = items.view.timeline;
+    const odd = {
+      ...tl,
+      slots: tl.slots.map((s) =>
+        s.id === 'item-budget' ? { ...s, kind: 'break' as never } : s,
+      ),
+      next: {
+        slotId: 'x',
+        ownerId: 'c-u1',
+        kind: 'break' as never,
+        title: 'Tea',
+      },
+    };
+    const step = stepAt(odd);
+    expect(step).toMatchObject({
+      kind: 'topic',
+      title: 'Budget',
+      remainingMs: 299000,
+      nextTopic: 'Tea',
+    });
+    expect(step.next).toBeUndefined();
+  });
+
+  it('a topic between turns: the core’s own topic timeline', () => {
+    const step = stepAt(topics);
+    expect(step).toMatchObject({
+      kind: 'topic',
+      title: 'Budget',
+      presenter: 'M',
+      remainingMs: 130000,
+      nextTopic: 'Hiring',
+    });
+    expect(agendaRows(topics, step).map((r) => r.state)).toEqual([
+      'done',
+      'done',
+      'current',
+      'upcoming',
+      'dropped',
+      'upcoming',
+    ]);
+    // Past the topic's end the projection moves to the next topic, no wait.
+    const later = agendaStep(topics, Date.parse('2026-11-12T19:06:00.000Z'));
+    expect(later).toMatchObject({
+      kind: 'topic',
+      title: 'Hiring',
+      provisional: true,
+      remainingMs: 180000,
+    });
   });
 });

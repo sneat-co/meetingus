@@ -39,6 +39,11 @@ export interface IMeetingAgendaLabels {
   startsIn: (minutes: number) => string;
   /** After "Starts at 19:00 · ": "in 3 min". */
   startsInShort: (minutes: number) => string;
+  /**
+   * The name of an agenda item (a topic) without a title. Optional for an
+   * older host set, which then shows its `agenda` heading.
+   */
+  topic?: string;
   /** Plan done or ended early, before the scheduled end. */
   openDiscussion: string;
   /** Under `openDiscussion` when a vote ended the agenda. */
@@ -71,6 +76,13 @@ export interface IMeetingAgendaLabels {
   extend: string;
   doneShort: string;
   done: string;
+  /**
+   * `done` on a topic (its presenter, or the master): the row's word and the
+   * full phrase. Optional for an older host set, which then shows `doneShort`
+   * / `done`.
+   */
+  topicDoneShort?: string;
+  topicDone?: string;
   skipShort: string;
   /** "Skip Maria" */
   skip: (name: string) => string;
@@ -127,6 +139,7 @@ export const MEETING_AGENDA_LABELS_EN: IMeetingAgendaLabels = {
   startsAt: (t) => `Starts at ${t}`,
   startsIn: (m) => `Starts in ${m} min`,
   startsInShort: (m) => `in ${m} min`,
+  topic: 'Agenda item',
   openDiscussion: 'Open discussion',
   endedEarly: 'Everyone agreed to end the agenda early.',
   extraTime: 'Extra time',
@@ -150,6 +163,8 @@ export const MEETING_AGENDA_LABELS_EN: IMeetingAgendaLabels = {
   extend: 'Add 60 seconds',
   doneShort: "I'm done",
   done: "I'm done, end my turn",
+  topicDoneShort: 'Done',
+  topicDone: 'Done, go to the next item',
   skipShort: 'Skip',
   skip: (n) => `Skip ${n}`,
   skipOwn: 'Skip my turn',
@@ -195,6 +210,7 @@ export const MEETING_AGENDA_LABELS_DE: IMeetingAgendaLabels = {
   startsAt: (t) => `Beginnt um ${t}`,
   startsIn: (m) => `Beginnt in ${m} Min.`,
   startsInShort: (m) => `in ${m} Min.`,
+  topic: 'Tagesordnungspunkt',
   openDiscussion: 'Freies Gespräch',
   endedEarly: 'Alle haben zugestimmt, den Ablauf früher zu beenden.',
   extraTime: 'Verlängerung',
@@ -219,6 +235,8 @@ export const MEETING_AGENDA_LABELS_DE: IMeetingAgendaLabels = {
   extend: '60 Sekunden mehr',
   doneShort: 'Fertig',
   done: 'Fertig, meinen Beitrag beenden',
+  topicDoneShort: 'Erledigt',
+  topicDone: 'Erledigt, zum nächsten Punkt',
   skipShort: 'Auslassen',
   skip: (n) => `${n} auslassen`,
   skipOwn: 'Meinen Beitrag auslassen',
@@ -264,6 +282,7 @@ export const MEETING_AGENDA_LABELS_RU: IMeetingAgendaLabels = {
   startsAt: (t) => `Начало в ${t}`,
   startsIn: (m) => `Начало через ${m} мин`,
   startsInShort: (m) => `через ${m} мин`,
+  topic: 'Пункт программы',
   openDiscussion: 'Свободное обсуждение',
   endedEarly: 'Все согласились закончить программу раньше.',
   extraTime: 'Дополнительное время',
@@ -287,6 +306,8 @@ export const MEETING_AGENDA_LABELS_RU: IMeetingAgendaLabels = {
   extend: 'Добавить 60 секунд',
   doneShort: 'Готово',
   done: 'Готово, закончить мою очередь',
+  topicDoneShort: 'Обсудили',
+  topicDone: 'Обсудили, к следующему пункту',
   skipShort: 'Пропуск',
   skip: (n) => `Пропустить: ${n}`,
   skipOwn: 'Пропустить мою очередь',
@@ -330,7 +351,15 @@ export interface IAgendaTextInput {
   startTime?: string;
 }
 
-/** The headline: "Maria's turn", "Your turn", "Waiting for Daniel…". */
+/** A topic's name: its title, else the set's word for an item, else the heading. */
+export function agendaTopicName(
+  title: string | undefined,
+  l: IMeetingAgendaLabels,
+): string {
+  return title || l.topic || l.agenda;
+}
+
+/** The headline: "Maria's turn", "Your turn", "Budget", "Waiting for Daniel…". */
 export function agendaHeadline(i: IAgendaTextInput): string {
   const { step, labels: l } = i;
   const name = (id?: string) => agendaName(id, i.names, i.me, l);
@@ -351,6 +380,8 @@ export function agendaHeadline(i: IAgendaTextInput): string {
       return l.closing;
     case 'turn':
       return step.speaker === i.me ? l.yourTurn : l.turnOf(name(step.speaker));
+    case 'topic':
+      return agendaTopicName(step.title, l);
     case 'waiting':
       return step.waitingFor.length
         ? l.waitingFor(step.waitingFor.map((id) => name(id)))
@@ -359,15 +390,21 @@ export function agendaHeadline(i: IAgendaTextInput): string {
       return l.openDiscussion;
     case 'extension':
       return l.extraTime;
-    default:
+    case 'ended':
       return l.ended;
+    default:
+      // A kind this client does not know: an item, never "ended".
+      return agendaTopicName(step.title, l);
   }
 }
 
 /** Whether the step has a running clock worth showing. */
 export function agendaHasClock(step: IMeetingAgendaStep): boolean {
   return (
-    step.kind === 'opening' || step.kind === 'turn' || step.kind === 'closing'
+    step.kind === 'opening' ||
+    step.kind === 'turn' ||
+    step.kind === 'topic' ||
+    step.kind === 'closing'
   );
 }
 

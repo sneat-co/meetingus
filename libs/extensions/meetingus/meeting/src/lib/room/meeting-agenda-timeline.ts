@@ -29,6 +29,8 @@ export type MeetingAgendaStepKind =
   | 'opening'
   | 'turn'
   | 'closing'
+  /** A timeboxed agenda item: `title`, and who presents it (`presenter`). */
+  | 'topic'
   /** No speaker: waiting for `waitingFor` (or for the server to confirm them). */
   | 'waiting'
   /** The structured agenda is over (plan finished or ended early), the session is not. */
@@ -63,6 +65,10 @@ export interface IMeetingAgendaStep {
   readonly slotKey?: string;
   /** The speaker of a current turn. */
   readonly speaker?: string;
+  /** The title of a current topic (may be empty). */
+  readonly title?: string;
+  /** Who presents a current topic, when it has an owner (not a gate: it never waits for them). */
+  readonly presenter?: string;
   /** Time left of the current slot, never below 0 (held while paused). */
   readonly remainingMs: number;
   readonly elapsedMs: number;
@@ -75,6 +81,8 @@ export interface IMeetingAgendaStep {
   readonly provisional: boolean;
   /** The speaker of the next turn, from the server's `next.ownerId` / `pending`. */
   readonly next?: string;
+  /** The title of the next item when it is a topic (then `next` is not set). */
+  readonly nextTopic?: string;
   /** The structured agenda was ended early by a vote. */
   readonly endedEarly: boolean;
   readonly vote?: IMeetingAgendaVote;
@@ -95,6 +103,19 @@ const ms = (iso: string | null | undefined): number | undefined => {
   const t = Date.parse(iso);
   return Number.isFinite(t) ? t : undefined;
 };
+
+/**
+ * A slot shown as an agenda item: a topic, or any kind this client does not
+ * know (the backend runs any other non-empty kind in plan order), shown by
+ * its title with its own clock, never as the end of the session.
+ */
+export function meetingAgendaIsItem(kind: string): boolean {
+  return kind !== 'opening' && kind !== 'turn' && kind !== 'closing';
+}
+
+/** The step kind a slot shows as (an unknown kind shows as a topic). */
+const stepKind = (kind: string): IMeetingAgendaSlot['kind'] =>
+  meetingAgendaIsItem(kind) ? 'topic' : (kind as IMeetingAgendaSlot['kind']);
 
 const toMs = (now: number | Date): number =>
   typeof now === 'number' ? now : now.getTime();
@@ -170,8 +191,10 @@ export const RESULT_SHOWN_MS = 30000;
  * speaker the server may still skip. While paused the slot clock is frozen
  * at `effectiveNow`; an open vote still runs on wall time. It never reads an
  * instant earlier than the server's own (a device clock running behind
- * cannot add time back). Who is next is the server's (`next`, `pending`),
- * never a scan of the slots.
+ * cannot add time back). Who is next is the server's (`next`, `pending`;
+ * past the server's current slot, its next projected topic or pending
+ * turn), never an order of the client's own. A topic never waits for its
+ * owner: a projected topic is shown at once, by title.
  */
 export function agendaStep(
   timeline: IMeetingAgendaTimeline,
@@ -186,7 +209,11 @@ export function agendaStep(
   const slots = timeline.slots;
   const vote = voteAt(timeline, wall, me);
   const endedEarly = timeline.structuredEndedBy === 'early_end';
-  const serverNext = timeline.next?.ownerId || undefined;
+  const n = timeline.next;
+  const serverNext: Pick<IMeetingAgendaStep, 'next' | 'nextTopic'> =
+    n?.kind && meetingAgendaIsItem(n.kind)
+      ? { nextTopic: n.title ?? '' }
+      : { next: n?.ownerId || undefined };
   const base = {
     at: t,
     index: -1,
@@ -198,15 +225,37 @@ export function agendaStep(
     endedEarly: false,
     vote,
   };
-  /** The next turn after a slot the server has not made current yet. */
-  const nextAfter = (slot: IMeetingAgendaSlot): string | undefined => {
+  /**
+   * The next turn (from `pending`) or topic after a slot the server has not
+   * made current yet, whichever the server placed first.
+   */
+  const nextAfter = (
+    slot: IMeetingAgendaSlot,
+  ): Pick<IMeetingAgendaStep, 'next' | 'nextTopic'> => {
     const end = ms(slot.end) ?? t;
-    return timeline.pending.find((p) => {
+    const after = (s: IMeetingAgendaSlot) =>
+      s !== slot && live(s) && (ms(s.start) ?? 0) >= end;
+    let turnStart = Infinity;
+    const turn = timeline.pending.find((p) => {
       if (p.slotId === slot.id) return false;
       const s = slots.find((x) => x.id === p.slotId && live(x));
-      return !!s && (ms(s.start) ?? 0) >= end;
-    })?.ownerId;
+      if (!s || (ms(s.start) ?? 0) < end) return false;
+      turnStart = ms(s.start) ?? 0;
+      return true;
+    });
+    const topic = slots.find((s) => meetingAgendaIsItem(s.kind) && after(s));
+    if (topic && (ms(topic.start) ?? 0) < turnStart) {
+      return { nextTopic: topic.title ?? '' };
+    }
+    return { next: turn?.ownerId };
   };
+  /** The title and presenter of a topic slot (nothing for any other kind). */
+  const topicOf = (
+    slot: IMeetingAgendaSlot,
+  ): Pick<IMeetingAgendaStep, 'title' | 'presenter'> =>
+    meetingAgendaIsItem(slot.kind)
+      ? { title: slot.title ?? '', presenter: slot.ownerId || undefined }
+      : {};
   const extEnd = ms(timeline.extensionEnd);
   if (timeline.phase === 'closed' || (extEnd !== undefined && t >= extEnd)) {
     return { ...base, kind: 'ended', vote: undefined, endedEarly };
@@ -219,7 +268,7 @@ export function agendaStep(
         ...base,
         kind: 'before',
         startsInMs: first === undefined ? undefined : first - t,
-        next: serverNext,
+        ...serverNext,
       };
     }
   }
@@ -253,7 +302,7 @@ export function agendaStep(
         kind: 'waiting',
         waitingFor: timeline.waitingFor,
         provisional: timeline.waitingReason === 'grace',
-        next: serverNext,
+        ...serverNext,
       };
     }
     // Between the server's slots (an older timeline outrun): hold the
@@ -261,13 +310,14 @@ export function agendaStep(
     const cur = slots[timeline.currentIndex];
     return {
       ...base,
-      kind: cur.kind,
+      kind: stepKind(cur.kind),
       index: timeline.currentIndex,
       slotKey: `${cur.id}#${cur.attempt}`,
       speaker: cur.kind === 'turn' ? cur.ownerId : undefined,
+      ...topicOf(cur),
       elapsedMs: (ms(cur.end) ?? t) - (ms(cur.start) ?? t),
       provisional: true,
-      next: serverNext,
+      ...serverNext,
     };
   }
   const slot = slots[containing];
@@ -281,7 +331,7 @@ export function agendaStep(
       kind: 'waiting',
       waitingFor: timeline.waitingFor,
       provisional: timeline.waitingReason === 'grace',
-      next: serverNext,
+      ...serverNext,
     };
   }
   if (!isServerCurrent && slot.kind === 'turn') {
@@ -294,24 +344,25 @@ export function agendaStep(
         kind: 'waiting',
         waitingFor: [slot.ownerId],
         provisional: true,
-        next,
+        ...next,
       };
     }
   }
   const provisionalUntil = ms(slot.provisionalUntil);
   return {
     ...base,
-    kind: slot.kind,
+    kind: stepKind(slot.kind),
     index: containing,
     slotKey: `${slot.id}#${slot.attempt}`,
     speaker: slot.kind === 'turn' ? slot.ownerId : undefined,
+    ...topicOf(slot),
     remainingMs: Math.max(0, slotEnd - t),
     elapsedMs: Math.max(0, t - start),
     provisional: isServerCurrent
       ? slot.provisional &&
         (provisionalUntil === undefined || t < provisionalUntil)
       : true,
-    next,
+    ...next,
   };
 }
 
@@ -372,6 +423,7 @@ export function agendaStepKey(step: IMeetingAgendaStep): string {
       return `waiting:${step.waitingFor.join(',')}`;
     case 'opening':
     case 'turn':
+    case 'topic':
     case 'closing':
       return `${step.kind}:${step.slotKey ?? ''}`;
     default:
