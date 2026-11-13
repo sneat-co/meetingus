@@ -159,6 +159,7 @@ const DISCLOSURE = obj<IMeetingConsentWireDisclosure>('disclosure', {
   hash: ['string', false],
   kind: [oneOf(KINDS), false],
   facts: [FACTS, false],
+  textDigest: ['string', true],
 });
 const DISCLOSURE_REF = obj<IMeetingConsentWireDisclosureRef>('disclosureRef', {
   wordingId: ['string', false],
@@ -332,7 +333,12 @@ function checkAll(): string[] {
 }
 
 /** Declared keys no golden carries yet (the server can send them; no golden shows them). */
-const NOT_IN_GOLDENS = ['askBody.locale', 'answerResponse.recordedAs'];
+const NOT_IN_GOLDENS = [
+  // A pending server field (the product's text digest).
+  'disclosure.textDigest',
+  'askBody.locale',
+  'answerResponse.recordedAs',
+];
 
 describe('the consent wire mirror against the backend goldens', () => {
   it('carries the documented bodies', () => {

@@ -769,8 +769,21 @@ the tab is hidden. It exposes `state()` (the component's `state`),
   true or false: the same words), a 429 or no answer, waiting at least
   `Retry-After`, doubling up to 30 s. Meanwhile: "Not saved yet —
   retrying. Recording stays off.", every choice disabled, reads going on.
-  Only a 400 or `destroy()` stops it, so keep the client for the room's
-  life.
+  It stops once stored or replayed, once a view shows it in force (a series
+  no or withdrawal: `no_series` / `withdrawn`; a call one: `no_call`,
+  `series_except_call` or `withdrawn`), or after a 400.
+- **Kept across a reload:** with `pendingKey: {spaceID, meetingID,
+userID}`, a pending "no" or withdrawal is kept in `storage` (default
+  `localStorage`, every call in try/catch) as exactly `{endpoint:
+'room_consent_answer', body, createdAt}`. `start()` resumes retrying the
+  same body with the same "Not saved yet — retrying" notice; an entry older
+  than 24 h (or broken, or dated in the future) is dropped. It is removed
+  when the retries end as above; `destroy()` leaves it for the next client.
+  A yes is never kept or resumed (a kept yes is dropped unsent). As the
+  page hides (`visibilitychange` → hidden) or goes away (`pagehide`), the
+  pending reduction is sent once more through the optional
+  `sendBeaconLike(endpoint, body)` hook (the host's `fetch(…, {keepalive:
+true})` with its auth); its errors are ignored.
 - One press at a time: a second one while `pending` is `busy`.
 
 **What the host injects:** `read`, `ask` and `answer` (its transport for
@@ -778,10 +791,18 @@ the three endpoints, with the location `{product, spaceID, meetingID}`;
 throw `{status, error, held, retryAfter}` for a non-200, `retryAfter` from
 the `Retry-After` header in seconds), `id()` (request ids,
 `[A-Za-z0-9_-]{16,64}`), `name(contactId)` (the asker's display name, or
-undefined), `locale` (the viewer's language), and, if the product gives
-the server text digests, `textDigest({wordingId, locale, version})`
-(without it such a hash cannot be reproduced and the request shows as
-"can't be shown"). Call `remap()` when names arrive later.
+undefined), `locale` (the viewer's language), `pendingKey`, optionally
+`storage` and `sendBeaconLike` (above), and, if the product gives the
+server text digests, `textDigest({wordingId, locale, version})`. Call
+`remap()` when names arrive later.
+
+**Text digest (pending server field):** the server will add an optional
+`textDigest` to the view's disclosures. The client uses
+`view.request.disclosure.textDigest`, then `view.disclosure.textDigest`
+(same locale), then the host's `textDigest` hook; with none, a hash made
+with a digest cannot be reproduced and the request shows as "can't be
+shown". The field is optional in `meeting-consent-wire.ts`, so the current
+goldens (which lack it) still parse.
 
 Not built yet: a per-member consent list and a "group requires recording"
 check at the door.

@@ -40,6 +40,112 @@ import {
   meetingConsentDisclosureRef,
 } from './meeting-consent-wire';
 
+/**
+ * Where a "no" or a withdrawal not stored yet is kept across a reload or
+ * the client's end. Each method may throw: the client treats a throw as
+ * "nothing stored".
+ */
+export interface IMeetingConsentStorage {
+  get(key: string): string | null;
+  set(key: string, value: string): void;
+  remove(key: string): void;
+}
+
+/** `localStorage`, every call wrapped in try/catch (private mode, quota, no window). */
+export function localMeetingConsentStorage(): IMeetingConsentStorage {
+  const ls = (): Storage | undefined => {
+    try {
+      return typeof localStorage === 'undefined' ? undefined : localStorage;
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    get: (key) => {
+      try {
+        return ls()?.getItem(key) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    set: (key, value) => {
+      try {
+        ls()?.setItem(key, value);
+      } catch {
+        // Not kept: the retry still runs while the client lives.
+      }
+    },
+    remove: (key) => {
+      try {
+        ls()?.removeItem(key);
+      } catch {
+        // Nothing to do.
+      }
+    },
+  };
+}
+
+/** Who and where: the key a pending reduction is kept under. */
+export interface IMeetingConsentPendingKey {
+  readonly spaceID: string;
+  readonly meetingID: string;
+  /** The signed-in user (one device may be shared). */
+  readonly userID: string;
+}
+
+/** The endpoint a kept reduction goes to. */
+export type MeetingConsentPendingEndpoint = 'room_consent_answer';
+
+/** What is kept of a reduction not stored yet: the exact body, its endpoint, when it was made. Never a yes. */
+export interface IMeetingConsentPendingReduction {
+  readonly endpoint: MeetingConsentPendingEndpoint;
+  readonly body: IMeetingConsentAnswerRequest;
+  /** Epoch milliseconds. */
+  readonly createdAt: number;
+}
+
+/** A kept reduction older than this is dropped, not resumed. */
+export const MEETING_CONSENT_PENDING_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** The storage key of a pending reduction. */
+export function meetingConsentPendingKey(k: IMeetingConsentPendingKey): string {
+  return `sneat.meeting.consent.pending:${k.spaceID}:${k.meetingID}:${k.userID}`;
+}
+
+/** The page going away (`pagehide`), and a way to hear it. */
+export interface IMeetingConsentPageHide {
+  /** Calls `onHide` on every `pagehide`; returns the unsubscribe. */
+  subscribe(onHide: () => void): () => void;
+}
+
+/** The window's `pagehide`, or none outside a browser. */
+export function windowConsentPageHide(
+  win: Window | undefined = typeof window === 'undefined' ? undefined : window,
+): IMeetingConsentPageHide | undefined {
+  if (!win) return undefined;
+  return {
+    subscribe: (onHide) => {
+      win.addEventListener('pagehide', onHide);
+      return () => win.removeEventListener('pagehide', onHide);
+    },
+  };
+}
+
+const REDUCTIONS: readonly MeetingConsentWireChoice[] = [
+  'no_series',
+  'no_call',
+  'withdraw_series',
+  'withdraw_call',
+];
+
+/** The view's `mine` values in which a reduction is already in force. */
+const IN_FORCE: Record<string, readonly MeetingConsentWireMine[]> = {
+  no_series: ['no_series', 'withdrawn'],
+  withdraw_series: ['no_series', 'withdrawn'],
+  no_call: ['no_call', 'series_except_call', 'withdrawn'],
+  withdraw_call: ['no_call', 'series_except_call', 'withdrawn'],
+};
+
 export interface IMeetingConsentClientOptions {
   /** `room_consent` for the host's location. Throws an `IMeetingConsentTransportError` for a non-200. */
   read(
@@ -97,6 +203,26 @@ export interface IMeetingConsentClientOptions {
   random?: () => number;
   /** WebCrypto's digest (default `crypto.subtle`). */
   subtle?: MeetingConsentDigest;
+  /**
+   * Who and where (the storage key). Without it nothing is kept: a "no"
+   * still being retried is lost with the client.
+   */
+  pendingKey?: IMeetingConsentPendingKey;
+  /** Where a pending reduction is kept (default `localMeetingConsentStorage()`; `null`: nowhere). */
+  storage?: IMeetingConsentStorage | null;
+  /**
+   * Sends a pending reduction once as the page hides or goes away, e.g.
+   * `fetch(url, {method: 'POST', body, keepalive: true})` with the
+   * location and the host's auth. Optional; its errors are ignored.
+   */
+  sendBeaconLike?(
+    endpoint: MeetingConsentPendingEndpoint,
+    body: IMeetingConsentAnswerRequest,
+  ): void;
+  /** `pagehide` (default the window's; `null`: none). */
+  pageHide?: IMeetingConsentPageHide | null;
+  /** The device clock (default `Date.now`): `createdAt` and the 24 h expiry. */
+  now?: () => number;
 }
 
 /**
@@ -241,9 +367,14 @@ function uiDisclosure(
  *     between retries. Only `destroy()` (or a 400) stops it.
  * - `ask(scope)` sends `room_consent_request` with a fresh request id, and
  *   the same id on its retries (no answer or a 503, twice at most).
- * - `destroy()` aborts everything and clears every timer: a "no" still
- *   being retried is then lost on this device (keep the client for the
- *   room's life).
+ * - A "no" or a withdrawal not stored yet is kept (`storage`, under
+ *   `pendingKey`: space, meeting and user): the exact body, its endpoint and
+ *   when it was made, never a yes. `start()` resumes retrying it (notice
+ *   `retrying`) unless it is older than 24 h; it is dropped once stored or
+ *   replayed, once a view shows it in force, or after a 400. As the page
+ *   hides or goes away, it is sent once more through `sendBeaconLike`.
+ * - `destroy()` aborts everything and clears every timer; a kept reduction
+ *   stays kept for the next client.
  */
 export class MeetingConsentClient {
   private readonly viewSig = signal<IMeetingConsentView | undefined>(undefined);
@@ -286,7 +417,17 @@ export class MeetingConsentClient {
   });
 
   private readonly random: () => number;
+  private readonly now: () => number;
   private readonly visibility: IMeetingAgendaVisibility | undefined;
+  private readonly storage: IMeetingConsentStorage | undefined;
+  private readonly pageHide: IMeetingConsentPageHide | undefined;
+  /** The reduction being retried, and what stops its retries once the view shows it in force. */
+  private reduction:
+    | { readonly body: IMeetingConsentAnswerRequest; readonly stop: () => void }
+    | undefined;
+  /** Sent through `sendBeaconLike` since the page last hid. */
+  private beaconSent = false;
+  private unsubscribeHide: (() => void) | undefined;
   private readonly labelSets: readonly IMeetingConsentLabels[];
   private readonly hashes = new Map<string, Promise<string>>();
   private locale: string | undefined;
@@ -306,6 +447,13 @@ export class MeetingConsentClient {
 
   constructor(private readonly o: IMeetingConsentClientOptions) {
     this.random = o.random ?? Math.random;
+    this.now = o.now ?? Date.now;
+    this.storage =
+      o.storage === null
+        ? undefined
+        : (o.storage ?? localMeetingConsentStorage());
+    this.pageHide =
+      o.pageHide === null ? undefined : (o.pageHide ?? windowConsentPageHide());
     this.visibility =
       o.visibility === null
         ? undefined
@@ -314,12 +462,18 @@ export class MeetingConsentClient {
     this.locale = o.locale || undefined;
   }
 
-  /** Starts reading (at once, when visible). */
+  /**
+   * Starts reading (at once, when visible), and resumes retrying a "no" or
+   * a withdrawal kept from before a reload (unless older than 24 h).
+   */
   start(): void {
     if (this.started || this.destroyed) return;
     this.started = true;
     this.unsubscribe = this.visibility?.subscribe(() => this.onVisibility());
+    this.unsubscribeHide = this.pageHide?.subscribe(() => this.onHide());
     if (!this.hidden()) void this.poll();
+    const kept = this.loadPending();
+    if (kept && !this.pendingSig()) void this.resume(kept.body);
   }
 
   /** Reads now, unless a read or a press is on the wire. */
@@ -458,7 +612,110 @@ export class MeetingConsentClient {
     this.readCtl?.abort();
     this.pressCtl?.abort();
     this.unsubscribe?.();
+    this.unsubscribeHide?.();
     this.pendingSig.set(false);
+    // A kept reduction stays kept: the next client resumes it.
+  }
+
+  /** Retries a kept reduction as if just pressed (the same body). */
+  private async resume(
+    body: IMeetingConsentAnswerRequest,
+  ): Promise<MeetingConsentClientOutcome> {
+    this.pendingSig.set(true);
+    this.noticeSig.set('retrying');
+    const ctl = new AbortController();
+    this.pressCtl = ctl;
+    try {
+      return await this.sendNo(body, ctl, true);
+    } finally {
+      if (this.pressCtl === ctl) this.pressCtl = undefined;
+      if (!this.destroyed) {
+        this.pendingSig.set(false);
+        this.schedule(this.cadence());
+      }
+    }
+  }
+
+  private storageKey(): string | undefined {
+    const k = this.o.pendingKey;
+    return this.storage && k ? meetingConsentPendingKey(k) : undefined;
+  }
+
+  /** Keeps a reduction (never a yes) until it is stored. */
+  private savePending(body: IMeetingConsentAnswerRequest): void {
+    const key = this.storageKey();
+    if (!key || !REDUCTIONS.includes(body.choice)) return;
+    const kept: IMeetingConsentPendingReduction = {
+      endpoint: 'room_consent_answer',
+      body,
+      createdAt: this.now(),
+    };
+    try {
+      this.storage?.set(key, JSON.stringify(kept));
+    } catch {
+      // Not kept: the retry still runs while the client lives.
+    }
+  }
+
+  private clearPending(): void {
+    const key = this.storageKey();
+    if (!key) return;
+    try {
+      this.storage?.remove(key);
+    } catch {
+      // Nothing to do.
+    }
+  }
+
+  /** The kept reduction, if any is valid; a yes, a broken or an expired entry is dropped. */
+  private loadPending(): IMeetingConsentPendingReduction | undefined {
+    const key = this.storageKey();
+    if (!key) return undefined;
+    let raw: string | null;
+    try {
+      raw = this.storage?.get(key) ?? null;
+    } catch {
+      return undefined;
+    }
+    if (!raw) return undefined;
+    let kept: IMeetingConsentPendingReduction | undefined;
+    try {
+      kept = JSON.parse(raw) as IMeetingConsentPendingReduction;
+    } catch {
+      kept = undefined;
+    }
+    const age = kept ? this.now() - kept.createdAt : NaN;
+    if (
+      !kept ||
+      kept.endpoint !== 'room_consent_answer' ||
+      !kept.body ||
+      !REDUCTIONS.includes(kept.body.choice) ||
+      !(age >= 0 && age <= MEETING_CONSENT_PENDING_TTL_MS)
+    ) {
+      this.clearPending();
+      return undefined;
+    }
+    return kept;
+  }
+
+  /** Hidden or going away: the pending reduction once more, through the host's keepalive hook. */
+  private onHide(): void {
+    const r = this.reduction;
+    if (this.destroyed || !r || this.beaconSent || !this.o.sendBeaconLike) {
+      return;
+    }
+    this.beaconSent = true;
+    try {
+      this.o.sendBeaconLike('room_consent_answer', r.body);
+    } catch {
+      // The retries go on.
+    }
+  }
+
+  /** The view shows the reduction in force: nothing more to send. */
+  private inForce(body: IMeetingConsentAnswerRequest): boolean {
+    const v = this.viewSig();
+    return !!v && (IN_FORCE[body.choice] ?? []).includes(v.mine);
   }
 
   private async sendYes(
@@ -485,12 +742,36 @@ export class MeetingConsentClient {
     }
   }
 
-  /** A "no" or a withdrawal: the same body until it is stored. */
+  /**
+   * A "no" or a withdrawal: kept (see `pendingKey`) and sent with the same
+   * body until it is stored, or until a view shows it in force.
+   */
   private async sendNo(
     body: IMeetingConsentAnswerRequest,
     ctl: AbortController,
+    resumed = false,
   ): Promise<MeetingConsentClientOutcome> {
+    if (!resumed) this.savePending(body);
+    let inForce = false;
+    const wait = new AbortController();
+    this.reduction = {
+      body,
+      stop: () => {
+        inForce = true;
+        wait.abort();
+      },
+    };
+    this.beaconSent = false;
+    const done = (outcome: MeetingConsentClientOutcome) => {
+      this.reduction = undefined;
+      if (outcome !== 'aborted') this.clearPending();
+      return outcome;
+    };
     for (let attempt = 0; ; attempt++) {
+      if (inForce || (resumed && attempt === 0 && this.inForce(body))) {
+        this.noticeSig.set(undefined);
+        return done('replayed');
+      }
       try {
         const res = await this.wire(
           () => this.o.answer(body, ctl.signal),
@@ -502,23 +783,27 @@ export class MeetingConsentClient {
             ? this.refusalNotice(res.reason)
             : undefined,
         );
-        return res.outcome;
+        return done(res.outcome);
       } catch (e) {
-        if (this.destroyed || ctl.signal.aborted) return 'aborted';
+        if (this.destroyed || ctl.signal.aborted) return done('aborted');
         const err = transportError(e);
         if (err.reason === 'invalid_request') {
           this.errorSig.set(err);
           this.noticeSig.set('not_saved');
-          return 'failed';
+          return done('failed');
         }
         // Not stored (or not known to be): the room may record otherwise.
         this.noticeSig.set('retrying');
         // Reads go on meanwhile (the recording line stays current).
         this.schedule(this.cadence());
         try {
-          await this.sleep(this.retryDelay(e, attempt), ctl.signal);
+          await this.sleep(
+            this.retryDelay(e, attempt),
+            ctl.signal,
+            wait.signal,
+          );
         } catch {
-          return 'aborted';
+          if (!inForce) return done('aborted');
         }
       }
     }
@@ -564,8 +849,13 @@ export class MeetingConsentClient {
 
   private onVisibility(): void {
     if (this.destroyed) return;
-    if (this.hidden()) clearTimeout(this.timer);
-    else void this.poll();
+    if (this.hidden()) {
+      clearTimeout(this.timer);
+      this.onHide();
+    } else {
+      this.beaconSent = false;
+      void this.poll();
+    }
   }
 
   private schedule(delay: number): void {
@@ -660,6 +950,8 @@ export class MeetingConsentClient {
       const cur = this.viewSig();
       if (cur && body.etag && cur.etag === body.etag) return false;
       this.viewSig.set(body);
+      const r = this.reduction;
+      if (r && this.inForce(r.body)) r.stop();
       await this.map(body);
       return false;
     }
@@ -750,11 +1042,17 @@ export class MeetingConsentClient {
       return false;
     }
     try {
-      const textDigest = this.o.textDigest?.({
-        wordingId: d.wordingId,
-        locale: d.locale,
-        version: d.version,
-      });
+      // The server's own (a pending server field), else the host's.
+      const textDigest =
+        d.textDigest ??
+        (v.disclosure?.locale === d.locale
+          ? v.disclosure.textDigest
+          : undefined) ??
+        this.o.textDigest?.({
+          wordingId: d.wordingId,
+          locale: d.locale,
+          version: d.version,
+        });
       const input = {
         wordingId: d.wordingId,
         locale: d.locale,
@@ -776,17 +1074,22 @@ export class MeetingConsentClient {
     }
   }
 
-  private sleep(ms: number, abort: AbortSignal): Promise<void> {
+  /** Waits `ms`; rejects as soon as any of `aborts` aborts. */
+  private sleep(ms: number, ...aborts: AbortSignal[]): Promise<void> {
     return new Promise((resolve, reject) => {
+      const off = () =>
+        aborts.forEach((a) => a.removeEventListener('abort', stop));
       const t = setTimeout(() => {
-        abort.removeEventListener('abort', stop);
+        off();
         resolve();
       }, ms);
       const stop = () => {
         clearTimeout(t);
+        off();
         reject(new Error('aborted'));
       };
-      abort.addEventListener('abort', stop, { once: true });
+      if (aborts.some((a) => a.aborted)) return stop();
+      aborts.forEach((a) => a.addEventListener('abort', stop, { once: true }));
     });
   }
 }

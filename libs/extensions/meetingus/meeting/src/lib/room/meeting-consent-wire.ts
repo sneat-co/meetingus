@@ -49,6 +49,12 @@ export interface IMeetingConsentWireDisclosure {
   readonly hash: string;
   readonly kind: MeetingConsentKind;
   readonly facts: MeetingConsentWireFacts;
+  /**
+   * PENDING SERVER FIELD (not in the goldens yet): the product's digest of
+   * the wording text in this locale, when the hash covers one. The client
+   * uses it to reproduce the hash.
+   */
+  readonly textDigest?: string;
 }
 
 /**

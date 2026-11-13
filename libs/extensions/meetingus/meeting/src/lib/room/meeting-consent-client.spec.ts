@@ -15,6 +15,11 @@ import {
 } from './meeting-consent';
 import {
   IMeetingConsentClientOptions,
+  IMeetingConsentPageHide,
+  IMeetingConsentStorage,
+  MEETING_CONSENT_PENDING_TTL_MS,
+  localMeetingConsentStorage,
+  meetingConsentPendingKey,
   MeetingConsentClient,
   meetingConsentWireChoice,
 } from './meeting-consent-client';
@@ -28,6 +33,7 @@ import {
   IMeetingConsentView,
   MeetingConsentReadResponse,
   MeetingConsentWireMine,
+  meetingConsentDisclosureHash,
 } from './meeting-consent-wire';
 
 /** A promise the test resolves or rejects by hand. */
@@ -796,5 +802,389 @@ describe('MeetingConsentClient', () => {
       expect(new Set(texts).size).toBe(notices.length);
       for (const t of texts) expect(t.trim()).not.toBe('');
     }
+  });
+
+  describe('a "no" kept across a reload', () => {
+    const KEY = { spaceID: 'space1', meetingID: 'sess1', userID: 'u1' };
+    const STORE_KEY = 'sneat.meeting.consent.pending:space1:sess1:u1';
+    const T0 = Date.parse('2026-11-13T10:00:00Z');
+
+    class MemoryStorage implements IMeetingConsentStorage {
+      readonly items = new Map<string, string>();
+      sets = 0;
+      get(k: string) {
+        return this.items.get(k) ?? null;
+      }
+      set(k: string, v: string) {
+        this.sets++;
+        this.items.set(k, v);
+      }
+      remove(k: string) {
+        this.items.delete(k);
+      }
+    }
+    class FakePageHide implements IMeetingConsentPageHide {
+      private cb?: () => void;
+      subscribe(cb: () => void) {
+        this.cb = cb;
+        return () => (this.cb = undefined);
+      }
+      fire() {
+        this.cb?.();
+      }
+    }
+
+    let storage: MemoryStorage;
+    let hide: FakePageHide;
+    let beacons: [string, IMeetingConsentAnswerRequest][];
+    const keeping = (over: Partial<IMeetingConsentClientOptions> = {}) =>
+      make({
+        pendingKey: KEY,
+        storage,
+        pageHide: hide,
+        now: () => Date.now(),
+        sendBeaconLike: (endpoint, b) => beacons.push([endpoint, b]),
+        ...over,
+      });
+    const kept = () => {
+      const raw = storage.items.get(STORE_KEY);
+      return raw ? JSON.parse(raw) : undefined;
+    };
+    const noBody = (): IMeetingConsentAnswerRequest => ({
+      requestId: 'd8ee1041613510e578e9747194731be2',
+      choice: 'no_series',
+      basedOnSeq: 0,
+      disclosure: {
+        wordingId: 'cm-recording-consent-v1-draft',
+        locale: 'en',
+        version: 1,
+        hash: '8b4c06a71b7b3a4bf6eba172ca63126050bf869073a047812b47adabbafa1c71',
+        kind: 'group',
+      },
+      occurrence: {
+        id: 'sess1',
+        revision: 'rev1',
+        start: '2027-01-15T09:00:00.000000Z',
+      },
+    });
+    const keep = (over: object = {}) =>
+      storage.items.set(
+        STORE_KEY,
+        JSON.stringify({
+          endpoint: 'room_consent_answer',
+          body: noBody(),
+          createdAt: Date.now() - 60_000,
+          ...over,
+        }),
+      );
+
+    beforeEach(() => {
+      vi.setSystemTime(T0);
+      storage = new MemoryStorage();
+      hide = new FakePageHide();
+      beacons = [];
+      client.destroy();
+      client = keeping();
+    });
+
+    it('keeps the exact body, its endpoint and when, under space, meeting and user; dropped once stored', async () => {
+      expect(meetingConsentPendingKey(KEY)).toBe(STORE_KEY);
+      await startWith(view('open'));
+      const done = client.answer(press('no'));
+      expect(kept()).toEqual({
+        endpoint: 'room_consent_answer',
+        body: answers[0].req,
+        createdAt: T0,
+      });
+      expect(Object.keys(kept())).toEqual(['endpoint', 'body', 'createdAt']);
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      expect(kept()?.body).toEqual(answers[0].req);
+      await vi.advanceTimersByTimeAsync(2000);
+      answers[1].answer.resolve({
+        outcome: 'recorded',
+        view: { ...view('open'), mine: 'no_series', basedOnSeq: 1, etag: 'n' },
+      });
+      expect(await done).toBe('recorded');
+      expect(kept()).toBeUndefined();
+    });
+
+    it('never keeps a yes, sent or failed', async () => {
+      await startWith(view('open'));
+      const done = client.answer(press('series'));
+      answers[0].answer.reject(notPersisted(true));
+      expect(await done).toBe('failed');
+      expect(storage.sets).toBe(0);
+      expect(kept()).toBeUndefined();
+    });
+
+    it('a kept yes is never resumed: dropped, nothing sent', async () => {
+      keep({ body: { ...noBody(), choice: 'yes_series' } });
+      await startWith(view('open'));
+      expect(answers.length).toBe(0);
+      expect(kept()).toBeUndefined();
+      expect(client.notice()).toBeUndefined();
+    });
+
+    it('resumes on start: the same body, "Not saved yet — retrying", until stored', async () => {
+      keep();
+      client.start();
+      expect(client.notice()).toBe('retrying');
+      expect(client.pending()).toBe(true);
+      expect(answers[0].req).toEqual(noBody());
+      reads[0].answer.resolve(view('open'));
+      await flush();
+      answers[0].answer.reject(notPersisted(true));
+      await flush();
+      expect(client.notice()).toBe('retrying');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(answers[1].req).toEqual(noBody());
+      answers[1].answer.resolve({
+        outcome: 'replayed',
+        view: { ...view('open'), mine: 'answer_needed', etag: 'r' },
+      });
+      await flush();
+      expect(kept()).toBeUndefined();
+      expect(client.notice()).toBeUndefined();
+      expect(client.pending()).toBe(false);
+    });
+
+    it('an entry older than 24 h is dropped, not resumed; one from the future too', async () => {
+      keep({ createdAt: T0 - MEETING_CONSENT_PENDING_TTL_MS - 1 });
+      client.start();
+      expect(answers.length).toBe(0);
+      expect(kept()).toBeUndefined();
+      client.destroy();
+      keep({ createdAt: T0 - MEETING_CONSENT_PENDING_TTL_MS });
+      client = keeping();
+      client.start();
+      expect(answers.length).toBe(1);
+      client.destroy();
+      keep({ createdAt: T0 + 60_000 });
+      client = keeping();
+      client.start();
+      expect(answers.length).toBe(1);
+      expect(kept()).toBeUndefined();
+    });
+
+    it('a broken entry or another endpoint is dropped', async () => {
+      storage.items.set(STORE_KEY, '{not json');
+      client.start();
+      expect(kept()).toBeUndefined();
+      client.destroy();
+      keep({ endpoint: 'room_consent_request' });
+      client = keeping();
+      client.start();
+      expect(kept()).toBeUndefined();
+      expect(answers.length).toBe(0);
+    });
+
+    it('the view already shows the reduction in force: the retries stop and the entry goes', async () => {
+      keep();
+      client.start();
+      answers[0].answer.reject(notPersisted(true));
+      await flush();
+      expect(client.notice()).toBe('retrying');
+      reads[0].answer.resolve({
+        ...view('open'),
+        mine: 'no_series',
+        basedOnSeq: 1,
+        etag: 'held',
+      });
+      await flush();
+      expect(kept()).toBeUndefined();
+      expect(client.notice()).toBeUndefined();
+      expect(client.pending()).toBe(false);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(answers.length).toBe(1);
+    });
+
+    it('a view with another state does not stop the retries', async () => {
+      keep({ body: { ...noBody(), choice: 'withdraw_call' } });
+      client.start();
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      // A series no is not this call's withdrawal.
+      reads[0].answer.resolve({
+        ...view('open'),
+        mine: 'no_series',
+        etag: 'x',
+      });
+      await flush();
+      expect(kept()).toBeDefined();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(answers.length).toBe(2);
+      // series_except_call is it.
+      answers[1].answer.reject(notPersisted(false));
+      await flush();
+      client.refresh();
+      reads[1].answer.resolve({
+        ...view('open'),
+        mine: 'series_except_call',
+        etag: 'y',
+      });
+      await flush();
+      expect(kept()).toBeUndefined();
+    });
+
+    it('destroy() keeps the entry for the next client', async () => {
+      await startWith(view('open'));
+      void client.answer(press('no'));
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      client.destroy();
+      expect(kept()?.body.choice).toBe('no_series');
+      client = keeping();
+      client.start();
+      expect(answers[1].req).toEqual(answers[0].req);
+      expect(client.notice()).toBe('retrying');
+    });
+
+    it('a 400 drops the entry', async () => {
+      keep();
+      client.start();
+      answers[0].answer.reject(err(400, { error: 'invalid_request' }));
+      await flush();
+      expect(kept()).toBeUndefined();
+      expect(client.notice()).toBe('not_saved');
+    });
+
+    it('storage that throws: nothing kept, the retries still run, nothing breaks', async () => {
+      const boom = () => {
+        throw new Error('quota');
+      };
+      client.destroy();
+      client = keeping({ storage: { get: boom, set: boom, remove: boom } });
+      await startWith(view('open'));
+      const done = client.answer(press('no'));
+      answers[0].answer.reject(notPersisted(true));
+      await flush();
+      expect(client.notice()).toBe('retrying');
+      await vi.advanceTimersByTimeAsync(2000);
+      answers[1].answer.resolve({
+        outcome: 'recorded',
+        view: { ...view('open'), mine: 'no_series', etag: 'n' },
+      });
+      expect(await done).toBe('recorded');
+    });
+
+    it('the default storage wraps localStorage in try/catch', () => {
+      const s = localMeetingConsentStorage();
+      s.set('k', 'v');
+      expect(s.get('k')).toBe('v');
+      s.remove('k');
+      expect(s.get('k')).toBeNull();
+      const boom = () => {
+        throw new Error('denied');
+      };
+      vi.stubGlobal('localStorage', {
+        getItem: boom,
+        setItem: boom,
+        removeItem: boom,
+      });
+      try {
+        expect(() => s.set('k', 'v')).not.toThrow();
+        expect(s.get('k')).toBeNull();
+        expect(() => s.remove('k')).not.toThrow();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('without a pendingKey nothing is kept', async () => {
+      client.destroy();
+      client = keeping({ pendingKey: undefined });
+      await startWith(view('open'));
+      void client.answer(press('no'));
+      expect(storage.sets).toBe(0);
+    });
+
+    it('as the page hides or goes away, the pending reduction is sent once through sendBeaconLike', async () => {
+      await startWith(view('open'));
+      vis.set(true);
+      hide.fire();
+      expect(beacons).toEqual([]);
+      vis.set(false);
+      await flush();
+      void client.answer(press('no'));
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      vis.set(true);
+      hide.fire();
+      expect(beacons).toEqual([['room_consent_answer', answers[0].req]]);
+      vis.set(false);
+      await flush();
+      hide.fire();
+      expect(beacons.length).toBe(2);
+      // A hook that throws changes nothing.
+      client.destroy();
+      keep();
+      client = keeping({
+        sendBeaconLike: () => {
+          throw new Error('blocked');
+        },
+      });
+      client.start();
+      expect(() => hide.fire()).not.toThrow();
+      expect(client.notice()).toBe('retrying');
+    });
+  });
+
+  describe('the text digest', () => {
+    const DIGEST = 'cd'.repeat(32);
+    /** The open view as the server would send it with a text digest. */
+    const withDigest = async (where: 'request' | 'view') => {
+      const v = view('open');
+      const d = v.request?.disclosure;
+      if (!d || !v.request || !v.disclosure) throw new Error('no disclosure');
+      const hash = await meetingConsentDisclosureHash(
+        { ...d, textDigest: DIGEST },
+        subtle,
+      );
+      return {
+        ...v,
+        disclosure: {
+          ...v.disclosure,
+          hash,
+          ...(where === 'view' ? { textDigest: DIGEST } : {}),
+        },
+        request: {
+          ...v.request,
+          disclosure: {
+            ...d,
+            hash,
+            ...(where === 'request' ? { textDigest: DIGEST } : {}),
+          },
+        },
+      } as IMeetingConsentView;
+    };
+
+    it('uses the request disclosure’s textDigest (a pending server field)', async () => {
+      await startWith(await withDigest('request'));
+      expect(client.state()?.request?.unverified).toBeUndefined();
+    });
+
+    it('falls back to the view disclosure’s, then to the host’s hook', async () => {
+      await startWith(await withDigest('view'));
+      expect(client.state()?.request?.unverified).toBeUndefined();
+      client.destroy();
+      reads = [];
+      client = make({ textDigest: () => DIGEST });
+      const v = await withDigest('view');
+      await startWith({
+        ...v,
+        disclosure: v.disclosure && { ...v.disclosure, textDigest: undefined },
+      });
+      expect(client.state()?.request?.unverified).toBeUndefined();
+    });
+
+    it('without any digest such a hash is not reproduced: unverified', async () => {
+      const v = await withDigest('view');
+      await startWith({
+        ...v,
+        disclosure: v.disclosure && { ...v.disclosure, textDigest: undefined },
+      });
+      expect(client.state()?.request?.unverified).toBe(true);
+    });
   });
 });
