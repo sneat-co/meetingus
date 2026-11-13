@@ -51,6 +51,7 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       [startCameraOn]="startCameraOn()"
       [allowAudioOnly]="allowAudioOnly()"
       [roster]="roster()"
+      [fillScreen]="fill()"
       [showBack]="showBack()"
       [entryTimeoutMs]="timeoutMs()"
       [labels]="labels()"
@@ -86,6 +87,7 @@ class HostComponent {
   readonly allowAudioOnly = signal(true);
   readonly showBack = signal(true);
   readonly roster = signal<'auto' | 'always' | 'never'>('auto');
+  readonly fill = signal(false);
   readonly timeoutMs = signal(20000);
   readonly labels = signal<IMeetingRoomLabels>(MEETING_ROOM_LABELS_EN);
   readonly agenda = signal('Opening');
@@ -227,6 +229,9 @@ describe('MeetingRoomComponent', () => {
         roomRef: 'room-1',
         startCameraOn: true,
         credential: '[redacted]',
+        // The room's word for your own tile: an adapter that draws names
+        // never makes initials of it.
+        selfLabel: 'You',
       });
       expect(el.innerHTML).not.toContain(SECRET);
       expect(JSON.stringify(adapter.joinRequests)).not.toContain(SECRET);
@@ -884,6 +889,19 @@ describe('MeetingRoomComponent', () => {
     });
   });
 
+  describe('fill the screen', () => {
+    it('is off unless the host asks: a room in a sidebar or a modal keeps its container height', () => {
+      const room = q('sneat-meeting-room') as HTMLElement;
+      expect(room.hasAttribute('data-fill')).toBe(false);
+      host.fill.set(true);
+      fixture.detectChanges();
+      expect(room.getAttribute('data-fill')).toBe('');
+      host.fill.set(false);
+      fixture.detectChanges();
+      expect(room.hasAttribute('data-fill')).toBe(false);
+    });
+  });
+
   describe('people', () => {
     it('shows everyone in one strip with the speaker and pin marked', async () => {
       adapter.remoteParticipants = [
@@ -914,6 +932,21 @@ describe('MeetingRoomComponent', () => {
       (all('sneat-meeting-room-people button')[1] as HTMLElement).click();
       fixture.detectChanges();
       expect(adapter.focusedAlias).toBeUndefined();
+    });
+
+    it('shows your initials from your name, and no badge when the host\'s only name for you is "You"', async () => {
+      adapter.localDisplayName = 'Sam Hughes';
+      await enter();
+      const mine = () =>
+        q('sneat-meeting-room-people li:first-child button') as HTMLElement;
+      expect(mine().querySelector('.initials')?.textContent).toBe('SH');
+      expect(mine().querySelector('.name')?.textContent).toBe('You');
+      adapter.setParticipants([
+        { ...adapter.participants()[0], displayName: 'You' },
+      ]);
+      fixture.detectChanges();
+      expect(mine().querySelector('.initials')).toBeNull();
+      expect(mine().querySelector('.name')?.textContent).toBe('You');
     });
 
     it('drops the pin when that person leaves', async () => {

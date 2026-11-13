@@ -1,4 +1,5 @@
 import {
+  booleanAttribute,
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
@@ -277,6 +278,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
     '[attr.lang]': 'text().lang',
     '[style.--smr-auto-offset]': "autoOffset() + 'px'",
     '[attr.data-cut-off]': "cutOffShown() ? '' : null",
+    '[attr.data-fill]': "fillScreen() ? '' : null",
   },
   template: `
     <svg class="sprite" aria-hidden="true" focusable="false">
@@ -581,7 +583,10 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
       </div>
     </div>
   `,
-  styleUrl: './meeting-room.component.scss',
+  styleUrls: [
+    './meeting-room.component.scss',
+    './meeting-room-viewport.component.scss',
+  ],
 })
 export class MeetingRoomComponent {
   private readonly factory = inject(MEETING_MEDIA_ADAPTER_FACTORY, {
@@ -643,6 +648,13 @@ export class MeetingRoomComponent {
   readonly allowAudioOnly = input(true);
   /** `auto`: the list of people is hidden when the provider writes names on tiles. */
   readonly roster = input<'auto' | 'always' | 'never'>('auto');
+  /**
+   * The host gives the room the whole screen (a session page, not a sidebar,
+   * a modal or a card in a longer page): on phones the call then fills the
+   * screen's height and the controls sit where a thumb reaches. Off by
+   * default, so a room in a narrow column keeps a bounded stage.
+   */
+  readonly fillScreen = input(false, { transform: booleanAttribute });
   /** Offer "Back to session" in the failed, refused and left states. */
   readonly showBack = input(true);
   readonly startCameraOn = input(true);
@@ -2123,6 +2135,7 @@ export class MeetingRoomComponent {
             ...(issuedAt === undefined ? {} : { credentialIssuedAt: issuedAt }),
             startCameraOn: cameraOn,
             startMicOn: micOn,
+            selfLabel: this.labels().you,
             container: this.media().nativeElement,
           });
         } catch {

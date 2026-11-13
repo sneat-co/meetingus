@@ -5,6 +5,7 @@
 // `@sneat/ext-meeting/testing`.
 export * from './meeting-media-adapter';
 export * from './meeting-room-view';
+export * from './meeting-initials';
 export * from './meeting-room.component';
 export * from './meeting-agenda-timeline';
 export * from './meeting-agenda-labels';
@@ -12,6 +13,8 @@ export * from './meeting-agenda-client';
 export * from './meeting-agenda.component';
 export { agendaVoteAnnouncement } from './meeting-agenda-vote.component';
 export * from './meeting-consent';
+export * from './meeting-consent-wire';
+export * from './meeting-consent-client';
 export * from './meeting-consent.component';
 export * from './meeting-recording-status.component';
 export * from './meeting-entry-flow';

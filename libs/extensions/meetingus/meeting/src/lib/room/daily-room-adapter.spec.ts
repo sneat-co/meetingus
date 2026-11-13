@@ -705,6 +705,65 @@ describe('DailyRoomAdapter', () => {
       ]);
     });
 
+    it("draws your own tile's initials from your name, never from the room's word for you", async () => {
+      const placeholder = () =>
+        (
+          container.querySelector('.sneat-daily-tile[data-local="true"]')
+            ?.firstElementChild as HTMLElement
+        ).textContent;
+      const named = make({
+        participantName: (p) => (p.isLocal ? 'Sam Hughes' : p.providerName),
+      });
+      await joined(named, { selfLabel: 'You' });
+      expect(placeholder()).toBe('SH');
+      await named.leave();
+      named.destroy();
+      container.replaceChildren();
+      const unnamed = make({
+        participantName: (p) => p.providerName || (p.isLocal ? 'You' : ''),
+      });
+      await joined(unnamed, { selfLabel: 'You' });
+      expect(placeholder()).toBe('');
+    });
+
+    it('draws initials with the same rule as the people strip, whole characters only, and says on your caption that it is you', async () => {
+      daily.waiting = [
+        { session_id: 'r1', user_id: 'r1', user_name: 'Mary Ann Smith' },
+        { session_id: 'r2', user_id: 'r2', user_name: '𠮷野 家' },
+      ];
+      const a = make({
+        participantName: (p) => (p.isLocal ? '😀 Sam' : p.providerName),
+      });
+      await joined(a, { selfLabel: 'Вы' });
+      const tiles = Array.from(
+        container.querySelectorAll<HTMLElement>('.sneat-daily-tile'),
+      );
+      const parts = tiles.map((t) => {
+        const [placeholder, , cap] = Array.from(t.children) as HTMLElement[];
+        return [placeholder.textContent, cap.textContent];
+      });
+      expect(parts).toEqual([
+        ['😀S', '😀 Sam (Вы)'],
+        ['MS', 'Mary Ann Smith'],
+        ['𠮷家', '𠮷野 家'],
+      ]);
+    });
+
+    it('captions your own tile with the room word for you when it has no other name', async () => {
+      const a = make({
+        participantName: (p) => p.providerName || (p.isLocal ? 'You' : ''),
+      });
+      await joined(a, { selfLabel: 'Вы' });
+      const mine = container.querySelector(
+        '.sneat-daily-tile[data-local="true"]',
+      ) as HTMLElement;
+      const [placeholder, , cap] = Array.from(mine.children) as HTMLElement[];
+      // A host that hard-codes the English "You" in a Russian room: no "Y".
+      expect(placeholder.textContent).toBe('');
+      expect(cap.textContent).toBe('Вы');
+      expect(cap.hidden).toBe(false);
+    });
+
     it('draws our own tiles: one per connection, live video (yours mirrored), remote voices, names', async () => {
       daily.waiting = [
         { session_id: 'r1', user_id: 'r1', user_name: 'Remote one' },

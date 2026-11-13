@@ -1,3 +1,4 @@
+import { initialsOf, ownInitials } from './meeting-initials';
 import {
   IMeetingFailure,
   IMeetingMediaParticipant,
@@ -892,6 +893,10 @@ export interface IMeetingTile {
   alias: string;
   /** What is shown: "You" for the local tile. */
   name: string;
+  /**
+   * From the person's own name; for you, from yours when the host gave one
+   * (never from "You"), else empty.
+   */
   initials: string;
   isLocal: boolean;
   audioOn: boolean;
@@ -915,7 +920,9 @@ export function meetingPeople(input: {
     return {
       alias: p.alias,
       name,
-      initials: initialsOf(p.displayName),
+      initials: p.isLocal
+        ? ownInitials(p.displayName, l.you)
+        : initialsOf(p.displayName),
       isLocal: p.isLocal,
       audioOn: p.audioOn,
       videoOn: p.videoOn,
@@ -930,12 +937,4 @@ export function meetingPeople(input: {
       }),
     };
   });
-}
-
-function initialsOf(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return '?';
-  const first = Array.from(words[0])[0];
-  const last = words.length > 1 ? Array.from(words[words.length - 1])[0] : '';
-  return (first + last).toUpperCase();
 }

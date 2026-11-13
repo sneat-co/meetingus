@@ -288,6 +288,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     let s: ISession;
     try {
       s = kept ?? (await this.open(request.container.ownerDocument));
+      s.stage.selfLabel = request.selfLabel;
     } catch (e) {
       if (this.destroyed) throw new Error('adapter destroyed', { cause: e });
       return this.settle(gen, { status: 'failed', ...this.failureOf(e) });
