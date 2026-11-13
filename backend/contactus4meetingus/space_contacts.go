@@ -1,11 +1,13 @@
-// Package flowcontactus defines Flow's narrow dependency on Contactus.
+// Package contactus4meetingus defines meetings' narrow dependency on Contactus
+// (formerly sneat-work's flowcontactus).
 //
-// Flow owns meetings, scrums and retrospectives. It needs a space's contact
-// briefs to materialise a meeting roster, but it must not depend on Contactus'
-// implementation module. The Contactus contract owns the brief types and the
-// extension ID; this package owns the minimal persistence projection Flow reads
-// from the stable spaces/{spaceID}/ext/contactus record.
-package flowcontactus
+// Meetings, and the meeting-type extensions built on them (scrums,
+// retrospectives), need a space's contact briefs to materialise a meeting
+// roster, but must not depend on Contactus' implementation module. The
+// Contactus contract owns the brief types and the extension ID; this package
+// owns the minimal persistence projection read from the stable
+// spaces/{spaceID}/ext/contactus record.
+package contactus4meetingus
 
 import (
 	"context"

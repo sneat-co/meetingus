@@ -6,17 +6,17 @@ import (
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
+	"github.com/sneat-co/meetingus/backend/contactus4meetingus"
+	"github.com/sneat-co/meetingus/backend/dbo4meetingus"
 	"github.com/sneat-co/sneat-core-modules/spaceus/dbo4spaceus"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/dbo4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/flowcontactus"
 	"github.com/strongo/validation"
 )
 
 // WorkerParams parameters
 type WorkerParams struct {
-	*flowcontactus.SpaceWorkerParams
+	*contactus4meetingus.SpaceWorkerParams
 	Meeting WorkerMeeting
 }
 
@@ -80,7 +80,7 @@ func RunMeetingWorker(ctx context.Context, userCtx facade.UserContext, request R
 
 // GetMeetingAndSpace retrieve meeting and space records
 var GetMeetingAndSpace = func(ctx context.Context, tx dal.ReadwriteTransaction, userCtx facade.UserContext, spaceID coretypes.SpaceID, meetingID string, recordFactory RecordFactory) (params WorkerParams, err error) {
-	params.SpaceWorkerParams = flowcontactus.NewSpaceWorkerParams(userCtx, spaceID)
+	params.SpaceWorkerParams = contactus4meetingus.NewSpaceWorkerParams(userCtx, spaceID)
 	// Create space parameter
 	// Create meeting parameter
 	meetingKey := dbo4meetingus.NewMeetingKey(spaceID, recordFactory.ExtensionID(), meetingID)
@@ -127,7 +127,7 @@ var GetMeetingAndSpace = func(ctx context.Context, tx dal.ReadwriteTransaction, 
 	if !params.Meeting.Record.Exists() {
 		meeting := params.Meeting.Data()
 		team := params.Space.Data
-		contactusSpace := flowcontactus.NewSpaceEntry(params.Space.ID)
+		contactusSpace := contactus4meetingus.NewSpaceEntry(params.Space.ID)
 		if err := tx.Get(ctx, contactusSpace.Record); err != nil {
 			return params, fmt.Errorf("failed to get contactus team record: %w", err)
 		}
