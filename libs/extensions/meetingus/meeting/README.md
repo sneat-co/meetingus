@@ -330,18 +330,19 @@ seconds.
 A meeting can require cameras on. Two inputs, both new; with neither set
 the room behaves exactly as before:
 
-| Input           | Meaning                                                                                             |
-| --------------- | --------------------------------------------------------------------------------------------------- |
-| `videoRequired` | `true`: the meeting requires video. Default `false` (no host passes it yet).                        |
-| `callKind`      | `'group'` (default) or `'one-to-one'`: the kind the host marks, never the number of people present. |
+| Input           | Meaning                                                                                                                                                                                                                        |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `videoRequired` | `true`: the meeting requires video. Default `false` (no host passes it yet).                                                                                                                                                   |
+| `callKind`      | `'group'` or `'one-to-one'`: the kind the host marks, never the number of people present. No default: a call of unknown kind gets the one-to-one (non-cutting) behaviour, with a dev-mode warning when `videoRequired` is set. |
 
 The input is what the screens before entry show; the server's admission
 decision is the call's value: give it as `IMeetingRoomEntry.videoRequired`
 from `requestEntry` and it wins for that call (and for every later entry
 that carries none). In a group call where the admission says `true` and the
 page said otherwise, the room does not join: it shows the joining notice
-with Join, and joins (with a fresh entry) only on that press. A one-to-one
-call never waits. Admission `false` where the page said `true`: the call
+with Join, and joins only on that press, with the entry it was admitted
+with (held in a plain field until then, never a signal); a fresh entry is
+asked for only if that one expired meanwhile. A one-to-one call never waits. Admission `false` where the page said `true`: the call
 runs as with the option off. It applies to everyone, the host included.
 
 **Group call, before entry.** The invitation says "This group meets with
@@ -373,7 +374,11 @@ to come back.", **Turn camera on**, Settings (always, device pickers only),
 Exit, the host's `[roomClock]` content, the recording badge and the
 `roomConsent` slot; after a permission or device loss also the device hint.
 No Mute, no Stop video, no people, no status line, no `statusNote`, and the
-side content (the agenda) is hidden (kept mounted). The reconnecting
+side content (the agenda) is hidden (kept mounted); the live region does
+not speak `statusNote`, and an entry that starts cut off shows no names
+while it joins. A microphone or camera that comes on by another route
+while cut off (a device picked in Settings, the provider) is switched off
+again. The reconnecting
 overlay shows no Mute or camera button; Turn camera on comes back with the
 call. Every later entry of the room (an automatic rejoin included) starts
 cut off and muted.
@@ -385,7 +390,10 @@ refusal (`cameraProblem`) or no picture within
 camera." with the join screen's help, switches the camera off again (a late
 start sends nothing), and the person may press again. Back, others play
 again at once and the microphone stays off: "You're in. Your microphone is
-off — unmute when you're ready." shows until Unmute.
+off — unmute when you're ready." shows right after, for
+`MEETING_BACK_IN_CALL_MS` (8 s) or until Unmute. In a one-to-one call the
+ordinary Start video also clears the notice once the camera is sending,
+after a refused Turn camera on too.
 
 **One-to-one.** Nobody is cut off; the join screen is today's ("Join without
 camera", `allowAudioOnly`), the microphone is untouched. In the call a
@@ -397,10 +405,15 @@ camera on (failing as above). It goes once the camera is sending.
 Host slot: put the call clock in `[roomClock]` (shown under the stage, also
 while cut off); everything else projected stays as before.
 
-Adapter: `setReceiving(on)` (no remote audio or video played or drawn while
-`false`, the call connected, kept across joins), `cameraSending` (pictures
+Adapter: `setReceiving(on)` (while `false` no remote audio or video is
+received, played or drawn, the call connected, kept across joins; Daily
+unsubscribes every remote track, and anyone who joins later, with
+`updateParticipants({'*': {setSubscribedTracks: false}})` and
+`setSubscribeToTracksAutomatically(false)`, and subscribes again on `true`), `cameraSending` (pictures
 are going out; left out, `cameraOn` counts as sending) and `cameraProblem`
-(why the camera stopped or would not start, cleared by `setCameraOn(true)`)
+(why the camera stopped or would not start, cleared by `setCameraOn(true)`;
+Daily waits for its definitive answer, a camera-error or a live track,
+and does not read a camera still being re-acquired as blocked)
 are optional members; a room with `videoRequired` needs an adapter with
 `setReceiving` and without `drawsOwnControls` (a provider's own controls
 could unmute a cut-off device). `DailyRoomAdapter` and
@@ -412,7 +425,9 @@ Labels: `videoRequiredLine`, `videoRequiredBlocked`, `videoRequiredNoCamera`,
 `videoRequiredNotStarted`, `videoRequiredCameraOff`, `joinAnyway`,
 `joinAnywayNote`, `cutOffMessage`, `turnCameraOn`, `startingCamera`,
 `cameraStartFailed`, `backInCall`, `oneToOneCameraOff(name)` and
-`otherPerson`, optional (English when left out).
+`otherPerson`, optional. The library ships these words in English only
+(there are no German or Russian sets for them): a set in another language
+that leaves them out shows them in English, so give your own words.
 
 Not in this slice: the one-minute join without camera, the request to stay,
 approvals and removal, and any attendance effect (a cut-off device's

@@ -9,6 +9,7 @@ import {
 import { IMeetingRecording, MEETING_ROOM_LABELS_EN } from './meeting-room-view';
 import {
   IMeetingRoomEntry,
+  MEETING_BACK_IN_CALL_MS,
   MEETING_CAMERA_ALLOWANCE_MS,
   MEETING_CAMERA_START_TIMEOUT_MS,
   MeetingCallKind,
@@ -39,6 +40,7 @@ const BACK = "You're in. Your microphone is off — unmute when you're ready.";
         [presentNames]="presentNames()"
         [videoRequired]="videoRequired()"
         [callKind]="callKind()"
+        [statusNote]="statusNote()"
         [allowAudioOnly]="allowAudioOnly()"
         [startCameraOn]="d === 'phone' ? false : startCameraOn()"
         [recording]="recording()"
@@ -56,7 +58,8 @@ class HostComponent {
   readonly labels = L;
   readonly presentNames = signal<string[] | undefined>(undefined);
   readonly videoRequired = signal(true);
-  readonly callKind = signal<MeetingCallKind>('group');
+  readonly callKind = signal<MeetingCallKind | undefined>('group');
+  readonly statusNote = signal<string | undefined>(undefined);
   readonly allowAudioOnly = signal(false);
   readonly startCameraOn = signal(true);
   readonly recording = signal<IMeetingRecording | undefined>(undefined);
@@ -320,10 +323,37 @@ describe('MeetingRoomComponent: video required', () => {
       expect(text('[data-testid="video-required-line"]')).toBe(LINE);
       expect(buttons()[0]).toBe('Join');
       await press('entry');
-      expect(host.entryCalls).toBe(2);
+      // The admitted entry is used as it is: no second admission.
+      expect(host.entryCalls).toBe(1);
       expect(adapter.joinRequests.length).toBe(1);
       expect(adapter.joinRequests[0].startCameraOn).toBe(true);
       expect(room().getAttribute('data-state')).toBe('joined');
+    });
+
+    it("AC video-required-entry: Z's held entry is asked for again only when it expired meanwhile", async () => {
+      setup((h) => {
+        h.videoRequired.set(false);
+        h.admitted = true;
+      });
+      await press('entry');
+      expect(host.entryCalls).toBe(1);
+      adapter.failNextJoinWith('entry-expired');
+      await press('entry');
+      expect(host.entryCalls).toBe(2);
+      expect(adapter.joinRequests.length).toBe(2);
+      expect(room().getAttribute('data-state')).toBe('joined');
+    });
+
+    it('AC video-required-entry: a host that sets videoRequired but no callKind gets the non-cutting behaviour (nobody is cut off)', async () => {
+      setup((h) => h.callKind.set(undefined));
+      await tick();
+      expect(q('[data-testid="video-required-line"]')).toBeNull();
+      await inCall();
+      await press('camera-toggle');
+      await tick(MEETING_CAMERA_ALLOWANCE_MS * 2);
+      expect(isCutOff()).toBe(false);
+      expect(adapter.receiving()).toBe(true);
+      expect(q('[data-testid="one-to-one-notice"]')).not.toBeNull();
     });
 
     it('AC video-required-entry: the admission mismatch never holds a one-to-one call', async () => {
@@ -559,6 +589,52 @@ describe('MeetingRoomComponent: video required', () => {
     });
   });
 
+  describe('AC video-cut-off (screen readers, joining, re-mute, back note)', () => {
+    it("AC video-cut-off: a cut-off device's live region does not speak the host's status note, and the joining overlay shows no names", async () => {
+      setup((h) => {
+        h.presentNames.set(['Maria', 'Daniel']);
+        h.statusNote.set('Waiting for Daniel…');
+      });
+      await inCall();
+      await press('camera-toggle');
+      expect(isCutOff()).toBe(true);
+      expect(text('[data-testid="live"]')).not.toContain('Waiting for Daniel');
+      // An entry that starts cut off: no names while it joins.
+      await press('exit');
+      adapter.holdJoin();
+      await press('entry');
+      expect(room().getAttribute('data-state')).toBe('joining');
+      expect(q('[data-testid="joining-who"]')).toBeNull();
+      expect(text('[data-testid="live"]')).not.toContain('Waiting for Daniel');
+      expect(room().querySelector('.main')?.textContent).not.toContain('Maria');
+    });
+
+    it('AC video-cut-off: a microphone or camera that comes on by another route while cut off is switched off again', async () => {
+      setup();
+      await inCall();
+      await press('camera-toggle');
+      adapter.setMicOn(true);
+      await tick();
+      expect(adapter.micOn()).toBe(false);
+      adapter.setCameraOn(true);
+      await tick();
+      expect(adapter.cameraOn()).toBe(false);
+      expect(isCutOff()).toBe(true);
+    });
+
+    it('AC video-cut-off: "You\'re in. Your microphone is off…" shows right after the cut-off ends, not until Unmute', async () => {
+      setup();
+      await inCall();
+      await press('camera-toggle');
+      await press('turn-camera-on');
+      await tick();
+      expect(text('[data-testid="back-in-call"]')).toBe(BACK);
+      await tick(MEETING_BACK_IN_CALL_MS);
+      expect(q('[data-testid="back-in-call"]')).toBeNull();
+      expect(adapter.micOn()).toBe(false);
+    });
+  });
+
   describe('AC video-one-to-one-notice', () => {
     it('AC video-one-to-one-notice: S (blocked camera) gets today\'s join screen; in the call S sees, hears and is heard, the microphone untouched, with "Your camera is off — M can\'t see you." and Turn camera on, not dismissible; Turn camera on removes it once sending, microphone unchanged', async () => {
       setup((h) => {
@@ -614,6 +690,24 @@ describe('MeetingRoomComponent: video required', () => {
         "We couldn't start your camera. No camera was found.",
       );
       expect(adapter.micOn()).toBe(true);
+    });
+
+    it('AC video-one-to-one-notice: after a refused Turn camera on, the ordinary Start video clears the notice within 1 s of the camera sending', async () => {
+      setup((h) => h.callKind.set('one-to-one'));
+      await inCall();
+      await press('camera-toggle');
+      adapter.failNextCameraStartWith('permission-denied-camera');
+      await press('turn-camera-on');
+      expect(q('[data-testid="camera-start-failed"]')).not.toBeNull();
+      // The permission is fixed; the person uses Start video in the row.
+      await press('camera-toggle');
+      await tick(1000);
+      expect(adapter.cameraSending()).toBe(true);
+      expect(q('[data-testid="one-to-one-notice"]')).toBeNull();
+      // And it comes back (fresh, no old failure) if the camera goes off again.
+      await press('camera-toggle');
+      expect(q('[data-testid="one-to-one-notice"]')).not.toBeNull();
+      expect(q('[data-testid="camera-start-failed"]')).toBeNull();
     });
   });
 
