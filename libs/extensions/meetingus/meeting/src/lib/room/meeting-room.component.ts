@@ -384,7 +384,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
                 <span>{{ status().text }}</span>
                 @if (status().detail) {
                   <!-- The leading space keeps two sentences when read. -->
-                  <span class="detail" data-testid="status-detail">
+                  <span class="note" data-testid="status-detail">
                     {{ status().detail }}</span
                   >
                 }
