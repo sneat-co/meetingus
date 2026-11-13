@@ -577,7 +577,14 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     });
     this.on(s, 'error', (e) => {
       this.log('error', e, s);
-      const next = fatalState(e.error?.type, s.joinedOnce, this.messages);
+      // Daily's message is the one field that tells a displaced device from
+      // the other ejects ("Duplicate user_id" vs "Meeting has ended").
+      const next = fatalState(
+        e.error?.type,
+        s.joinedOnce,
+        this.messages,
+        e.error?.msg || e.errorMsg,
+      );
       if (s.previewWait) {
         s.previewWait.reject(
           next.status === 'failed'

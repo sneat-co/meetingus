@@ -141,9 +141,12 @@ the room warns about it in dev mode: a short word, or, in a set without one,
 the full word a phone falls back to (`meetingControlLabelProblems(labels)`
 lists them, for a test of your own set).
 
-Outputs: `(exited)` carries `{ cause: 'user' | 'ended' | 'failed' | 'removed' }`
-and fires only after the call was joined (a failure while joining is only
-`(failed)`). Navigate away on `exited` when the cause is `user`.
+Outputs: `(exited)` carries `{ cause }` and fires only after the call was
+joined (a failure while joining is only `(failed)`): `user` (Exit was
+pressed), `failed` (the connection was lost for good), or why the call
+ended around the person: `ended`, `removed`, `displaced` (the same person
+joined on another device) or `ended-for-you` (the provider put them out
+without saying why). Navigate away on `exited` when the cause is `user`.
 `(cancelled)` carries `{ stage: 'entry' | 'joining' }` and fires when the
 person gives up before getting in: Cancel while the entry is asked for
 (`entry`), or Exit while the call is connecting (`joining`). The room shows
@@ -153,6 +156,28 @@ waiting. It never fires together with `exited`. After Exit the room offers "Back
 (primary, `(back)`) and "Rejoin"; after a refusal or a failure that cannot
 be retried, "Back to session" is the one, primary, action. The entry is
 requested again once, silently, when it comes back `entry-expired`.
+
+When the call ends without Exit, the notice says why, in plain words, and
+offers only what can work (every new entry goes through `requestEntry`,
+never an old credential):
+
+| Cause           | Notice                                                                        | Buttons                                  |
+| --------------- | ----------------------------------------------------------------------------- | ---------------------------------------- |
+| `ended`         | "The call has ended."                                                         | Back to session                          |
+| `removed`       | "You were removed from this call."                                            | Back to session                          |
+| `displaced`     | "You're connected on another device." / "This disconnects your other device." | Use this device instead, Back to session |
+| `ended-for-you` | "The call ended."                                                             | Try again, Back to session               |
+
+`ended-for-you` is what a provider reports when it cannot tell an end, a
+removal and an expiry apart (Daily sends the same eject for all of them).
+Give the room `[explainEnding]` to tell it: a function of an `AbortSignal`
+that answers from the server's room state, `ended` (the room is closing,
+closed, cancelled or moved, or its time ran out), `removed` (the person's
+entry was revoked) or `unknown` (the room is still open to them). Meanwhile
+the notice says "The call ended." with no button; after at most
+`MEETING_EXPLAIN_ENDING_TIMEOUT_MS` (4 s), a rejection or `unknown`, it
+stays so, with Try again. `(exited)` waits for the answer and carries it.
+A full call says "This call is full." with Try again.
 
 Focus and speech: when the pressed button gives way to the next step, focus
 moves there (the microphone toggle in the call, the notice after a failure,
@@ -171,8 +196,10 @@ moves the layout.
 
 Labels: the words added in this version (`checkCamera`, `hidePreview`,
 `poorConnection`, `showEveryone`, `close`, `waitingForCamera`,
-`joinWithoutCamera`, `checkCameraAgain`, `previewTimeout` and the short
-control words) are optional in
+`joinWithoutCamera`, `checkCameraAgain`, `previewTimeout`, the short
+control words, and the endings `callEnded`, `callEndedForYou`,
+`removedFromCall`, `connectedElsewhere`, `useThisDevice` and
+`useThisDeviceNote`) are optional in
 `IMeetingRoomLabels`; a set without them gets the English words (the short
 control words fall back to the set's own full words), and `withMeetingLabels`
 warns about them in dev mode.
@@ -191,6 +218,13 @@ as the second way on, and the check button says "Check camera again". While
 the entry is asked for, the pressed button stays busy with its own words
 (never a dead "Join without camera"). With `allowAudioOnly` `false` Join
 stays the primary button.
+
+Microphone and camera at entry: both on by default (`startMicOn`,
+`startCameraOn`), as in a real room: people see and hear you as you come
+in. The room itself has no switches before joining; a host that offers
+"join muted" or "join without camera" binds those two inputs to its own
+controls (in `roomPrejoin`). "Join without camera" turns only the camera
+off, and Mute and Stop video work from the first second of the call.
 
 Adapter rules: do not touch `window`, devices or the network before `join`
 (the room creates a factory adapter only in the browser, after its first
@@ -271,9 +305,11 @@ How Daily's outcomes show in the room:
 | Daily                                                                             | Room                                                                        |
 | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `exp-token`, `nbf-token` at join                                                  | `entry-expired` (the room asks the entry again once; never rejoins with it) |
-| `ejected` in the call (moderator, ban, displaced)                                 | left, cause `removed`                                                       |
-| `ejected` at join                                                                 | `entry-refused`                                                             |
-| `exp-room` in the call / at join, `no-room`                                       | left, cause `ended` / `room-closed`                                         |
+| `ejected` "Duplicate user_id" in the call (the same person on another device)     | left, cause `displaced`                                                     |
+| `ejected` "Meeting has ended" in the call (eject, ban, room or token `exp`)       | left, cause `ended-for-you` (the host's `explainEnding` refines it)         |
+| `ejected` at join (banned)                                                        | `entry-refused`                                                             |
+| `no-room` in the call (the room was deleted: how the server ends a call)          | left, cause `ended`                                                         |
+| `exp-room`, `no-room` at join                                                     | `room-closed`                                                               |
 | `meeting-full`                                                                    | `room-full`                                                                 |
 | `not-allowed`                                                                     | `entry-refused` (retryable)                                                 |
 | `connection-error`, join rejected                                                 | `offline` when the browser is offline, else `network`                       |
@@ -316,14 +352,14 @@ Page requirements:
   Internet. Others fail as `provider-unavailable` before any call object is
   made.
 
-Provisional, until [the qualification](docs/daily-qualification.md) runs
-against a real Daily domain: how an expired token behaves on Daily's own
-reconnect, whether a ban stops that reconnect, displacement arriving as
-`ejected` (the room has no in-call "connected elsewhere" state, so it shows
-as removed), the order of `camera-error` and `joined-meeting`, the
-`network-quality-change` threshold values, speaker selection through
-`setOutputDeviceAsync` with the adapter's own audio elements, and the
-12-person cap.
+Qualified against real Daily on 2026-11-13 ([results](docs/daily-qualification.md#results-2026-11-13)):
+two and three people see and hear each other, and every ending and entry
+error above was observed as mapped. Still provisional (not yet run): how an
+expired token behaves on Daily's own reconnect (Q4), a ban while offline
+(Q5 step 3), camera-off joins and blocked or busy devices (Q7), the order of
+`camera-error` and `joined-meeting`, the `network-quality-change` values
+other than `good`, speaker selection through `setOutputDeviceAsync`, and the
+cap with 12 real connections.
 
 ## A structured session around the room
 

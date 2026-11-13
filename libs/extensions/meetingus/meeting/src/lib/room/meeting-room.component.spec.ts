@@ -303,7 +303,7 @@ describe('MeetingRoomComponent', () => {
       ],
       ['no-camera', 'No camera found. You can join with audio only.'],
       ['no-microphone', 'No microphone found. Connect one to join.'],
-      ['room-full', 'This room is full.'],
+      ['room-full', 'This call is full.'],
       ['room-closed', 'This room is closed.'],
       ['entry-expired', 'Your entry has expired.'],
       ['network', 'Connection problem. Check your network.'],
@@ -1186,7 +1186,7 @@ describe('MeetingRoomComponent', () => {
       await enter();
       await settle();
       expect(document.activeElement).toBe(q('.notice'));
-      expect(q('.notice')?.textContent?.trim()).toBe('This room is full.');
+      expect(q('.notice')?.textContent?.trim()).toBe('This call is full.');
       expect(live()).toBe('');
       el.remove();
     });

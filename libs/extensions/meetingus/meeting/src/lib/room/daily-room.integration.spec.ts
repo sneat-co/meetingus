@@ -6,9 +6,11 @@ import {
   provideDailyRoomAdapter,
 } from '@sneat/ext-meeting/daily';
 import { FakeDaily } from './fake-daily.test';
+import { MeetingEndingExplanation } from './meeting-media-adapter';
 import { MEETING_ROOM_LABELS_EN } from './meeting-room-view';
 import {
   IMeetingRoomEntry,
+  MEETING_EXPLAIN_ENDING_TIMEOUT_MS,
   MeetingRoomComponent,
 } from './meeting-room.component';
 
@@ -24,6 +26,7 @@ const ROOM =
       [presentCount]="1"
       [labels]="labels"
       [startCameraOn]="startCameraOn()"
+      [explainEnding]="explainEnding()"
       (entered)="events.push('entered')"
       (exited)="events.push('exited:' + $event.cause)"
       (failed)="events.push('failed:' + $event.reason)"
@@ -34,11 +37,18 @@ const ROOM =
 class HostComponent {
   readonly labels = MEETING_ROOM_LABELS_EN;
   readonly startCameraOn = signal(true);
+  readonly explainEnding = signal<
+    ((signal: AbortSignal) => Promise<MeetingEndingExplanation>) | undefined
+  >(undefined);
   readonly events: string[] = [];
   entries = 0;
+  /** A fresh credential per entry, as the server mints them. */
   readonly requestEntry = async (): Promise<IMeetingRoomEntry> => {
     this.entries++;
-    return { credential: TOKEN, roomUrl: ROOM };
+    return {
+      credential: this.entries === 1 ? TOKEN : `${TOKEN}${this.entries}`,
+      roomUrl: ROOM,
+    };
   };
 }
 
@@ -65,6 +75,12 @@ describe('MeetingRoomComponent with DailyRoomAdapter', () => {
   };
   const state = () =>
     el.querySelector('sneat-meeting-room')?.getAttribute('data-state');
+  const notice = () =>
+    q('status')?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+  const buttons = () =>
+    [...el.querySelectorAll('sneat-meeting-room-actions button')].map(
+      (b) => `${b.getAttribute('data-kind')}:${b.textContent?.trim()}`,
+    );
 
   beforeEach(async () => {
     daily = new FakeDaily();
@@ -136,12 +152,149 @@ describe('MeetingRoomComponent with DailyRoomAdapter', () => {
     expect(host.events).toEqual(['entered']);
   });
 
-  it('shows the ended notice as removed when ejected (a ban, or this device displaced)', async () => {
+  it('enters with the microphone and the camera on by default', async () => {
     await click('entry');
-    daily.call.fatal('ejected');
+    expect(state()).toBe('joined');
+    expect(daily.call.joinOptions).toMatchObject({
+      startVideoOff: false,
+      startAudioOff: false,
+    });
+    expect(daily.call.local.videoOn).toBe(true);
+    expect(daily.call.local.audioOn).toBe(true);
+  });
+
+  it('displaced by the same person on another device: says so, and "Use this device instead" enters again with a fresh entry', async () => {
+    await click('entry');
+    daily.call.dailyError('displaced');
     await settle();
     expect(state()).toBe('left');
+    expect(notice()).toBe(
+      "You're connected on another device. This disconnects your other device.",
+    );
+    expect(buttons()).toEqual([
+      'use-here:Use this device instead',
+      'back:Back to session',
+    ]);
+    expect(host.events).toEqual(['entered', 'exited:displaced']);
+    expect(daily.liveCalls()).toBe(0);
+    await click('entry');
+    expect(state()).toBe('joined');
+    expect(host.entries).toBe(2);
+    expect(daily.call.joinOptions?.token).toBe(`${TOKEN}2`);
+  });
+
+  it('ejected with no host answer (moderator, ban, room or token expiry look the same): "The call ended." and Try again through the entry', async () => {
+    await click('entry');
+    daily.call.dailyError('ejected');
+    await settle();
+    expect(state()).toBe('left');
+    expect(notice()).toBe('The call ended.');
+    expect(buttons()).toEqual(['retry:Try again', 'back:Back to session']);
+    expect(host.events).toEqual(['entered', 'exited:ended-for-you']);
+    await click('entry');
+    expect(host.entries).toBe(2);
+    expect(daily.calls.at(-1)?.joinOptions?.token).toBe(`${TOKEN}2`);
+  });
+
+  it('ejected, the host confirms a removal: "You were removed from this call." with no Rejoin, exited once as removed', async () => {
+    let asked = 0;
+    host.explainEnding.set(async () => {
+      asked++;
+      return 'removed';
+    });
+    fixture.detectChanges();
+    await click('entry');
+    daily.call.dailyError('ejected');
+    await settle();
+    expect(asked).toBe(1);
+    expect(notice()).toBe('You were removed from this call.');
+    expect(buttons()).toEqual(['back:Back to session']);
     expect(host.events).toEqual(['entered', 'exited:removed']);
+  });
+
+  it('ejected, the host says the room ended (its time ran out): "The call has ended." with no Rejoin', async () => {
+    host.explainEnding.set(async () => 'ended');
+    fixture.detectChanges();
+    await click('entry');
+    daily.call.dailyError('ejected');
+    await settle();
+    expect(notice()).toBe('The call has ended.');
+    expect(buttons()).toEqual(['back:Back to session']);
+    expect(host.events).toEqual(['entered', 'exited:ended']);
+  });
+
+  it('shows no button while the host is asked, and keeps "The call ended." when it cannot say in time', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      host.explainEnding.set(() => new Promise<never>(() => undefined));
+      fixture.detectChanges();
+      await click('entry');
+      daily.call.dailyError('ejected');
+      await settle();
+      expect(notice()).toBe('The call ended.');
+      expect(buttons()).toEqual([]);
+      expect(host.events).toEqual(['entered']);
+      vi.advanceTimersByTime(MEETING_EXPLAIN_ENDING_TIMEOUT_MS);
+      await settle();
+      expect(buttons()).toEqual(['retry:Try again', 'back:Back to session']);
+      expect(host.events).toEqual(['entered', 'exited:ended-for-you']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never asks the host about a displaced device or a deleted room', async () => {
+    let asked = 0;
+    host.explainEnding.set(async () => {
+      asked++;
+      return 'removed';
+    });
+    fixture.detectChanges();
+    await click('entry');
+    daily.call.dailyError('displaced');
+    await settle();
+    await click('entry');
+    daily.call.dailyError('roomDeleted');
+    await settle();
+    expect(asked).toBe(0);
+  });
+
+  it('the room deleted mid-call (how the server ends it) is the normal end: "The call has ended.", no Rejoin, not a failure', async () => {
+    await click('entry');
+    daily.call.dailyError('roomDeleted');
+    await settle();
+    expect(state()).toBe('left');
+    expect(notice()).toBe('The call has ended.');
+    expect(buttons()).toEqual(['back:Back to session']);
+    expect(host.events).toEqual(['entered', 'exited:ended']);
+  });
+
+  it('a full room at join: "This call is full." with Try again', async () => {
+    daily.nextJoin = { daily: 'full' };
+    await click('entry');
+    expect(state()).toBe('failed');
+    expect(notice()).toBe('This call is full.');
+    expect(buttons()).toEqual(['retry:Try again', 'back:Back to session']);
+    expect(host.events).toEqual(['failed:room-full']);
+  });
+
+  it('an expired entry twice: one silent fresh entry, then "Your entry has expired." with Try again', async () => {
+    const make = daily.createCallObject.bind(daily);
+    daily.createCallObject = (o) => {
+      daily.nextJoin = { daily: 'tokenExpired' };
+      return make(o);
+    };
+    await click('entry');
+    expect(host.entries).toBe(2);
+    expect(daily.calls.length).toBe(2);
+    expect(state()).toBe('failed');
+    expect(notice()).toBe('Your entry has expired.');
+    expect(buttons()).toEqual(['retry:Try again', 'back:Back to session']);
+    // Never the same credential twice.
+    expect(daily.calls.map((c) => c.joinOptions?.token)).toEqual([
+      TOKEN,
+      `${TOKEN}2`,
+    ]);
     expect(daily.liveCalls()).toBe(0);
   });
 

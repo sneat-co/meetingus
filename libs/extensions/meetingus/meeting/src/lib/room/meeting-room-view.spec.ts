@@ -156,7 +156,7 @@ describe('meetingStatus', () => {
       meetingStatus(
         base({ connection: { status: 'failed', reason: 'room-full' } }),
       ),
-    ).toEqual({ text: 'This room is full.', tone: 'problem' });
+    ).toEqual({ text: 'This call is full.', tone: 'problem' });
   });
 
   it('shows a failure message as given, and falls back calmly for an unknown reason', () => {
@@ -211,6 +211,92 @@ describe('meetingActions', () => {
     );
     expect(noBack.primary?.label).toBe('Rejoin');
     expect(noBack.secondary).toBeUndefined();
+  });
+
+  describe('after the call ended without Exit', () => {
+    const left = (cause: string, over: Partial<IMeetingStatusInput> = {}) =>
+      base({
+        connection: {
+          status: 'left',
+          cause,
+        } as IMeetingStatusInput['connection'],
+        ...over,
+      });
+    const kinds = (a: ReturnType<typeof meetingActions>) =>
+      [a.primary?.kind, a.secondary?.kind, a.back ? 'back' : undefined].filter(
+        Boolean,
+      );
+
+    it('ended: says so plainly, with only the way back (no Rejoin)', () => {
+      expect(meetingStatus(left('ended'))).toEqual({
+        text: 'The call has ended.',
+        tone: 'calm',
+      });
+      expect(kinds(meetingActions(left('ended')))).toEqual(['back']);
+      expect(
+        meetingActions(left('ended', { showBack: false })).primary,
+      ).toBeUndefined();
+    });
+
+    it('removed (host-confirmed): says so without blame, with no Rejoin', () => {
+      expect(meetingStatus(left('removed'))).toEqual({
+        text: 'You were removed from this call.',
+        tone: 'calm',
+      });
+      expect(kinds(meetingActions(left('removed')))).toEqual(['back']);
+    });
+
+    it('displaced: names the other device and offers to take the call back, saying what that does', () => {
+      expect(meetingStatus(left('displaced'))).toEqual({
+        text: "You're connected on another device.",
+        tone: 'calm',
+        detail: 'This disconnects your other device.',
+      });
+      const a = meetingActions(left('displaced'));
+      expect(a.primary).toMatchObject({
+        kind: 'use-here',
+        label: 'Use this device instead',
+        disabled: false,
+      });
+      expect(a.secondary).toBeUndefined();
+      expect(a.back).toBe(true);
+    });
+
+    it('ended-for-you: "The call ended." with Try again (a fresh entry), never Rejoin', () => {
+      expect(meetingStatus(left('ended-for-you'))).toEqual({
+        text: 'The call ended.',
+        tone: 'calm',
+      });
+      const a = meetingActions(left('ended-for-you'));
+      expect(a.primary).toMatchObject({ kind: 'retry', label: 'Try again' });
+      expect(a.back).toBe(true);
+    });
+
+    it('offers no button while the host is asked why', () => {
+      expect(
+        meetingActions(left('ended-for-you', { explainingEnding: true })),
+      ).toEqual({ cancel: false, back: false });
+      expect(
+        meetingStatus(left('ended-for-you', { explainingEnding: true })).text,
+      ).toBe('The call ended.');
+    });
+
+    it('treats a cause it does not know as ended', () => {
+      expect(meetingStatus(left('moved-on')).text).toBe('The call has ended.');
+      expect(kinds(meetingActions(left('moved-on')))).toEqual(['back']);
+    });
+
+    it('falls back to the English words for a label set made before them', () => {
+      const old: IMeetingRoomLabels = { ...L };
+      delete old.connectedElsewhere;
+      delete old.useThisDevice;
+      expect(meetingStatus(left('displaced', { labels: old })).text).toBe(
+        "You're connected on another device.",
+      );
+      expect(
+        meetingActions(left('displaced', { labels: old })).primary?.label,
+      ).toBe('Use this device instead');
+    });
   });
 
   it('says the connection is unstable only while the adapter reports it', () => {

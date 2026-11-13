@@ -3,7 +3,9 @@
 // (docs.daily.co, daily-js 0.94): one call object per page until
 // `destroy()` resolves; `startCamera()` before `join()` keeps the tracks;
 // events arrive after the call that caused them (a microtask later); a
-// fatal `error` is followed by `left-meeting`; methods throw after
+// fatal `error` carries Daily's real type and words (`DAILY_ERRORS`, as
+// recorded against real Daily) and no `left-meeting` follows it (real
+// Daily sends `left-meeting` only for our own leave); methods throw after
 // `destroy()`; `participants()` keys remote people by `session_id`; a
 // track's `persistentTrack` stays while its `state` changes. Nothing here
 // touches a device or the network.
@@ -35,7 +37,7 @@ export type DeviceScript = 'ok' | 'denied' | 'missing' | 'in-use';
 
 type Handler = (e: Record<string, unknown>) => void;
 
-interface IRemote {
+export interface IRemote {
   session_id: string;
   user_id: string;
   user_name: string;
@@ -44,6 +46,62 @@ interface IRemote {
 }
 
 const tick = () => new Promise<void>((r) => setTimeout(r));
+
+/**
+ * The fatal errors real Daily sent (daily-js 0.94.0, 2026-11-13, see
+ * docs/daily-qualification.md): `error.msg` and the event's `errorMsg`, word
+ * for word. Every eject but a displaced device reads "Meeting has ended".
+ */
+export const DAILY_ERRORS = {
+  /** The same `user_id` joined elsewhere (`enforce_unique_user_ids`). */
+  displaced: {
+    type: 'ejected',
+    msg: 'Duplicate user_id',
+    errorMsg: 'Duplicate user_id',
+  },
+  /**
+   * In the call: a server eject, a ban, the room's `exp` passing (with
+   * `eject_at_room_exp`) or the token's (with `eject_at_token_exp`). At
+   * join: a banned user's entry.
+   */
+  ejected: {
+    type: 'ejected',
+    msg: 'Meeting has ended',
+    errorMsg: 'Meeting has ended',
+  },
+  /** The room was deleted (how the server closes a call). */
+  roomDeleted: {
+    type: 'no-room',
+    msg: 'Exiting meeting because room was deleted',
+    errorMsg: 'Meeting has ended',
+  },
+  /** At join, after the room's `exp`. */
+  roomExpired: {
+    type: 'exp-room',
+    msg: 'This room is no longer available',
+    errorMsg: 'This room is no longer available',
+  },
+  /** At join, with a token past its `exp`. */
+  tokenExpired: {
+    type: 'exp-token',
+    msg: 'This meeting is no longer available',
+    errorMsg: 'This meeting is no longer available',
+  },
+  /** At join, with `max_participants` reached. */
+  full: {
+    type: 'meeting-full',
+    msg: 'Meeting is full',
+    errorMsg: 'Meeting is full',
+  },
+  /** Signalling gone for good after about 22 s of trying to reconnect. */
+  connectionLost: {
+    type: 'connection-error',
+    msg: 'signaling connection failed',
+    errorMsg: 'signaling connection failed',
+  },
+} as const;
+
+export type DailyErrorName = keyof typeof DAILY_ERRORS;
 
 /** The methods a call object of the adapter may ever call. */
 export const DAILY_METHODS_USED = new Set([
@@ -163,9 +221,13 @@ export class FakeDailyCall {
     if (outcome === 'reject')
       throw new Error(`join failed for ${options.url}?t=${options.token}`);
     if (outcome !== 'ok') {
+      if ('daily' in outcome) {
+        this.dailyError(outcome.daily);
+        throw new Error(`fatal ${DAILY_ERRORS[outcome.daily].type}`);
+      }
       this.fatal(
         outcome.fatal,
-        `fatal ${outcome.fatal} token=${options.token}`,
+        outcome.msg ?? `fatal ${outcome.fatal} token=${options.token}`,
       );
       throw new Error(`fatal ${outcome.fatal}`);
     }
@@ -330,13 +392,21 @@ export class FakeDailyCall {
     });
   }
 
-  /** A fatal error: the call ends (`error`, then `left-meeting`), tracks stop. */
-  fatal(type: string, msg = `fatal ${type}`): void {
+  /**
+   * A fatal error: the call ends, tracks stop. Only `error` is sent (real
+   * Daily sends no `left-meeting` after it); `errorMsg` defaults to `msg`.
+   */
+  fatal(type: string, msg = `fatal ${type}`, errorMsg = msg): void {
     this.meetingState = 'error';
     this.local.video?.stop();
     this.local.audio?.stop();
-    this.emit('error', { errorMsg: msg, error: { type, msg } });
-    this.emit('left-meeting', {});
+    this.emit('error', { errorMsg, error: { type, msg } });
+  }
+
+  /** One of the fatal errors real Daily sent, word for word. */
+  dailyError(name: DailyErrorName): void {
+    const e = DAILY_ERRORS[name];
+    this.fatal(e.type, e.msg, e.errorMsg);
   }
 
   cameraError(media: ('video' | 'audio')[], type?: string): void {
@@ -460,7 +530,10 @@ export class FakeDailyCall {
     const added = {
       ...r,
       // Remote media: never counted as this device capturing.
-      tracks: { audio: new FakeTrack('audio'), video: new FakeTrack('video') },
+      tracks: {
+        audio: this.daily.remoteTrack(r, 'audio'),
+        video: this.daily.remoteTrack(r, 'video'),
+      },
     };
     this.remotes.set(r.session_id, added);
     return added;
@@ -489,7 +562,17 @@ export class FakeDaily implements DailyApi {
   mic: DeviceScript = 'ok';
   startCameraRejects = false;
   startCameraHangs = false;
-  nextJoin: 'ok' | 'reject' | 'hang' | { fatal: string } = 'ok';
+  nextJoin:
+    | 'ok'
+    | 'reject'
+    | 'hang'
+    | { fatal: string; msg?: string }
+    | { daily: DailyErrorName } = 'ok';
+  /**
+   * Makes the tracks (a page in a real browser passes real ones, so the
+   * stage can play them). Left out: `FakeTrack`.
+   */
+  makeTrack?: (kind: 'audio' | 'video', remote?: IRemote) => FakeTrack;
   joinGate: Promise<void> | undefined;
   destroyGate: Promise<void> | undefined;
   /** The server-issued identity the token carries. */
@@ -550,9 +633,14 @@ export class FakeDaily implements DailyApi {
   }
 
   track(kind: 'audio' | 'video'): FakeTrack {
-    const t = new FakeTrack(kind);
+    const t = this.makeTrack?.(kind) ?? new FakeTrack(kind);
     this.tracks.push(t);
     return t;
+  }
+
+  /** A remote person's track: never counted as this device capturing. */
+  remoteTrack(r: IRemote, kind: 'audio' | 'video'): FakeTrack {
+    return this.makeTrack?.(kind, r) ?? new FakeTrack(kind);
   }
 
   /** The call object in use now. */

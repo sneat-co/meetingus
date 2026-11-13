@@ -21,6 +21,7 @@ import {
   IMeetingRoomEntry,
   MEETING_MEDIA_ADAPTER_FACTORY,
   MEETING_ROOM_LABELS_EN,
+  MeetingEndingExplanation,
   MeetingEntryError,
   MeetingMediaAdapter,
   MeetingRoomComponent,
@@ -137,6 +138,17 @@ let current: MeetingMediaAdapter | undefined;
           />
           Microphone on at entry
         </label>
+        <label>
+          When Daily ejects without saying why, the host answers
+          <select data-testid="q-explain" (change)="explain.set(value($event))">
+            <option value="">nothing (no explainEnding)</option>
+            <option value="ended">
+              ended (room closed or its time ran out)
+            </option>
+            <option value="removed">removed (entry revoked)</option>
+            <option value="unknown">unknown (still open to them)</option>
+          </select>
+        </label>
       </form>
       <dl class="facts" data-testid="q-facts">
         <dt>Room URL accepted</dt>
@@ -153,6 +165,7 @@ let current: MeetingMediaAdapter | undefined;
         [requestEntry]="requestEntry"
         [startCameraOn]="cameraOn()"
         [startMicOn]="micOn()"
+        [explainEnding]="explainEnding()"
         testLabel="QUALIFICATION"
         (entered)="note('room: entered')"
         (exited)="note('room: exited ' + $event.cause)"
@@ -241,6 +254,15 @@ class QualifyComponent {
   protected readonly token = signal('');
   protected readonly cameraOn = signal(true);
   protected readonly micOn = signal(true);
+  protected readonly explain = signal('');
+  protected readonly explainEnding = computed(() => {
+    const answer = this.explain() as MeetingEndingExplanation | '';
+    if (!answer) return undefined;
+    return async () => {
+      note(`room asked why the call ended: answering ${answer}`);
+      return answer;
+    };
+  });
   protected readonly secure = String(window.isSecureContext);
   protected readonly urlOk = computed(() => !!dailyRoomUrl(this.roomUrl()));
   private readonly tick = signal(0);
@@ -268,6 +290,9 @@ class QualifyComponent {
     }, 250);
   }
 
+  /** The token the last entry handed out (kept only to compare). */
+  private lastToken = '';
+
   protected readonly requestEntry = async (): Promise<IMeetingRoomEntry> => {
     const credential = this.token().trim();
     const roomUrl = this.roomUrl().trim();
@@ -279,6 +304,24 @@ class QualifyComponent {
         true,
       );
     }
+    // A real host mints a fresh token for every entry, so the room's one
+    // silent retry after an expired entry gets a new one. This page cannot
+    // mint: it refuses to hand out the same expired token again (a token
+    // that worked may still be reused, for Q2).
+    const s = current?.connection();
+    if (
+      credential === this.lastToken &&
+      s?.status === 'failed' &&
+      s.reason === 'entry-expired'
+    ) {
+      note('entry refused here: that token has expired; paste a fresh one');
+      throw new MeetingEntryError(
+        'entry-expired',
+        'That token has expired. Paste a fresh one, then Try again.',
+        true,
+      );
+    }
+    this.lastToken = credential;
     return { credential, roomUrl };
   };
 

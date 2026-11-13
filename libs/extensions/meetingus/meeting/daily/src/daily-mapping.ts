@@ -145,18 +145,35 @@ const offline = () =>
   typeof navigator !== 'undefined' && navigator.onLine === false;
 
 /**
+ * Daily's words for a second connection of the same `user_id`
+ * (`enforce_unique_user_ids`): the only `ejected` that says why.
+ */
+const DUPLICATE_USER = /duplicate user_id/i;
+
+/**
  * A fatal Daily `error` as the room's state. `joined` says whether the person
  * was already in the call (then ejection or the room's end is a departure,
- * not a failure).
+ * not a failure). `msg` is Daily's message (`error.msg`, else `errorMsg`).
  *
- * PROVISIONAL until qualified (docs/daily-qualification.md): Daily reports a
- * moderator's eject, a ban and the displacement of a duplicate `user_id` all
- * as `ejected`; the room cannot tell them apart and shows "removed".
+ * Qualified against real Daily (daily-js 0.94.0, 2026-11-13,
+ * docs/daily-qualification.md):
+ * - `ejected` "Duplicate user_id": the same person joined on another
+ *   device, which wins: `displaced`.
+ * - `ejected` "Meeting has ended": a server eject, a ban, the room's `exp`
+ *   (with `eject_at_room_exp`, never `exp-room`) and a token's `exp` (with
+ *   `eject_at_token_exp`) all arrive exactly so; the adapter cannot tell
+ *   them apart, so `ended-for-you` (the room asks the host which it was).
+ * - `ejected` before joining: a banned person's entry, `entry-refused`.
+ * - `no-room` in the call: the room was deleted, which is how the server
+ *   ends a call, so `ended`; at join, `room-closed`.
+ * - `exp-room` arrives only at join ("This room is no longer available"):
+ *   `room-closed`; in the call it is mapped to `ended` but was never seen.
  */
 export function fatalState(
   type: DailyFatalErrorType | string | undefined,
   joined: boolean,
   messages: IDailyRoomMessages = {},
+  msg?: string,
 ): MeetingConnectionState {
   const failed = (f: IMeetingFailure): MeetingConnectionState => ({
     status: 'failed',
@@ -164,15 +181,19 @@ export function fatalState(
   });
   switch (type) {
     case 'ejected':
-      return joined
-        ? { status: 'left', cause: 'removed' }
-        : failed({ reason: 'entry-refused' });
+      if (!joined) return failed({ reason: 'entry-refused' });
+      return {
+        status: 'left',
+        cause: msg && DUPLICATE_USER.test(msg) ? 'displaced' : 'ended-for-you',
+      };
     case 'exp-room':
       return joined
         ? { status: 'left', cause: 'ended' }
         : failed({ reason: 'room-closed' });
     case 'no-room':
-      return failed({ reason: 'room-closed' });
+      return joined
+        ? { status: 'left', cause: 'ended' }
+        : failed({ reason: 'room-closed' });
     case 'nbf-room':
       // The server admits only once the room is open: a clock apart.
       return failed({ reason: 'room-closed', retryable: true });

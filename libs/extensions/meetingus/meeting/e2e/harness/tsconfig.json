@@ -14,7 +14,12 @@
       "@sneat/ext-meeting/daily": ["../../daily/src/index.ts"]
     }
   },
-  "files": ["main.ts", "qualify.ts"],
+  "files": [
+    "main.ts",
+    "qualify.ts",
+    "endings.ts",
+    "../../src/lib/room/fake-daily.test.ts"
+  ],
   "include": [
     "../../src/lib/room/*.ts",
     "../../testing/src/*.ts",

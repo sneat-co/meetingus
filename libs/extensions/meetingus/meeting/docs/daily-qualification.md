@@ -72,7 +72,9 @@ Record: whether step 1 stays `joined` past `exp` (the backend sets no
 `eject_at_token_exp`), and the exact Daily error type and message in step 2
 (expected `exp-token` → room failed `entry-expired`, with one silent entry
 retry visible as a second "entry asked" line), and how many seconds after
-`exp` it was refused (clock skew allowance).
+`exp` it was refused (clock skew allowance). The page cannot mint, so it
+refuses to hand the same expired token to that retry ("That token has
+expired. Paste a fresh one, then Try again."); a real host mints a fresh one.
 
 ### Q2. Can a token be replayed?
 
@@ -89,10 +91,9 @@ join should eject the first, so also Q3.
 1. Profile 1 joins as A. Profile 2 joins as A with its own fresh token.
 
 Record: in profile 1, the Daily error type (expected `ejected`), its
-message, and the room's state (expected `left` with cause `removed`). Note
-whether Daily's error says anything that tells displacement apart from a
-moderator eject (the room has no in-call "connected elsewhere" state; if it
-does, that is a follow-up). Record the time from profile 2's `joined` to
+message (expected "Duplicate user_id"), and the room's state (expected
+`left` with cause `displaced`: "You're connected on another device." with
+"Use this device instead"). Record the time from profile 2's `joined` to
 profile 1 being out.
 
 ### Q4. Does a reconnect need a fresh token?
@@ -119,7 +120,8 @@ Use the backend's ban, or Daily's REST eject with ban:
 3. A joins; take A offline; ban while A is offline; bring A back.
 
 Record: the Daily error type at each step and the room state (expected
-`left`/`removed`, then refused at join), and whether step 3 gets back in.
+`left`/`ended-for-you`, or what "When Daily ejects…, the host answers"
+says, then refused at join), and whether step 3 gets back in.
 
 ### Q6. Presence latency
 
@@ -170,6 +172,53 @@ unknown`; only `bad` counts as poor) and whether the room says "Your
   connection is unstable" after about 4 s.
 - In profile 1 the log never shows a token, and the page's DOM never has one
   (DevTools: search the Elements panel for the token's first 12 characters).
+
+## Results 2026-11-13
+
+First run: daily-js 0.94.0, headless Chromium 156 (Playwright 1.64, fake
+camera and beep microphone), one wired datacentre VM (Hetzner, Nuremberg),
+rooms and tokens byte-for-byte as `daily4meetingus` makes them. Full report
+and raw logs: `~/.wb/reports/cm-peer-groups-park/daily-qualification-20261113.md`
+on the VM. **Two and three people see and hear each other: PASS.**
+
+| Question                 | Observed                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q1 token `exp`           | Checked only at join: a production token (no `eject_at_token_exp`) was still `joined`, video running, at exp + 90 s. With `eject_at_token_exp` the person is out 0.4 s after exp with `ejected` "Meeting has ended". Joining after exp: `exp-token` "This meeting is no longer available" → `entry-expired`. Skew below 10 s not probed. |
+| Q2 token reuse           | A token with time left works again after Exit (Rejoin). The same token in a second tab displaces the first (Q3).                                                                                                                                                                                                                         |
+| Q3 duplicate user        | The newer connection wins: the older gets `ejected` "Duplicate user_id" 12 ms after the newer joins. The message is what tells displacement apart: now `displaced`. Presence lists both sessions for a few seconds.                                                                                                                      |
+| Q5 steps 1-2 ban         | In the call: `ejected` "Meeting has ended", the same as any eject. A fresh-token rejoin is refused before joining with `ejected` → `entry-refused`. A ban sent while nobody is in the call returns 404 and records nothing: the banned user then joins normally.                                                                         |
+| Q6 presence              | Another person's tile appears in 0.01-0.2 s and goes in 0.3-0.4 s. Daily's REST presence shows a join in 0.4-0.8 s but keeps a departed person for **29-34 s** (Exit 31 s, tab closed 29 s, offline 34 s).                                                                                                                               |
+| Q8 cap                   | Qualified with `max_participants: 2`: the third gets `meeting-full` "Meeting is full" → `room-full` ("This call is full."). The first two are unaffected.                                                                                                                                                                                |
+| Server eject             | `POST /eject {"ids":[sid]}` with a live session: `ejected` "Meeting has ended" within 1 s. With a stale session id from presence: 200 `{"ejectedIds":[]}` and nobody is ejected.                                                                                                                                                         |
+| Room `exp` in the call   | Everyone gets `ejected` "Meeting has ended" 0.7-1.1 s after exp (`eject_at_room_exp`), never `exp-room`. A later join gets `exp-room` "This room is no longer available" → `room-closed`.                                                                                                                                                |
+| Room deleted in the call | Everyone gets `no-room` "Exiting meeting because room was deleted" (`errorMsg` "Meeting has ended") 1.3-1.7 s later: the normal end of a call, now `ended`.                                                                                                                                                                              |
+| Offline                  | `network-connection` interrupted about 10 s after going offline → `reconnecting`; about 22 s later `connection-error` "signaling connection failed" → `offline`.                                                                                                                                                                         |
+| Media path               | UDP straight to Daily's SFU (eu-central-1), RTT 4-6 ms, topology `sfu` even for two. No TURN was needed from this host. First remote frame 1.8 s after Join.                                                                                                                                                                             |
+| CSP                      | The README policy (no `'unsafe-eval'`): two people with live audio and video, no `securitypolicyviolation`. `avoidEval` works.                                                                                                                                                                                                           |
+| Origins contacted        | `https://c.daily.co` (call machine), `https://gs.daily.co`, `wss://…wss.daily.co` (signalling), UDP media to the SFU's IP. All covered by `*.daily.co`.                                                                                                                                                                                  |
+
+Every ending arrives as `error` followed by `call-instance-destroyed`;
+`left-meeting` fires only on our own leave. In the call, Daily's `ejected`
+says "Meeting has ended" for a server eject, a ban, the room's exp and a
+token's exp alike, so the adapter reports `ended-for-you` and the room asks
+the host (`explainEnding`). The fake (`src/lib/room/fake-daily.test.ts`,
+`DAILY_ERRORS`) sends these errors word for word, and
+`e2e/harness/endings.html` shows each ending through the real room and
+adapter (`e2e/daily-endings.e2e.ts`).
+
+### Not yet tested
+
+- Q4: an expired token across a real network loss (Playwright's
+  `setOffline` cut signalling; it is not a true network loss).
+- Q5 step 3: a ban while the person is offline; whether a ban outlives the
+  call session.
+- Q7: camera-off join, blocked or missing camera or microphone, a device in
+  use; device and speaker switching; "Check camera".
+- Q8 with 12 real connections (CPU, layout, smoothness).
+- `network-quality-change` other than `good`, and the "unstable" hint.
+- Clock skew below 10 s past a token's exp.
+- Real cameras and microphones, Firefox, Safari, phones, and networks other
+  than one datacentre VM (TURN was never exercised).
 
 ## Where results go
 

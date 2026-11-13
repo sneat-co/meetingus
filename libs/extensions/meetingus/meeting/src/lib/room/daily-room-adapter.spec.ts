@@ -13,7 +13,12 @@ import {
   toParticipants,
 } from '@sneat/ext-meeting/daily';
 import { IMeetingJoinRequest } from './meeting-media-adapter';
-import { DAILY_METHODS_USED, FakeDaily, FakeTrack } from './fake-daily.test';
+import {
+  DAILY_METHODS_USED,
+  DailyErrorName,
+  FakeDaily,
+  FakeTrack,
+} from './fake-daily.test';
 
 const TOKEN =
   'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjE4MDAwMDAwMDB9.c2VjcmV0LXNpZ25hdHVyZQ';
@@ -34,11 +39,20 @@ const playing = (el: Element | null): unknown => {
 
 describe('Daily mapping', () => {
   it('maps every fatal error type, joined or not', () => {
+    // Real Daily's words (DAILY_ERRORS): only a displaced device says why.
+    expect(fatalState('ejected', true, {}, 'Duplicate user_id')).toEqual({
+      status: 'left',
+      cause: 'displaced',
+    });
+    expect(fatalState('ejected', true, {}, 'Meeting has ended')).toEqual({
+      status: 'left',
+      cause: 'ended-for-you',
+    });
     expect(fatalState('ejected', true)).toEqual({
       status: 'left',
-      cause: 'removed',
+      cause: 'ended-for-you',
     });
-    expect(fatalState('ejected', false)).toEqual({
+    expect(fatalState('ejected', false, {}, 'Meeting has ended')).toEqual({
       status: 'failed',
       reason: 'entry-refused',
     });
@@ -53,6 +67,15 @@ describe('Daily mapping', () => {
     expect(fatalState('no-room', false)).toMatchObject({
       reason: 'room-closed',
     });
+    // The room deleted mid-call is the server's normal end of a call.
+    expect(
+      fatalState(
+        'no-room',
+        true,
+        {},
+        'Exiting meeting because room was deleted',
+      ),
+    ).toEqual({ status: 'left', cause: 'ended' });
     expect(fatalState('nbf-room', false)).toMatchObject({
       reason: 'room-closed',
       retryable: true,
@@ -708,19 +731,63 @@ describe('DailyRoomAdapter', () => {
       expect(logs()).toContain('camera-error');
     });
 
-    it('ends as removed when ejected (a ban or a duplicate device too), as ended when the room expires', async () => {
+    it("tells a displaced device apart by Daily's message, released", async () => {
       const a = make();
       await joined(a);
-      daily.call.fatal('ejected');
+      daily.call.dailyError('displaced');
       await flush();
-      expect(a.connection()).toEqual({ status: 'left', cause: 'removed' });
+      expect(a.connection()).toEqual({ status: 'left', cause: 'displaced' });
       expect(a.participants()).toEqual([]);
       expect(daily.liveCalls()).toBe(0);
       expect(daily.capturing()).toBe(false);
+    });
+
+    it('reports every other eject (moderator, ban, room or token expiry) as ended-for-you: Daily says the same for all', async () => {
+      const a = make();
       await joined(a);
-      daily.call.fatal('exp-room');
+      daily.call.dailyError('ejected');
+      await flush();
+      expect(a.connection()).toEqual({
+        status: 'left',
+        cause: 'ended-for-you',
+      });
+      expect(daily.liveCalls()).toBe(0);
+      expect(daily.capturing()).toBe(false);
+    });
+
+    it('ends as ended when the server deletes the room mid-call, not as a failure', async () => {
+      const a = make();
+      await joined(a);
+      daily.call.dailyError('roomDeleted');
       await flush();
       expect(a.connection()).toEqual({ status: 'left', cause: 'ended' });
+      expect(daily.liveCalls()).toBe(0);
+    });
+
+    it('ends as ended on an exp-room in the call (never seen from real Daily; kept)', async () => {
+      const a = make();
+      await joined(a);
+      daily.call.fatal('exp-room', 'This room is no longer available');
+      await flush();
+      expect(a.connection()).toEqual({ status: 'left', cause: 'ended' });
+    });
+
+    it('maps what real Daily sends at join: an expired room, a deleted room, a banned person, a full room, an expired token', async () => {
+      const a = make();
+      const cases: [DailyErrorName, object][] = [
+        ['roomExpired', { reason: 'room-closed' }],
+        ['roomDeleted', { reason: 'room-closed' }],
+        ['ejected', { reason: 'entry-refused' }],
+        ['full', { reason: 'room-full' }],
+        ['tokenExpired', { reason: 'entry-expired', retryable: true }],
+      ];
+      for (const [name, failure] of cases) {
+        daily.nextJoin = { daily: name };
+        await a.join(request());
+        expect(a.connection()).toEqual({ status: 'failed', ...failure });
+        expect(daily.liveCalls()).toBe(0);
+      }
+      expect(daily.capturing()).toBe(false);
     });
 
     it('fails as entry-expired when Daily refuses a reconnect with the old token, and never retries with it', async () => {
@@ -729,7 +796,7 @@ describe('DailyRoomAdapter', () => {
       const first = daily.call;
       first.network('signaling', 'interrupted');
       expect(a.connection().status).toBe('reconnecting');
-      first.fatal('exp-token');
+      first.dailyError('tokenExpired');
       await flush();
       expect(a.connection()).toEqual({
         status: 'failed',
@@ -752,7 +819,7 @@ describe('DailyRoomAdapter', () => {
     it('fails on a lost connection, as network or offline', async () => {
       const a = make();
       await joined(a);
-      daily.call.fatal('connection-error');
+      daily.call.dailyError('connectionLost');
       await flush();
       expect(a.connection()).toEqual({ status: 'failed', reason: 'network' });
     });

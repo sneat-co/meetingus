@@ -240,7 +240,7 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     this.deviceState.set(devices);
   }
 
-  /** The room ends the local user's session (removed, room closed). */
+  /** The call ends around the local user (`ended`, `removed`, `displaced`, `ended-for-you`). */
   kick(cause: MeetingLeftCause = 'removed'): void {
     this.connectionState.set({ status: 'left', cause });
     this.participantList.set([]);

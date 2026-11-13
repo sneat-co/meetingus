@@ -72,8 +72,30 @@ export class MeetingEntryError extends Error implements IMeetingFailure {
 export type MeetingConnectionStatus =
   'idle' | 'joining' | 'joined' | 'reconnecting' | 'left' | 'failed';
 
-/** Why the call ended without the person pressing Exit. */
-export type MeetingLeftCause = 'ended' | 'removed';
+/**
+ * Why the call ended without the person pressing Exit.
+ * - `ended`: the call is over (the room closed, or its time ran out).
+ * - `removed`: the person was removed. Only when the host or the provider
+ *   says so for certain: an adapter that cannot tell reports `ended-for-you`.
+ * - `displaced`: the same person joined from another device, and this one
+ *   was let go (one connection per device slot).
+ * - `ended-for-you`: the provider put this person out of the call without
+ *   saying why (an end, a removal and an expiry look the same to it). The
+ *   room asks the host (`explainEnding`) and, when it cannot tell, says
+ *   "The call ended." with Try again.
+ *
+ * Open for growth: a cause the surface does not know shows as `ended`.
+ */
+export type MeetingLeftCause =
+  'ended' | 'removed' | 'displaced' | 'ended-for-you';
+
+/**
+ * The host's answer to "why did the call end for this person?", from the
+ * server's own room state: `ended` (the room is closing, closed, cancelled
+ * or moved), `removed` (the person's entry was revoked) or `unknown` (the
+ * room is still open to them: an expired credential, say).
+ */
+export type MeetingEndingExplanation = 'ended' | 'removed' | 'unknown';
 
 export type MeetingConnectionState =
   | {
