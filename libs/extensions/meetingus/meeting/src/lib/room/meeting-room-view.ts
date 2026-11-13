@@ -356,15 +356,22 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
 };
 
 /**
- * The offline words while reconnecting. A set without them keeps its own
- * `reconnecting` words (never English inside another language); an English
- * set (its `reconnecting` is the built-in one) gets the English offline words.
+ * The offline words while reconnecting. A set with its own `reconnecting`
+ * words but no offline words of its own (none, or the English ones it was
+ * spread over) keeps its `reconnecting` words: never English inside another
+ * language. An English set gets the English offline words.
  */
 function offlineReconnecting(l: IMeetingRoomLabels): string {
-  if (l.offlineReconnecting) return l.offlineReconnecting;
-  return l.reconnecting === MEETING_ROOM_LABELS_EN.reconnecting
-    ? (MEETING_ROOM_LABELS_EN.offlineReconnecting ?? l.reconnecting)
-    : l.reconnecting;
+  const en = MEETING_ROOM_LABELS_EN;
+  // A set with its own `reconnecting` words whose offline words are missing
+  // or only the English ones (a translation spread over the English set).
+  if (
+    l.reconnecting !== en.reconnecting &&
+    (!l.offlineReconnecting || l.offlineReconnecting === en.offlineReconnecting)
+  ) {
+    return l.reconnecting;
+  }
+  return l.offlineReconnecting || en.offlineReconnecting || l.reconnecting;
 }
 
 /**

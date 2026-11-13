@@ -1539,12 +1539,15 @@ describe('MeetingRoomComponent', () => {
 
     it('applies a mute pressed while the adapter is joining, once it has joined', async () => {
       await inCall();
-      adapter.holdJoin();
+      // The adapter's join is still running when the person mutes.
+      let release: () => void = () => undefined;
+      adapter.joinGate = new Promise<void>((r) => (release = r));
       adapter.failConnection('network');
       await tick();
       expect(adapter.joinRequests[1]).toMatchObject({ startMicOn: true });
       await press('mic-toggle');
-      adapter.completeJoin();
+      adapter.joinGate = undefined;
+      release();
       await tick();
       expect(state()).toBe('joined');
       expect(adapter.micOn()).toBe(false);
@@ -1596,6 +1599,62 @@ describe('MeetingRoomComponent', () => {
       ]);
       await press('entry');
       expect(state()).toBe('joined');
+    });
+
+    it('a host refusal while the adapter is joining leaves that join and shows the refusal (review r2 M1)', async () => {
+      await inCall();
+      let release: () => void = () => undefined;
+      adapter.joinGate = new Promise<void>((r) => (release = r));
+      adapter.failConnection('network');
+      await tick();
+      expect(adapter.connection().status).toBe('joining');
+      const leaves = adapter.leaveCount;
+      host.refusal.set('This session has closed');
+      await tick();
+      expect(adapter.leaveCount).toBe(leaves + 1);
+      expect(spoken()).toBe('This session has closed');
+      expect(q('[data-testid="rejoining"]')).toBeNull();
+      adapter.joinGate = undefined;
+      release();
+      await tick();
+      expect(state()).not.toBe('joined');
+      expect(host.events).toEqual(['entered', 'exited:ended']);
+    });
+
+    it('a try cut off at the limit never touches the next entry: Cancel still cancels, and its late join leaves nothing (review r2 M2)', async () => {
+      await inCall();
+      let release: () => void = () => undefined;
+      adapter.joinGate = new Promise<void>((r) => (release = r));
+      adapter.failConnection('network');
+      await tick();
+      await tick(MEETING_REJOIN_WITHIN_MS);
+      expect(buttons()).toEqual(['retry:Rejoin', 'back:Back to session']);
+      // Rejoin asks for an entry; Cancel cancels it (not an Exit of a call).
+      host.entryResult = () => new Promise(() => undefined);
+      await press('entry');
+      expect(host.entryCalls).toBe(3);
+      await press('cancel');
+      expect(host.lastSignal?.aborted).toBe(true);
+      expect(state()).not.toBe('joined');
+      // The old join returns late: nothing joins, nothing is left twice.
+      adapter.joinGate = undefined;
+      release();
+      await tick();
+      expect(state()).not.toBe('joined');
+    });
+
+    it('a Rejoin press after the room gave up comes back muted when the person muted (review r2 m7)', async () => {
+      await inCall();
+      goOffline();
+      adapter.failConnection('offline');
+      await tick();
+      await press('mic-toggle');
+      await tick(MEETING_REJOIN_WITHIN_MS);
+      expect(buttons()).toEqual(['retry:Rejoin', 'back:Back to session']);
+      goOnline();
+      await press('entry');
+      expect(state()).toBe('joined');
+      expect(adapter.joinRequests.at(-1)).toMatchObject({ startMicOn: false });
     });
 
     describe('with the entry flow (room_enter)', () => {

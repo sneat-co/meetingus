@@ -529,6 +529,20 @@ describe('a call lost to the network', () => {
         }),
       ).text,
     ).toBe('Verbindung unterbrochen. Wird wiederhergestellt…');
+    // A translation spread over the English set: its own words, not English.
+    const spread = {
+      ...base({}).labels,
+      reconnecting: 'Verbindung unterbrochen. Wird wiederhergestellt…',
+    };
+    expect(
+      meetingStatus(
+        base({
+          connection: { status: 'reconnecting' },
+          offline: true,
+          labels: spread,
+        }),
+      ).text,
+    ).toBe('Verbindung unterbrochen. Wird wiederhergestellt…');
   });
 
   it('says "You\'re offline. Reconnecting…" while the browser is offline, the usual words otherwise, busy both ways', () => {
