@@ -42,9 +42,9 @@ export default defineConfig({
       reporter: ['text', 'json', 'json-summary', 'html', 'lcov'],
       include: ['src/**/*.ts'],
       exclude: ['src/**/*.spec.ts', 'src/**/test-setup.ts', 'src/**/index.ts'],
-      // The thresholds sneat-apps applied to this library (its workspace
-      // defaults); raise them here as coverage is raised.
-      thresholds: { lines: 18, statements: 19, branches: 0, functions: 9 },
+      // Measured at the move (statements 94.4, branches 90.6, functions 97.6,
+      // lines 94.4) minus one point, so coverage cannot drop unnoticed.
+      thresholds: { lines: 93, statements: 93, branches: 89, functions: 96 },
     },
     server: {
       deps: {

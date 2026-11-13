@@ -11,12 +11,16 @@ export default [
       '@nx/dependency-checks': [
         'error',
         {
-          // The compiled output imports tslib helpers (importHelpers), which
-          // the source never imports.
-          ignoredDependencies: ['tslib'],
+          // tslib: the compiled output imports its helpers (importHelpers),
+          // though the source never does. @angular/common: a peer of the
+          // published package, kept unchanged by the move although no file
+          // imports it today.
+          ignoredDependencies: ['tslib', '@angular/common'],
           ignoredFiles: [
             '{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}',
             '{projectRoot}/vite.config.{js,cjs,mjs,ts,cts,mts}',
+            // Test-only; not part of the built package.
+            '{projectRoot}/src/test-setup.ts',
           ],
         },
       ],
