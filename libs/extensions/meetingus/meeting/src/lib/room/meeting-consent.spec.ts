@@ -82,7 +82,7 @@ describe('consent labels', () => {
     expect(L.seriesPoints(t(series))).toEqual([
       'A call is recorded only if everyone in it has agreed. If anyone says no, that call is not recorded.',
       'Recordings include your video, your voice and anything shared on screen.',
-      "Who can watch: the people who were in that call. A member who missed it can ask to watch; that needs the approval of everyone who was in the call, or of the group's creator. CommittedMe moderators can watch only when reviewing a report about that call.",
+      'Who can watch: the people who were in that call. CommittedMe moderators can watch only when reviewing a report about that call.',
       'Each recording is deleted after 30 days.',
       'Everyone in the group can see that a recording exists.',
       "You can change your answer at any time in the group's settings. A change applies straight away: if you withdraw during a call, recording stops at once and you stay in the call. Anything recorded before you withdrew is kept until it is deleted after 30 days.",
@@ -100,7 +100,7 @@ describe('consent labels', () => {
     expect(L.callPoints(t(call))).toEqual([
       'It is recorded only if everyone in it agrees.',
       'The recording includes your video, your voice and anything shared on screen.',
-      "Who can watch: the people who were in this call. A member who missed it can ask to watch; that needs the approval of everyone who was in the call, or of the group's creator. CommittedMe moderators can watch only when reviewing a report about this call.",
+      'Who can watch: the people who were in this call. CommittedMe moderators can watch only when reviewing a report about this call.',
       'It is deleted after 30 days.',
     ]);
     expect(L.callReassurance(t(call))).toBe(
@@ -121,6 +121,34 @@ describe('consent labels', () => {
     const point = L.seriesPoints(t(r))[2];
     expect(point).toContain(', and members of this group who missed it');
     expect(point).toContain("the group's mentor");
+  });
+
+  it('says nothing of members who missed it while the group does not let them watch (m20)', () => {
+    const missed: Record<string, RegExp> = {
+      en: /missed it/,
+      de: /verpasst/,
+      ru: /пропуст/i,
+    };
+    for (const [locale, set] of SETS) {
+      for (const on of [false, true]) {
+        const r = consentRequest(
+          'series',
+          consentDisclosure(locale, { facts: { missedMembersCanWatch: on } }),
+        );
+        const c = consentRequest(
+          'call',
+          consentDisclosure(locale, { facts: { missedMembersCanWatch: on } }),
+        );
+        for (const text of [
+          set.seriesPoints(t(r)).join(' '),
+          set.callPoints(t(c)).join(' '),
+        ]) {
+          if (on) expect(text, `${locale} on`).toMatch(missed[locale]);
+          else expect(text, `${locale} off`).not.toMatch(missed[locale]);
+          expect(text).not.toMatch(/ {2}|\. \./);
+        }
+      }
+    }
   });
 
   it('one-to-one, series AND single call: no group or sharing sentence in any language', () => {
@@ -156,7 +184,14 @@ describe('consent labels', () => {
   });
 
   it('Russian: the moderators sentence never starts lowercase; neutral words', () => {
-    const point = MEETING_CONSENT_LABELS_RU.seriesPoints(t(series))[2];
+    const point = MEETING_CONSENT_LABELS_RU.seriesPoints(
+      t(
+        consentRequest(
+          'series',
+          consentDisclosure('ru', { facts: { missedMembersCanWatch: true } }),
+        ),
+      ),
+    )[2];
     expect(point).toContain(
       'Смотреть запись могут также CommittedMe moderators, но только при проверке жалобы',
     );
@@ -170,7 +205,11 @@ describe('consent labels', () => {
     expect(MEETING_CONSENT_LABELS_DE.waiting).toBe(
       'Keine Aufnahme. Wir warten, bis alle zustimmen.',
     );
-    expect(MEETING_CONSENT_LABELS_DE.seriesPoints(t(series))[2]).toContain(
+    const missedOn = consentRequest(
+      'series',
+      consentDisclosure('de', { facts: { missedMembersCanWatch: true } }),
+    );
+    expect(MEETING_CONSENT_LABELS_DE.seriesPoints(t(missedOn))[2]).toContain(
       'dafür braucht es die Zustimmung aller, die dabei waren, oder der Person, die die Gruppe gegründet hat',
     );
   });
@@ -186,6 +225,18 @@ describe('consent labels', () => {
         hourCycle: 'h12',
       }),
     ).toBe('Tue, Nov 17, 2:00 PM');
+  });
+
+  it("reads the day and the clock the locale's own way, in one format (N4)", () => {
+    const at = (locale: string) =>
+      formatConsentCallTime('2026-11-17T19:00:00Z', {
+        timeZone: 'Europe/Dublin',
+        locale,
+      });
+    expect(at('en-US')).toBe('Tue, Nov 17, 7:00 PM');
+    expect(at('en-GB')).toBe('Tue 17 Nov, 19:00');
+    expect(at('de')).toBe('Di., 17. Nov., 19:00');
+    expect(at('ru')).toBe('вт, 17 нояб., 19:00');
   });
 });
 

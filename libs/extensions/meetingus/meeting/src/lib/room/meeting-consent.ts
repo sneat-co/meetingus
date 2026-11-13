@@ -1,4 +1,4 @@
-import { IMeetingRecording, formatMeetingTime } from './meeting-room-view';
+import { IMeetingRecording } from './meeting-room-view';
 
 /**
  * Recording consent as the room shows it: the request someone made (for
@@ -125,8 +125,10 @@ export interface IMeetingConsentLabels {
   locale: string;
   /** Shown on the prompt while the wording is a draft; '' hides it. */
   draftNotice: string;
-  /** Shown instead of a request this set cannot render. */
+  /** Shown instead of a request in a wording this set is not. */
   wordingMismatch: string;
+  /** Shown instead of a request whose disclosure lacks a fact. */
+  requestUnavailable: string;
   seriesTitle: (t: IMeetingConsentText) => string;
   callTitle: string;
   changeTitle: string;
@@ -145,7 +147,7 @@ export interface IMeetingConsentLabels {
   decideLater: string;
   /** Under "Decide later": what putting it off means. */
   decideLaterNote: string;
-  /** On the text's foot while more of it is below. */
+  /** On the text's foot while more of it is below (a scroll hint). */
   scrollForMore: string;
   /** The chip that re-opens a prompt put off: "Recording request · Answer". */
   deferredChip: string;
@@ -200,6 +202,8 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
   draftNotice: 'Draft wording, not yet reviewed',
   wordingMismatch:
     "We can't show the recording request in this version of the app. Recording stays off.",
+  requestUnavailable:
+    "The recording request can't be shown right now. Recording stays off.",
   seriesTitle: (t) =>
     t.oneToOne ? 'Record your calls together?' : "Record this group's calls?",
   callTitle: 'Record this call?',
@@ -222,7 +226,7 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
       : [
           'A call is recorded only if everyone in it has agreed. If anyone says no, that call is not recorded.',
           'Recordings include your video, your voice and anything shared on screen.',
-          `Who can watch: the people who were in that call${t.missedMembersCanWatch ? ', and members of this group who missed it' : ''}. A member who missed it can ask to watch; that needs the approval of everyone who was in the call, or of the group's ${by(t, 'mentor', 'creator')}. ${t.moderators} can watch only when reviewing a report about that call.`,
+          `Who can watch: the people who were in that call${t.missedMembersCanWatch ? ', and members of this group who missed it' : ''}.${t.missedMembersCanWatch ? ` A member who missed it can ask to watch; that needs the approval of everyone who was in the call, or of the group's ${by(t, 'mentor', 'creator')}.` : ''} ${t.moderators} can watch only when reviewing a report about that call.`,
           'Each recording is deleted after 30 days.',
           'Everyone in the group can see that a recording exists.',
           "You can change your answer at any time in the group's settings. A change applies straight away: if you withdraw during a call, recording stops at once and you stay in the call. Anything recorded before you withdrew is kept until it is deleted after 30 days.",
@@ -234,7 +238,7 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
     'The recording includes your video, your voice and anything shared on screen.',
     t.oneToOne
       ? `Who can watch: only the two of you. ${t.moderators} can watch only when reviewing a report about this call.`
-      : `Who can watch: the people who were in this call${t.missedMembersCanWatch ? ', and members of this group who missed it' : ''}. A member who missed it can ask to watch; that needs the approval of everyone who was in the call, or of the group's ${by(t, 'mentor', 'creator')}. ${t.moderators} can watch only when reviewing a report about this call.`,
+      : `Who can watch: the people who were in this call${t.missedMembersCanWatch ? ', and members of this group who missed it' : ''}.${t.missedMembersCanWatch ? ` A member who missed it can ask to watch; that needs the approval of everyone who was in the call, or of the group's ${by(t, 'mentor', 'creator')}.` : ''} ${t.moderators} can watch only when reviewing a report about this call.`,
     'It is deleted after 30 days.',
   ],
   yesSeries: 'Yes, record all calls',
@@ -301,6 +305,8 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
   draftNotice: 'Entwurf, noch nicht geprüft',
   wordingMismatch:
     'Die Anfrage zur Aufnahme kann in dieser App-Version nicht angezeigt werden. Es wird nicht aufgenommen.',
+  requestUnavailable:
+    'Die Anfrage zur Aufnahme kann gerade nicht angezeigt werden. Es wird nicht aufgenommen.',
   seriesTitle: (t) =>
     t.oneToOne
       ? 'Eure Treffen aufnehmen?'
@@ -325,7 +331,7 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
       : [
           'Ein Treffen wird nur aufgenommen, wenn alle Anwesenden zugestimmt haben. Sagt jemand Nein, wird es nicht aufgenommen.',
           'Aufnahmen enthalten dein Video, deine Stimme und alles, was auf dem Bildschirm geteilt wird.',
-          `Wer sie ansehen kann: die Personen, die bei dem Treffen dabei waren${t.missedMembersCanWatch ? ', und Mitglieder dieser Gruppe, die es verpasst haben' : ''}. Wer es verpasst hat, kann darum bitten; dafür braucht es die Zustimmung aller, die dabei waren, oder ${by(t, 'der Person, die die Gruppe betreut', 'der Person, die die Gruppe gegründet hat')}. Außerdem ${t.moderators}, aber nur, wenn sie eine Meldung zu diesem Treffen prüfen.`,
+          `Wer sie ansehen kann: die Personen, die bei dem Treffen dabei waren${t.missedMembersCanWatch ? ', und Mitglieder dieser Gruppe, die es verpasst haben' : ''}.${t.missedMembersCanWatch ? ` Wer es verpasst hat, kann darum bitten; dafür braucht es die Zustimmung aller, die dabei waren, oder ${by(t, 'der Person, die die Gruppe betreut', 'der Person, die die Gruppe gegründet hat')}.` : ''} Außerdem ${t.moderators}, aber nur, wenn sie eine Meldung zu diesem Treffen prüfen.`,
           'Jede Aufnahme wird nach 30 Tagen gelöscht.',
           'Alle in der Gruppe sehen, dass es eine Aufnahme gibt.',
           'Du kannst deine Antwort jederzeit in den Gruppeneinstellungen ändern. Das gilt sofort: Ziehst du sie während eines Treffens zurück, endet die Aufnahme sofort und du bleibst im Treffen. Was davor aufgenommen wurde, bleibt bis zur Löschung nach 30 Tagen erhalten.',
@@ -337,7 +343,7 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
     'Die Aufnahme enthält dein Video, deine Stimme und alles, was auf dem Bildschirm geteilt wird.',
     t.oneToOne
       ? `Wer sie ansehen kann: nur ihr beide. Außerdem ${t.moderators}, aber nur, wenn sie eine Meldung zu diesem Treffen prüfen.`
-      : `Wer sie ansehen kann: die Personen, die bei diesem Treffen dabei waren${t.missedMembersCanWatch ? ', und Mitglieder dieser Gruppe, die es verpasst haben' : ''}. Wer es verpasst hat, kann darum bitten; dafür braucht es die Zustimmung aller, die dabei waren, oder ${by(t, 'der Person, die die Gruppe betreut', 'der Person, die die Gruppe gegründet hat')}. Außerdem ${t.moderators}, aber nur, wenn sie eine Meldung zu diesem Treffen prüfen.`,
+      : `Wer sie ansehen kann: die Personen, die bei diesem Treffen dabei waren${t.missedMembersCanWatch ? ', und Mitglieder dieser Gruppe, die es verpasst haben' : ''}.${t.missedMembersCanWatch ? ` Wer es verpasst hat, kann darum bitten; dafür braucht es die Zustimmung aller, die dabei waren, oder ${by(t, 'der Person, die die Gruppe betreut', 'der Person, die die Gruppe gegründet hat')}.` : ''} Außerdem ${t.moderators}, aber nur, wenn sie eine Meldung zu diesem Treffen prüfen.`,
     'Sie wird nach 30 Tagen gelöscht.',
   ],
   yesSeries: 'Ja, alle Treffen aufnehmen',
@@ -353,7 +359,7 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
   yesCall: 'Ja, dieses Treffen aufnehmen',
   decideLater: 'Später entscheiden',
   decideLaterNote: 'Bis zu deiner Antwort wird nicht aufgenommen.',
-  scrollForMore: 'Weiterlesen',
+  scrollForMore: 'Nach unten scrollen',
   deferredChip: 'Anfrage zur Aufnahme',
   deferredAnswer: 'Antworten',
   seriesReassurance: (t) =>
@@ -405,6 +411,8 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
   draftNotice: 'Черновик текста, ещё не проверен',
   wordingMismatch:
     'В этой версии приложения нельзя показать запрос на запись. Запись не ведётся.',
+  requestUnavailable:
+    'Запрос на запись сейчас нельзя показать. Запись не ведётся.',
   seriesTitle: (t) =>
     t.oneToOne ? 'Записывать ваши встречи?' : 'Записывать встречи этой группы?',
   callTitle: 'Записать эту встречу?',
@@ -426,7 +434,7 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
       : [
           'Встреча записывается, только если согласились все её участники. Если кто-то против, встреча не записывается.',
           'В записи будут ваше видео, ваш голос и всё, что показывают на экране.',
-          `Кто может смотреть: участники этой встречи${t.missedMembersCanWatch ? ' и члены группы, которые её пропустили' : ''}. Пропустивший встречу может попросить доступ; для этого нужно согласие всех участников встречи или ${by(t, 'ментора группы', 'создателя группы')}. Смотреть запись могут также ${t.moderators}, но только при проверке жалобы на эту встречу.`,
+          `Кто может смотреть: участники этой встречи${t.missedMembersCanWatch ? ' и члены группы, которые её пропустили' : ''}.${t.missedMembersCanWatch ? ` Пропустивший встречу может попросить доступ; для этого нужно согласие всех участников встречи или ${by(t, 'ментора группы', 'создателя группы')}.` : ''} Смотреть запись могут также ${t.moderators}, но только при проверке жалобы на эту встречу.`,
           'Каждая запись удаляется через 30 дней.',
           'Все в группе видят, что запись есть.',
           'Ответ можно изменить в любой момент в настройках группы. Изменение действует сразу: если вы откажетесь во время встречи, запись сразу остановится, а вы останетесь во встрече. Записанное до отказа хранится до удаления через 30 дней.',
@@ -438,7 +446,7 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
     'В записи будут ваше видео, ваш голос и всё, что показывают на экране.',
     t.oneToOne
       ? `Кто может смотреть: только вы двое. Смотреть запись могут также ${t.moderators}, но только при проверке жалобы на эту встречу.`
-      : `Кто может смотреть: участники этой встречи${t.missedMembersCanWatch ? ' и члены группы, которые её пропустили' : ''}. Пропустивший встречу может попросить доступ; для этого нужно согласие всех участников встречи или ${by(t, 'ментора группы', 'создателя группы')}. Смотреть запись могут также ${t.moderators}, но только при проверке жалобы на эту встречу.`,
+      : `Кто может смотреть: участники этой встречи${t.missedMembersCanWatch ? ' и члены группы, которые её пропустили' : ''}.${t.missedMembersCanWatch ? ` Пропустивший встречу может попросить доступ; для этого нужно согласие всех участников встречи или ${by(t, 'ментора группы', 'создателя группы')}.` : ''} Смотреть запись могут также ${t.moderators}, но только при проверке жалобы на эту встречу.`,
     'Запись удаляется через 30 дней.',
   ],
   yesSeries: 'Да, записывать все встречи',
@@ -454,7 +462,7 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
   yesCall: 'Да, записать эту встречу',
   decideLater: 'Решить позже',
   decideLaterNote: 'Пока вы не ответите, запись не ведётся.',
-  scrollForMore: 'Читать дальше',
+  scrollForMore: 'Прокрутите вниз',
   deferredChip: 'Запрос на запись',
   deferredAnswer: 'Ответить',
   seriesReassurance: (t) =>
@@ -566,8 +574,9 @@ export function consentProblem(
 }
 
 /**
- * How times read: the host passes the viewer's zone and their locale's
- * hour cycle (`h23` "19:00", `h12` "7:00 PM"); left out, the locale decides.
+ * How times read: the viewer's zone and locale (e.g. `en-GB`, not `en`,
+ * for a viewer in Ireland). `hourCycle` only when the viewer chose a clock
+ * (`h23` "19:00", `h12` "7:00 PM"); left out, the locale's own is used.
  */
 export interface IMeetingConsentTimeFormat {
   timeZone?: string;
@@ -575,20 +584,26 @@ export interface IMeetingConsentTimeFormat {
   hourCycle?: 'h12' | 'h23';
 }
 
-/** "Tue 19 Nov, 19:00" in the viewer's locale and zone. */
+/**
+ * "Tue 17 Nov, 19:00" (en-GB), "Tue, Nov 17, 7:00 PM" (en-US), "Di., 17.
+ * Nov., 19:00": one format, so the locale orders the day and picks the
+ * clock; `hourCycle` only when the viewer chose one.
+ */
 export function formatConsentCallTime(
   start: string,
   f: IMeetingConsentTimeFormat = {},
 ): string {
   const d = new Date(start);
   if (Number.isNaN(d.getTime())) return start;
-  const day = new Intl.DateTimeFormat(f.locale, {
+  return new Intl.DateTimeFormat(f.locale, {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
+    hour: f.hourCycle === 'h23' ? '2-digit' : 'numeric',
+    minute: '2-digit',
+    hourCycle: f.hourCycle,
     timeZone: f.timeZone,
   }).format(d);
-  return `${day}, ${formatMeetingTime(d, f)}`;
 }
 
 /** The facts the sentences need: the disclosure's facts and the request's. */
@@ -893,7 +908,9 @@ export function meetingConsentRecording(
   const said =
     needed && r
       ? consentProblem(r, l)
-        ? l.wordingMismatch
+        ? consentProblem(r, l) === 'facts'
+          ? l.requestUnavailable
+          : l.wordingMismatch
         : l.promptAnnouncement(
             r.scope === 'series' ? l.seriesTitle(consentText(r)) : l.callTitle,
           )

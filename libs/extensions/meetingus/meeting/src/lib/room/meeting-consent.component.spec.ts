@@ -185,31 +185,77 @@ describe('MeetingConsentComponent', () => {
     }
   });
 
-  it("in the call's column the text keeps at least 55 %, 11.5em (184 px) and the first three points, under the fade", async () => {
-    // Outside a column the text is in the page's flow: no minimum.
-    expect(root().querySelector<HTMLElement>('.read')?.style.minHeight).toBe(
-      '',
-    );
-    // The room's wide call gives the panel a height (--smc-h).
-    // (Set on the panel itself: the test DOM does not inherit it.)
+  it('bounded, only the text scrolls: the answers, the reassurance and the privacy link never do', async () => {
+    // In the page's flow (phones): nothing bounded, every note on show.
+    const read = () => root().querySelector<HTMLElement>('.read');
+    expect(read()?.style.maxHeight).toBe('');
+    expect(must('consent').classList.contains('compact')).toBe(false);
+    // The wide call's column (--smc-h; set on the panel: the test DOM
+    // does not inherit it), shorter than 640 px.
     must('consent').style.setProperty('--smc-h', '100%');
-    must('consent-text').dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new Event('resize'));
     await render();
-    const min = root().querySelector<HTMLElement>('.read')?.style.minHeight;
-    // The whole text, or at least 55 %, 11.5em and the third point's end
-    // plus the "Scroll for more" fade (52 px) where the text is longer.
-    expect(min).toMatch(/^min\(\d+px, max\(55%, 11\.5em, \d+px\)\)$/);
-    expect(Number(min?.match(/(\d+)px\)\)$/)?.[1])).toBeGreaterThanOrEqual(52);
-    // ...and never taller than the text, so the choices follow it.
-    expect(root().querySelector<HTMLElement>('.read')?.style.maxHeight).toMatch(
-      /^\d+px$/,
+    // The text's box is never taller than the text, so the choices follow.
+    expect(read()?.style.maxHeight).toMatch(/^\d+px$/);
+    // The answers side by side, one size, label only; each note stays its
+    // description, and the way out keeps its note on show.
+    expect(must('consent').classList.contains('compact')).toBe(true);
+    const choices = must('consent').querySelector<HTMLElement>('.choices');
+    expect(choices?.style.getPropertyValue('--smc-n')).toBe('3');
+    for (const id of ['series', 'call', 'no']) {
+      const b = must('consent-' + id);
+      const note = b.getAttribute('aria-describedby') ?? '';
+      expect(
+        root().querySelector('#' + note)?.textContent?.length,
+      ).toBeGreaterThan(0);
+    }
+    expect(must('consent-later').textContent).toContain(
+      'Recording stays off until you answer.',
     );
-    // The stylesheet's floor for the column: >= 160 px whatever the text.
+    // One scroll area: the panel has no hint of its own.
+    expect(el('consent-below')).toBeNull();
+    expect(root().querySelectorAll('.more').length).toBeLessThanOrEqual(1);
+    // The foot is outside the text's scroll area, after it.
+    const foot = must('consent').querySelector('.foot');
+    expect(must('consent-text').contains(foot)).toBe(false);
     const css = readFileSync(
-      resolve(__dirname, 'meeting-room-consent-slot.component.scss'),
+      resolve(__dirname, 'meeting-consent.component.scss'),
       'utf8',
     );
-    expect(css).toContain('--smc-text-min: max(55%, 11.5em);');
+    expect(css).toMatch(/\.foot \{[^}]*flex: none;/);
+    expect(css).toMatch(
+      /\.compact \.choices \{\s*grid-template-columns: repeat\(var\(--smc-n\), minmax\(0, 1fr\)\);/,
+    );
+    expect(css).toMatch(/\.compact \.quiet \{\s*grid-column: 1 \/ -1;/);
+  });
+
+  it('a change from a full yes keeps its notes (they say what stops); one after a no is compact', async () => {
+    await set({ mine: 'series', recording: 'recording' });
+    host.changing.set(true);
+    await render();
+    must('consent').style.setProperty('--smc-h', '100%');
+    window.dispatchEvent(new Event('resize'));
+    await render();
+    expect(must('consent').classList.contains('compact')).toBe(false);
+    host.changing.set(false);
+    await set({ mine: 'no', recording: 'off' });
+    host.changing.set(true);
+    await render();
+    must('consent').style.setProperty('--smc-h', '100%');
+    window.dispatchEvent(new Event('resize'));
+    await render();
+    expect(must('consent').classList.contains('compact')).toBe(true);
+    host.changing.set(false);
+  });
+
+  it('a wide invitation fits the window: the prompt gets a height, the text scrolls', async () => {
+    must('consent').style.setProperty('--smc-fit', '1');
+    window.dispatchEvent(new Event('resize'));
+    await render();
+    const max = Number.parseInt(must('consent').style.maxHeight, 10);
+    expect(max).toBeGreaterThanOrEqual(360);
+    expect(max).toBeLessThanOrEqual(Math.max(360, window.innerHeight - 40));
+    expect(must('consent').classList.contains('compact')).toBe(max < 640);
   });
 
   it('makes the way out the quiet one, the same size, with its note', () => {
@@ -413,7 +459,10 @@ describe('MeetingConsentComponent', () => {
       ),
     });
     expect(el('consent')).toBeNull();
-    expect(el('consent-problem')).not.toBeNull();
+    // Not "this version of the app": updating would not help.
+    expect(text('consent-problem')).toBe(
+      "The recording request can't be shown right now. Recording stays off.",
+    );
     expect(error).toHaveBeenCalledWith(expect.stringContaining('privacyEmail'));
     expect(host.mismatches).toEqual([]);
   });

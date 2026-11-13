@@ -249,14 +249,22 @@ of your own must be complete: there is no silent English fallback).
 
 The prompt never covers the call's controls: Exit and Mute stay on screen
 without scrolling at 390×600, 390×844, 1280×720, 1280×800 and 1366×768.
-In the wide column the text comes first and always has room: its box keeps
-at least 55 % of the column, 11.5em, and the end of the third point (above
-the "Scroll for more" fade), so the asker and the first three points show
-before any choice. The choices follow it, stacked and equal; where the
-column is too short for both (1280×720, and German or Russian at 1366×768)
-the column scrolls to them, says "Scroll for more", and never disables an
-answer for where it is scrolled. The screenshot harness's layout script
-checks all of this in English, German and Russian. The agenda draws itself as a panel
+Wide (the call's column, and the invitation, which fits the window) the
+prompt never shows a "yes" while a "no" is out of view: only its text
+scrolls (one scroll area, one "Scroll for more" hint), and every answer,
+"Decide later", the reassurance and the privacy link are always in view
+together. Under 640 px of height the answers stand side by side, one size
+and one row ("No" beside the "yes" answers), label only: each note stays
+the answer's description for screen readers and repeats the points;
+"Decide later" spans the row below with its note. A change from a full yes keeps
+its notes stacked (they say what stops; there are no points). Phones keep the page's flow: the
+whole text, then the choices with their notes. The screenshot harness's
+layout script checks every consent state at 1280×720, 1280×800, 1366×768
+(with and without a toolbar), 1440×900 and 1920×1080 in English, German
+and Russian: each choice, the reassurance and the link inside the viewport
+and unclipped, exactly one hint while the text scrolls (none otherwise)
+with three lines visible above it, and side-by-side answers of one size in
+one row. The agenda draws itself as a panel
 beside the video and as a sheet under the controls on phones, with the
 one-line summary ("Maria's turn · 1:45 left") always shown and the list
 folded behind it. `plain` takes its border and fill away for a host that
@@ -343,9 +351,11 @@ Pick the set with `consentLabelsFor(disclosure)` (`MEETING_CONSENT_LABEL_SETS`
 or your own sets). The component renders a request only when the set's
 `wordingId` and `locale` are the disclosure's and every fact is present
 (none has a default; `oneToOne` must agree with `kind`). Otherwise it shows
-"We can't show the recording request in this version of the app. Recording
-stays off.", offers no answer, and emits `(wordingMismatch)` (a wording it
-does not have) or, in dev mode, logs which fact is missing. `(answered)` and
+no answer and one line: for a wording it does not have, "We can't show the
+recording request in this version of the app. Recording stays off." and
+`(wordingMismatch)`; for a missing fact (a server or host defect, which no
+update fixes), "The recording request can't be shown right now. Recording
+stays off." and, in dev mode, a log naming the fact. `(answered)` and
 `(withdrawn)` echo `wordingId`, `locale`, `version`, `hash` and `kind`
 exactly as they came.
 
@@ -397,10 +407,10 @@ region says the status sentence once (`IMeetingRecording.spoken`).
    person asking how many have not agreed. This build shows no counts and
    no refusal to anyone, so a "no" cannot be singled out in a small group.
 2. (Q5) When missed members can't watch (`missedMembersCanWatch: false`),
-   the draft still has the sentence about a member who missed a call asking
-   to watch. It is kept as drafted.
+   this build leaves out the draft's sentence about a member who missed a
+   call asking to watch; it shows only while the setting is on.
 3. "Decide later" and its line "Recording stays off until you answer.",
-   "Scroll for more", the chip, "Not this call" / "Record this call too", the
+   "Scroll for more", the chip, the "can't be shown right now" sentence, "Not this call" / "Record this call too", the
    failure sentence and the wording-mismatch sentence are new text, not in
    the draft.
 
@@ -445,8 +455,11 @@ what the room shows:
 The credential goes straight to the room and is never part of `state()`.
 
 `hourCycle` (`'h12' | 'h23'`) on the room, the consent prompt, the agenda
-and the entry flow's `time` picks "7:00 PM" or "19:00"; left out, the locale
-decides.
+and the entry flow's `time` is the viewer's own clock, when they chose one
+("7:00 PM" or "19:00"); left out, the locale decides. Pass a full locale
+(`en-GB` for a viewer in Ireland, not `en`): the consent prompt formats the
+call's day and time in one go, so the locale orders both ("Tue 17 Nov,
+19:00"; `en-US` "Tue, Nov 17, 7:00 PM").
 
 This library was generated with [Nx](https://nx.dev).
 

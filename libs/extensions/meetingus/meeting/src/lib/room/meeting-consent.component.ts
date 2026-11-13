@@ -55,9 +55,11 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
  * fact; otherwise it says so, offers no answer and emits `wordingMismatch`.
  *
  * Project it into the room with `roomConsent`: a section of the invitation
- * before joining; in the call a panel over the lower part of the video
- * (wide) or a section under the controls (phones). The same element
- * throughout, so joining never dismisses it.
+ * before joining; in the call a column at the video's right (wide) or a
+ * section under the controls (phones). The same element throughout, so
+ * joining never dismisses it. Wide, the prompt fits its column or the
+ * window and only its text scrolls: every answer, the reassurance and the
+ * privacy link are always in view together.
  */
 @Component({
   selector: 'sneat-meeting-consent',
@@ -67,12 +69,17 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
     '[attr.hidden]': 'shown() ? null : ""',
     '[attr.data-shows]': 'shown()',
     '(keydown.escape)': 'escape()',
+    '(window:resize)': 'measure()',
   },
   template: `
     @switch (shown()) {
       @case ('problem') {
         <p class="problem" role="status" data-testid="consent-problem">
-          {{ labels().wordingMismatch }}
+          {{
+            problem() === 'facts'
+              ? labels().requestUnavailable
+              : labels().wordingMismatch
+          }}
         </p>
       }
       @case ('chip') {
@@ -92,19 +99,16 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
           <section
             #panel
             role="dialog"
-            (scroll)="measure()"
             data-testid="consent"
+            [class.compact]="compact()"
+            [style.max-height]="fitMax()"
             [attr.data-mode]="p.mode"
             [attr.aria-labelledby]="id + '-t'"
             [attr.aria-describedby]="
               (labels().draftNotice ? id + '-d ' : '') + id + '-b'
             "
           >
-            <div
-              class="read"
-              [style.min-height]="readMin()"
-              [style.max-height]="readMax()"
-            >
+            <div class="read" [style.max-height]="readMax()">
               <div
                 #text
                 class="text"
@@ -146,6 +150,7 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
                 class="choices"
                 role="group"
                 [attr.aria-label]="labels().answersLabel"
+                [style.--smc-n]="p.choices.length"
               >
                 @for (c of p.choices; track c.id) {
                   <button
@@ -198,18 +203,6 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
                 </button>
               </p>
             </div>
-            @if (below()) {
-              <button
-                type="button"
-                class="more below"
-                tabindex="-1"
-                aria-hidden="true"
-                data-testid="consent-below"
-                (click)="scrollBelow()"
-              >
-                {{ labels().scrollForMore }} ↓
-              </button>
-            }
           </section>
         }
       }
@@ -229,7 +222,9 @@ export class MeetingConsentComponent {
   readonly deferred = model(false);
   readonly timeZone = input<string | undefined>(undefined);
   readonly locale = input<string | undefined>(undefined);
-  /** `h23` "19:00" or `h12` "7:00 PM"; left out, the locale decides. */
+  /** The viewer's own clock, if they chose one (`h23` "19:00", `h12`
+   *  "7:00 PM"); left out, the locale's is used. Pass a full locale
+   *  (`en-GB`) as `locale` so the day reads the viewer's way too. */
   readonly hourCycle = input<'h12' | 'h23' | undefined>(undefined);
   /** A "yes" or a "no" to the request, with the wording's identity as it came. */
   readonly answered = output<IMeetingConsentAnswer>();
@@ -252,18 +247,19 @@ export class MeetingConsentComponent {
   /** The text is longer than its box, and the part below is unread. */
   protected readonly scrolls = signal(false);
   protected readonly more = signal(false);
-  /** In the call's column: the panel itself has more below (the choices). */
-  protected readonly below = signal(false);
-  /** In the call's column: the text's box, at least to the third point's end. */
-  protected readonly readMin = signal<string | null>(null);
-  /** …and never more than the text, so the choices follow it. */
+  /** Bounded (the wide call's column, a wide invitation): the text's box
+   *  is never taller than the text, so the choices follow it. */
   protected readonly readMax = signal<string | null>(null);
+  /** A wide invitation: the prompt fits the window, so its choices show. */
+  protected readonly fitMax = signal<string | null>(null);
+  /** Bounded and short: the answers side by side, label only. */
+  protected readonly compact = signal(false);
   private readonly text = viewChild<ElementRef<HTMLElement>>('text');
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
   /** Where the keyboard was before the prompt took it. */
   private returnTo: HTMLElement | undefined;
 
-  private readonly problem = computed(() => {
+  protected readonly problem = computed(() => {
     const r = this.state().request;
     return r ? consentProblem(r, this.labels()) : undefined;
   });
@@ -350,9 +346,9 @@ export class MeetingConsentComponent {
         untracked(() => {
           this.scrolls.set(false);
           this.more.set(false);
-          this.below.set(false);
-          this.readMin.set(null);
           this.readMax.set(null);
+          this.fitMax.set(null);
+          this.compact.set(false);
         });
         return;
       }
@@ -412,46 +408,44 @@ export class MeetingConsentComponent {
     if (this.changing()) this.changing.set(false);
   }
 
+  /**
+   * Bounded, only the text scrolls: the choices, the reassurance and the
+   * privacy link never do, so no answer is ever shown without the others.
+   * The room bounds the prompt (`--smc-h`, the wide call's column) or asks
+   * it to fit the window (`--smc-fit`, a wide invitation).
+   */
   protected measure(): void {
     const el = this.text()?.nativeElement;
     const panel = this.panel()?.nativeElement;
-    if (!el || !panel) return;
-    // A column (the room's wide call) bounds the panel's height; there the
-    // text's box keeps the first three points whole, at least.
-    const column =
-      getComputedStyle(panel).getPropertyValue('--smc-h').trim() !== '';
-    const third = el.querySelectorAll('li')[2] as HTMLElement | undefined;
-    // (+ the "Scroll for more" fade's height, so it never covers them) and
-    // 55 % of the column, or the whole text where that is shorter.
+    const win = this.host.ownerDocument.defaultView;
+    if (!el || !panel || !win) return;
+    const css = win.getComputedStyle(panel);
+    const column = css.getPropertyValue('--smc-h').trim() !== '';
+    const fit = !column && css.getPropertyValue('--smc-fit').trim() !== '';
+    let room = column ? panel.clientHeight : 0;
+    if (fit) {
+      // From the prompt's top (in the page) to the window's foot.
+      const top = panel.getBoundingClientRect().top + win.scrollY;
+      room = Math.max(360, Math.floor(win.innerHeight - top - 40));
+    }
+    this.fitMax.set(fit ? `${room}px` : null);
     const last = el.lastElementChild as HTMLElement | null;
     const whole = Math.ceil(last ? last.offsetTop + last.offsetHeight + 4 : 0);
-    const need = third
-      ? Math.ceil(third.offsetTop + third.offsetHeight + 52)
-      : 0;
-    this.readMax.set(column ? `${whole}px` : null);
-    this.readMin.set(
-      !column
-        ? null
-        : third
-          ? `min(${whole}px, max(55%, 11.5em, ${need}px))`
-          : `${whole}px`,
+    this.readMax.set(column || fit ? `${whole}px` : null);
+    // Under 640 px the answers go side by side, label only, wherever the
+    // disclosure's points are shown (their notes repeat them and stay their
+    // descriptions); a change from a full yes keeps its notes.
+    this.compact.set(
+      (column || fit) && room < 640 && !!this.prompt()?.points.length,
     );
-    const left = (b: HTMLElement) =>
-      b.scrollHeight - b.clientHeight - b.scrollTop;
     this.scrolls.set(el.scrollHeight - el.clientHeight > 2);
-    this.more.set(left(el) > 8);
-    this.below.set(column && left(panel) > 8);
+    this.more.set(el.scrollHeight - el.clientHeight - el.scrollTop > 8);
   }
 
-  /** "Scroll for more": most of a box further down. */
+  /** "Scroll for more": most of the text's box further down. */
   protected scrollMore(): void {
     const el = this.text()?.nativeElement;
     el?.scrollBy({ top: el.clientHeight * 0.8, behavior: 'smooth' });
-  }
-
-  protected scrollBelow(): void {
-    const el = this.panel()?.nativeElement;
-    el?.scrollBy({ top: el.clientHeight * 0.6, behavior: 'smooth' });
   }
 
   /** "Decide later": nothing is sent; the person stays counted as not agreed. */

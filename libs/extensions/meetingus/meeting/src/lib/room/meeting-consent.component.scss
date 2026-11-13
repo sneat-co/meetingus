@@ -1,7 +1,7 @@
 /* No border or fill of its own: in the invitation it is a section of it,
-   under the controls a section of the page. In a wide call the room makes
-   it a column of the stage (--smc-h): then only the text scrolls, never
-   below --smc-text-min, and the choices stay in view under it. */
+   under the controls a section of the page. Wide, the room bounds it (the
+   call's column, --smc-h, or the window, --smc-fit): only the text
+   scrolls, the foot never does. */
 :host {
   display: block;
   color: var(--smr-text, inherit);
@@ -18,8 +18,6 @@ section {
   height: var(--smc-h, auto);
   max-width: var(--smc-max-w, 64ch);
   margin-inline: auto;
-  /* Only if the text's minimum and the choices outgrow the column. */
-  overflow-y: var(--smc-overflow, visible);
 }
 .read,
 .text {
@@ -28,14 +26,13 @@ section {
 }
 .read {
   position: relative;
-  min-height: var(--smc-text-min, auto);
+  min-height: 0;
 }
 .text {
   flex-direction: column;
   gap: 10px;
   min-height: 0;
   overflow: auto;
-  overscroll-behavior: contain;
 }
 button {
   color: inherit;
@@ -48,7 +45,7 @@ button {
   border: 0;
   background: none;
 }
-/* "Scroll for more" (only in the call's column) is drawn by the room's slot. */
+/* "Scroll for more" (only where bounded) is drawn by the room's slot. */
 p,
 h2,
 ul {
@@ -57,7 +54,6 @@ ul {
 }
 h2 {
   font-size: 1.125rem;
-  font-weight: 700;
 }
 .draft {
   align-self: flex-start;
@@ -66,7 +62,6 @@ h2 {
   border-radius: 999px;
   font-size: 0.75rem;
   font-weight: 600;
-  opacity: 0.85;
 }
 .text > p:not(.draft),
 ul {
@@ -88,7 +83,6 @@ ul {
    stacked; the way out is the quiet one, never the smaller one. */
 .choices {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .choices button,
@@ -110,6 +104,18 @@ ul {
 }
 .choices .quiet {
   background: none;
+}
+/* Bounded and short: every answer side by side, one size, label only (its
+   note stays its description); the way out under them, with its note. */
+.compact .choices {
+  grid-template-columns: repeat(var(--smc-n), minmax(0, 1fr));
+  font-size: 0.875rem;
+}
+.compact :not(.quiet) > .n {
+  display: none;
+}
+.compact .quiet {
+  grid-column: 1 / -1;
 }
 .c,
 .a {
@@ -148,8 +154,7 @@ ul {
 }
 /* A plain line of the section it sits in, never a box in a box. */
 .problem {
-  max-width: 64ch;
-  margin: 0 auto;
+  margin: 0;
   font-weight: 600;
 }
 button:disabled {
