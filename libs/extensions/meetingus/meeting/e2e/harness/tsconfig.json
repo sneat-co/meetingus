@@ -6,30 +6,24 @@
     "useDefineForClassFields": false,
     "strict": true,
     "skipLibCheck": true,
-    "lib": [
-      "ES2022",
-      "dom"
-    ],
-    "types": [
-      "vite/client"
-    ],
+    "lib": ["ES2022", "dom"],
+    "types": ["vite/client"],
     "paths": {
-      "@sneat/ext-meeting": [
-        "../../src/lib/room/index.ts"
-      ],
-      "@sneat/ext-meeting/testing": [
-        "../../testing/src/index.ts"
-      ]
+      "@sneat/ext-meeting": ["../../src/lib/room/index.ts"],
+      "@sneat/ext-meeting/testing": ["../../testing/src/index.ts"],
+      "@sneat/ext-meeting/daily": ["../../daily/src/index.ts"]
     }
   },
   "files": [
-    "main.ts"
+    "main.ts",
+    "qualify.ts",
+    "endings.ts",
+    "../../src/lib/room/fake-daily.test.ts"
   ],
   "include": [
     "../../src/lib/room/*.ts",
-    "../../testing/src/*.ts"
+    "../../testing/src/*.ts",
+    "../../daily/src/*.ts"
   ],
-  "exclude": [
-    "../../src/lib/room/*.spec.ts"
-  ]
+  "exclude": ["../../src/lib/room/*.spec.ts", "../../src/lib/room/*.test.ts"]
 }

@@ -45,11 +45,25 @@ button:focus-visible {
 .hint {
   opacity: 0.8;
 }
+:host(.noted) {
+  align-items: flex-start;
+}
+/* A button with its note under it: one unit, the note centred. */
+.with-note {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+}
 @container (max-width: 600px) {
   :host {
     align-self: stretch;
   }
-  button {
+  button,
+  .with-note {
     flex: 1 1 100%;
+  }
+  .with-note {
+    justify-items: stretch;
   }
 }

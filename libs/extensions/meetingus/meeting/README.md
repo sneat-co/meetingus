@@ -141,9 +141,12 @@ the room warns about it in dev mode: a short word, or, in a set without one,
 the full word a phone falls back to (`meetingControlLabelProblems(labels)`
 lists them, for a test of your own set).
 
-Outputs: `(exited)` carries `{ cause: 'user' | 'ended' | 'failed' | 'removed' }`
-and fires only after the call was joined (a failure while joining is only
-`(failed)`). Navigate away on `exited` when the cause is `user`.
+Outputs: `(exited)` carries `{ cause }` and fires only after the call was
+joined (a failure while joining is only `(failed)`): `user` (Exit was
+pressed), `failed` (the connection was lost for good), or why the call
+ended around the person: `ended`, `removed`, `displaced` (the same person
+joined on another device) or `ended-for-you` (the provider put them out
+without saying why). Navigate away on `exited` when the cause is `user`.
 `(cancelled)` carries `{ stage: 'entry' | 'joining' }` and fires when the
 person gives up before getting in: Cancel while the entry is asked for
 (`entry`), or Exit while the call is connecting (`joining`). The room shows
@@ -153,6 +156,32 @@ waiting. It never fires together with `exited`. After Exit the room offers "Back
 (primary, `(back)`) and "Rejoin"; after a refusal or a failure that cannot
 be retried, "Back to session" is the one, primary, action. The entry is
 requested again once, silently, when it comes back `entry-expired`.
+
+When the call ends without Exit, the notice says why, in plain words, and
+offers only what can work (every new entry goes through `requestEntry`,
+never an old credential):
+
+| Cause           | Notice                                | Buttons                                                                                        |
+| --------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `ended`         | "The call has ended."                 | Back to session                                                                                |
+| `removed`       | "You were removed from this call."    | Back to session                                                                                |
+| `displaced`     | "You're connected on another device." | Use this device instead (with "This disconnects your other device." under it), Back to session |
+| `ended-for-you` | "You're no longer in the call."       | Back to session, then Try again                                                                |
+
+`ended-for-you` is what a provider reports when it cannot tell an end, a
+removal and an expiry apart (Daily sends the same eject for all of them;
+most often the session simply closed, so the way back leads). Give the room
+`[explainEnding]` to tell it: a function of an `AbortSignal` that answers
+from the server's room state, `ended` (the room is closing, closed,
+cancelled or moved, or its time ran out), `removed` (the person's entry was
+revoked) or `unknown` (the room is still open to them). Meanwhile the notice
+shows a quiet spinner and "Back to session"; after at most
+`MEETING_EXPLAIN_ENDING_TIMEOUT_MS` (4 s), a rejection or `unknown`, Try
+again joins as the second way. `(exited)` waits for the answer and carries
+it. A host that enables Daily for real users should wire `explainEnding`:
+without it, every normal end the server closes with an eject reads
+"You're no longer in the call.". A full call says "This call is full." with
+Try again.
 
 Focus and speech: when the pressed button gives way to the next step, focus
 moves there (the microphone toggle in the call, the notice after a failure,
@@ -171,8 +200,10 @@ moves the layout.
 
 Labels: the words added in this version (`checkCamera`, `hidePreview`,
 `poorConnection`, `showEveryone`, `close`, `waitingForCamera`,
-`joinWithoutCamera`, `checkCameraAgain`, `previewTimeout` and the short
-control words) are optional in
+`joinWithoutCamera`, `checkCameraAgain`, `previewTimeout`, the short
+control words, and the endings `callEnded`, `callEndedForYou`,
+`removedFromCall`, `connectedElsewhere`, `useThisDevice` and
+`useThisDeviceNote`) are optional in
 `IMeetingRoomLabels`; a set without them gets the English words (the short
 control words fall back to the set's own full words), and `withMeetingLabels`
 warns about them in dev mode.
@@ -191,6 +222,13 @@ as the second way on, and the check button says "Check camera again". While
 the entry is asked for, the pressed button stays busy with its own words
 (never a dead "Join without camera"). With `allowAudioOnly` `false` Join
 stays the primary button.
+
+Microphone and camera at entry: both on by default (`startMicOn`,
+`startCameraOn`), as in a real room: people see and hear you as you come
+in. The room itself has no switches before joining; a host that offers
+"join muted" or "join without camera" binds those two inputs to its own
+controls (in `roomPrejoin`). "Join without camera" turns only the camera
+off, and Mute and Stop video work from the first second of the call.
 
 Adapter rules: do not touch `window`, devices or the network before `join`
 (the room creates a factory adapter only in the browser, after its first
@@ -216,6 +254,125 @@ signal of `'good' | 'poor'`; report `poor` only once it has lasted a few
 seconds.
 `FakeMeetingMediaAdapter` for tests and demos is in
 `@sneat/ext-meeting/testing`; it never keeps a credential.
+
+### Daily adapter (`@sneat/ext-meeting/daily`)
+
+`DailyRoomAdapter` puts the room on a Daily
+[call object](https://docs.daily.co/reference/daily-js/factory-methods/create-call-object)
+and draws its own video tiles (no Daily Prebuilt UI) in its one
+`sneat-meeting-media-root`. It does only what the room asks: join with the
+server's room URL and meeting token, mute, camera on and off, choose the
+camera, microphone and speaker, the "Check camera" preview, leave. It never
+records, transcribes, shares a screen, chats, sends app messages or starts a
+live stream, and it never sets a name: a person's name on a tile is the
+`user_name` the server put in the token, or what `participantName` says.
+
+Wiring, in the host that shows the room (one adapter per mounted room):
+
+```ts
+import { provideDailyRoomAdapter } from '@sneat/ext-meeting/daily';
+
+@Component({
+  providers: [
+    provideDailyRoomAdapter({
+      // The backend's token carries no user_name: name connections from
+      // the host's own map of aliases ({alias}-{slot} user ids).
+      participantName: ({ personAlias, isLocal, providerName }) =>
+        names.get(personAlias ?? '') || providerName || (isLocal ? 'You' : ''),
+      messages: { unsupportedBrowser: '…', deviceInUse: '…' },
+    }),
+  ],
+})
+```
+
+`@daily-co/daily-js` is an optional peer dependency (pinned exactly in the
+workspace, `>=0.94.0 <1.0.0` for consumers: Daily retires old daily-js
+versions, so keep it current). Nothing of it is in the main entry or in
+`@sneat/ext-meeting/testing`; the daily entry imports its types only and loads
+the code with `import()` on the first "Check camera" or join, so a page that
+never starts a call never downloads it (about 71 KB gzipped, plus the call
+machine bundle daily-js then fetches from Daily's CDN). An ESLint rule and a
+spec (`daily-entry-boundary.spec.ts`) keep it that way. Daily allows one call
+object per page: the adapter creates one per preview or call, destroys it
+when that ends, and waits for the previous one to be gone before the next.
+
+The entry exports only `DailyRoomAdapter`, `provideDailyRoomAdapter` and
+the types of their options (`DailyRoomAdapterOptions`, `IDailyRoomMessages`,
+`DailyNameFn`, `IDailyNameRequest`, and `DailyApi`/`DailyCallPort` for
+`load`); Daily's mappings and the stage stay internal. If remote voices are
+held back by the browser's autoplay rules (iOS Safari), they start on the
+person's next press or key.
+
+Options: `participantName`, `logger` (every Daily error, with tokens, JWTs
+and URL queries cut out; default the injected `ErrorLogger`, else
+`console.warn`), `messages` (the host's words for an unsupported browser and
+a camera or microphone held by another app, where the room has no reason of
+its own), `namesOnTiles` (default `true`), `poorConnectionAfterMs` (default
+4000), `roomHost` (hosts a token may be sent to; default `*.daily.co`, https
+only, no query: anything else fails as `provider-unavailable` without
+touching daily-js), `load` (tests).
+
+How Daily's outcomes show in the room:
+
+| Daily                                                                         | Room                                                                        |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `exp-token`, `nbf-token` at join                                              | `entry-expired` (the room asks the entry again once; never rejoins with it) |
+| `ejected` "Duplicate user_id" in the call (the same person on another device) | left, cause `displaced`                                                     |
+| `ejected` "Meeting has ended" in the call (eject, ban, room or token `exp`)   | left, cause `ended-for-you` (the host's `explainEnding` refines it)         |
+| `ejected` at join (banned)                                                    | `entry-refused`                                                             |
+| `no-room` in the call (the room was deleted: how the server ends a call)      | left, cause `ended`                                                         |
+| `exp-room`, `no-room` at join                                                 | `room-closed`                                                               |
+| `meeting-full`                                                                | `room-full`                                                                 |
+| `not-allowed`                                                                 | `entry-refused` (retryable)                                                 |
+| `connection-error`, join rejected                                             | `offline` when the browser is offline, else `network`                       |
+| `undefined-mediadevices`, `supportedBrowser().supported === false`            | `provider-unavailable` (not retryable, with `messages.unsupportedBrowser`)  |
+| `end-of-life` (Daily retired this daily-js version: upgrade it)               | `provider-unavailable` (not retryable, the room's own words)                |
+| camera / microphone permission denied                                         | `permission-denied-camera` / `permission-denied-microphone`                 |
+| no device, constraints not met                                                | `no-camera` / `no-microphone`                                               |
+| device in use by another app                                                  | `other` (retryable, with `messages.deviceInUse`)                            |
+| `network-connection` interrupted                                              | `reconnecting`, then `joined` again                                         |
+| `network-quality-change` `bad` for 4 s                                        | `connectionQuality` `poor`                                                  |
+
+Page requirements:
+
+- HTTPS (a secure context; `http://localhost` and `127.0.0.1` count) for
+  camera and microphone.
+- `Permissions-Policy` must not deny `camera`, `microphone`, `autoplay` or
+  `speaker-selection` to the page (for example
+  `camera=(self), microphone=(self), autoplay=(self), speaker-selection=(self)`).
+- Content-Security-Policy, from Daily's
+  [CSP guide](https://docs.daily.co/docs/guides/privacy-and-security/content-security-policy)
+  for a call object with `avoidEval: true` (which the adapter sets, so no
+  `'unsafe-eval'` is needed). Every `daily.co` host needs Daily's fallback
+  domains beside it, or the failover meant to save a call breaks it:
+
+  ```
+  script-src  'self' https://*.daily.co https://*.dailywebrtc.com https://*.dailywebrtc.net;
+  connect-src 'self' https://*.daily.co https://*.dailywebrtc.com https://*.dailywebrtc.net
+              https://prod-ks.pluot.blue
+              wss://*.daily.co wss://*.dailywebrtc.com wss://*.dailywebrtc.net;
+  worker-src  'self' blob:;
+  media-src   'self' blob: mediastream:;
+  ```
+
+  (No Banuba origins or `'wasm-unsafe-eval'`: the adapter uses no
+  background effects.)
+
+- Browsers, per
+  [`Daily.supportedBrowser()`](https://docs.daily.co/reference/daily-js/static-methods/supported-browser):
+  Chrome and Chromium-based Edge 75+, Firefox 91+, Safari 13.1+, iOS Safari
+  (and WKWebView browsers) 14.3+, current Android Chrome, Firefox and Samsung
+  Internet. Others fail as `provider-unavailable` before any call object is
+  made.
+
+Qualified against real Daily on 2026-11-13 ([results](docs/daily-qualification.md#results-2026-11-13)):
+two and three people see and hear each other, and every ending and entry
+error above was observed as mapped. Still provisional (not yet run): how an
+expired token behaves on Daily's own reconnect (Q4), a ban while offline
+(Q5 step 3), camera-off joins and blocked or busy devices (Q7), the order of
+`camera-error` and `joined-meeting`, the `network-quality-change` values
+other than `good`, speaker selection through `setOutputDeviceAsync`, and the
+cap with 12 real connections.
 
 ## A structured session around the room
 

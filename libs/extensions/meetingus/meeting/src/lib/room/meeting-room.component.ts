@@ -21,6 +21,8 @@ import {
   MEETING_MEDIA_ADAPTER_FACTORY,
   MeetingConnectionState,
   MeetingDeviceKind,
+  MeetingEndingExplanation,
+  MeetingLeftCause,
   MeetingMediaAdapter,
   MeetingMediaFailureReason,
 } from './meeting-media-adapter';
@@ -65,10 +67,17 @@ export interface IMeetingCancel {
 
 declare const ngDevMode: boolean | object | undefined;
 
-/** How a joined call ended. */
+/**
+ * How a joined call ended: `user` pressed Exit, `failed` lost the
+ * connection for good, or a `MeetingLeftCause` (`ended`, `removed`,
+ * `displaced`, `ended-for-you`), after the host's `explainEnding` answered.
+ */
 export interface IMeetingExit {
-  readonly cause: 'user' | 'ended' | 'failed' | 'removed';
+  readonly cause: 'user' | 'failed' | MeetingLeftCause;
 }
+
+/** How long the room waits for `explainEnding` before it says what it knows. */
+export const MEETING_EXPLAIN_ENDING_TIMEOUT_MS = 4000;
 
 /** What the host's entry call returns for the person who pressed Start or Join. */
 export interface IMeetingRoomEntry {
@@ -370,6 +379,8 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
                 <svg class="icon" aria-hidden="true" focusable="false">
                   <use href="#smr-info" />
                 </svg>
+              } @else if (status().tone === 'busy') {
+                <sneat-meeting-spinner />
               }
               <span>{{ status().text }}</span>
             </p>
@@ -464,6 +475,20 @@ export class MeetingRoomComponent {
   readonly previewTimeoutMs = input(20000);
   /** The small touches, each on unless set to `false` here (see `IMeetingRoomDelight`). */
   readonly delight = input<IMeetingRoomDelight>({});
+  /**
+   * Optional: asked when the adapter reports that the call ended for this
+   * person without saying why (`ended-for-you`; with Daily, every eject but
+   * a displaced device). Answer from the server's room state: `ended` (the
+   * room is closing, closed, cancelled or moved), `removed` (the person's
+   * entry was revoked) or `unknown`. Meanwhile the notice shows a quiet
+   * spinner and "Back to session"; the room waits at most
+   * `MEETING_EXPLAIN_ENDING_TIMEOUT_MS`, and a rejection, a timeout or
+   * `unknown` keeps "You're no longer in the call." with Try again as the
+   * second way. `exited` fires once the answer is in, with it as the cause.
+   */
+  readonly explainEnding = input<
+    ((signal: AbortSignal) => Promise<MeetingEndingExplanation>) | undefined
+  >(undefined);
 
   /** The person is in the room. */
   readonly entered = output<void>();
@@ -506,6 +531,13 @@ export class MeetingRoomComponent {
   private readonly maskExpiry = signal(false);
   /** Focus moved to the ended notice, which then speaks for itself. */
   private readonly noticeFocused = signal(false);
+  /** The host is being asked why the call ended for this person. */
+  private readonly explaining = signal(false);
+  /** The host's answer for the current `ended-for-you`. */
+  private readonly explained = signal<MeetingLeftCause | undefined>(undefined);
+  /** The adapter state the host was asked about (asked once each). */
+  private explainedFor: MeetingConnectionState | undefined;
+  private explainAbort: AbortController | undefined;
   protected readonly pinned = signal<string | undefined>(undefined);
   protected readonly previewOn = signal(false);
   /** The preview was asked for and has not shown yet. */
@@ -558,8 +590,12 @@ export class MeetingRoomComponent {
       return { status: 'idle' };
     }
     const failure = this.entryError();
-    return failure && NOT_IN_CALL.includes(a.status) && !this.opensLater()
-      ? { status: 'failed', ...failure }
+    if (failure && NOT_IN_CALL.includes(a.status) && !this.opensLater()) {
+      return { status: 'failed', ...failure };
+    }
+    const why = this.explained();
+    return why && a.status === 'left' && a.cause === 'ended-for-you'
+      ? { status: 'left', cause: why }
       : a;
   });
   private readonly inCall = computed(() =>
@@ -593,6 +629,7 @@ export class MeetingRoomComponent {
     connectionPoor:
       this.effects().connectionHint &&
       this.adapter().connectionQuality?.() === 'poor',
+    explainingEnding: this.explaining(),
     labels: this.text(),
   }));
   protected readonly status = computed(() => meetingStatus(this.statusInput()));
@@ -754,6 +791,7 @@ export class MeetingRoomComponent {
     destroyRef.onDestroy(() => {
       this.destroyed = true;
       this.abort?.abort();
+      this.explainAbort?.abort();
       this.stopPreview();
       // A join in flight finishes first; `enter()` then tears down.
       if (!this.joinStarted) this.teardown = this.release();
@@ -812,12 +850,21 @@ export class MeetingRoomComponent {
     let lastKey: string | undefined;
     effect(() => {
       const view = this.view();
-      const status = this.connection().status;
+      const c = this.connection();
+      const status = c.status;
+      const cause = c.status === 'left' ? (c.cause ?? '') : '';
       const key = `${view}|${status}`;
       const first = lastKey === undefined;
-      if (key === lastKey) return;
-      lastKey = key;
+      if (`${key}|${cause}` === lastKey) return;
+      const sameView = lastKey?.startsWith(`${key}|`);
+      lastKey = `${key}|${cause}`;
       if (first || status === 'reconnecting') {
+        untracked(() => this.noticeFocused.set(false));
+        return;
+      }
+      // Only the reason changed (the host explained the ending): focus stays
+      // on the notice, and the live region says the new words.
+      if (sameView) {
         untracked(() => this.noticeFocused.set(false));
         return;
       }
@@ -854,10 +901,14 @@ export class MeetingRoomComponent {
     // Report arrivals, failures and departures once each.
     effect(() => {
       const c = this.connection();
-      if (c === this.lastConnection) return;
+      // A departure waits for the host's explanation, so it is told once.
+      const holding = this.explaining();
+      if (c === this.lastConnection && (holding || !this.hasJoined)) return;
       const before = this.lastConnection?.status;
+      const changed = c !== this.lastConnection;
       this.lastConnection = c;
       if (
+        changed &&
         c.status === 'joined' &&
         before !== 'joined' &&
         before !== 'reconnecting'
@@ -865,14 +916,27 @@ export class MeetingRoomComponent {
         this.hasJoined = true;
         this.entered.emit();
       }
-      if (c.status === 'failed') {
+      if (changed && c.status === 'failed') {
         this.failed.emit({
           reason: c.reason,
           message: c.message,
           retryable: c.retryable,
         });
       }
-      if (this.hasJoined && !IN_CALL.includes(c.status)) {
+      if (this.hasJoined && !holding && !IN_CALL.includes(c.status)) {
+        // An ending the adapter cannot explain: ask the host first, once.
+        const explain = untracked(this.explainEnding);
+        if (
+          explain &&
+          !this.userExit &&
+          c.status === 'left' &&
+          c.cause === 'ended-for-you' &&
+          c !== this.explainedFor
+        ) {
+          this.explainedFor = c;
+          untracked(() => void this.explainWhy(explain));
+          return;
+        }
         this.hasJoined = false;
         const cause: IMeetingExit['cause'] =
           c.status === 'failed'
@@ -967,6 +1031,32 @@ export class MeetingRoomComponent {
       onCall.destroy();
       clearTimeout(frame);
     });
+  }
+
+  /** Asks the host why the call ended; bounded, and only the latest counts. */
+  private async explainWhy(
+    explain: (signal: AbortSignal) => Promise<MeetingEndingExplanation>,
+  ): Promise<void> {
+    this.explainAbort?.abort();
+    const ac = new AbortController();
+    this.explainAbort = ac;
+    this.explaining.set(true);
+    const timer = setTimeout(
+      () => ac.abort('timeout'),
+      MEETING_EXPLAIN_ENDING_TIMEOUT_MS,
+    );
+    let answer: MeetingEndingExplanation | undefined;
+    try {
+      answer = await abortable(explain(ac.signal), ac.signal);
+    } catch {
+      answer = undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (this.explainAbort !== ac || this.destroyed) return;
+    this.explainAbort = undefined;
+    if (answer === 'ended' || answer === 'removed') this.explained.set(answer);
+    this.explaining.set(false);
   }
 
   /** Leaves the call if there is one, then destroys an adapter this room made. */
@@ -1087,6 +1177,10 @@ export class MeetingRoomComponent {
     this.localEnd.set(false);
     this.joinCancelled.set(false);
     this.leaveUnconfirmed.set(false);
+    this.explainAbort?.abort();
+    this.explainAbort = undefined;
+    this.explaining.set(false);
+    this.explained.set(undefined);
     this.maskExpiry.set(true);
     this.userExit = false;
     this.cancelled_ = false;
