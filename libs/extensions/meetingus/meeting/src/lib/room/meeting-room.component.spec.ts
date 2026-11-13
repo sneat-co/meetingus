@@ -38,6 +38,8 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       [statusNote]="statusNote()"
       [testLabel]="testLabel()"
       [recording]="recording()"
+      [recordingAction]="recordingAction()"
+      (recordingPressed)="events.push('recording-pressed')"
       [startCameraOn]="startCameraOn()"
       [allowAudioOnly]="allowAudioOnly()"
       [roster]="roster()"
@@ -55,6 +57,9 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       <p class="agenda">{{ agenda() }}</p>
       <button type="button" class="elsewhere">Notes</button>
       <p roomPrejoin class="prejoin">Consent</p>
+      <div roomConsent class="consent-prompt" [hidden]="!consentShown()">
+        Record this call?
+      </div>
     </sneat-meeting-room>
   `,
 })
@@ -75,6 +80,8 @@ class HostComponent {
   readonly timeoutMs = signal(20000);
   readonly labels = signal<IMeetingRoomLabels>(MEETING_ROOM_LABELS_EN);
   readonly agenda = signal('Opening');
+  readonly consentShown = signal(false);
+  readonly recordingAction = signal('');
   readonly delight = signal<IMeetingRoomDelight>({});
   readonly previewTimeoutMs = signal(20000);
   readonly events: string[] = [];
@@ -234,7 +241,7 @@ describe('MeetingRoomComponent', () => {
       const busy = q<HTMLButtonElement>('[data-testid="entry"]');
       expect(busy?.disabled).toBe(true);
       expect(busy?.getAttribute('aria-busy')).toBe('true');
-      expect(busy?.querySelector('.spinner')).not.toBeNull();
+      expect(busy?.querySelector('sneat-meeting-spinner')).not.toBeNull();
       expect(live()).toBe('Connecting…');
       expect(q('[data-testid="cancel"]')).not.toBeNull();
       resolve({ credential: SECRET });
@@ -253,6 +260,17 @@ describe('MeetingRoomComponent', () => {
       expect(adapter.joinRequests.length).toBe(0);
       // Cancel is a cancel: the same output as Exit while joining.
       expect(host.events).toEqual(['cancelled:entry']);
+    });
+
+    it('gives the keyboard back to the entry button after Cancel', async () => {
+      document.body.appendChild(el);
+      host.entryResult = () => new Promise(() => undefined);
+      await click('entry');
+      q('[data-testid="cancel"]')?.focus();
+      await click('cancel');
+      await settle();
+      expect(document.activeElement).toBe(q('[data-testid="entry"]'));
+      el.remove();
     });
 
     it('times out a request that never settles and offers Try again', async () => {
@@ -687,6 +705,24 @@ describe('MeetingRoomComponent', () => {
       expect(q('[data-testid="hint"]')).toBeNull();
     });
 
+    it('shows the countdown, not a failure, when an early try learns the opening time', async () => {
+      host.entryResult = async () => {
+        host.opensAt.set('2027-03-24T18:55:00Z');
+        throw new MeetingEntryError(
+          'other',
+          'This session opens at 18:55.',
+          true,
+        );
+      };
+      await enter();
+      await settle();
+      expect(q('[data-testid="entry"]')?.textContent?.trim()).toBe(
+        'Opens at 18:55',
+      );
+      expect(q('[data-testid="hint"]')?.textContent).toBe('in 15 min');
+      expect(q('.notice')).toBeNull();
+    });
+
     it('formats the time in the host hour cycle', () => {
       host.hourCycle.set('h12');
       host.opensAt.set('2027-03-24T18:55:00Z');
@@ -747,6 +783,57 @@ describe('MeetingRoomComponent', () => {
       host.recording.set({ state: 'off' });
       fixture.detectChanges();
       expect(q('[data-testid="recording"]')).toBeNull();
+    });
+
+    it('says the host’s recording sentence instead of the pill’s word', () => {
+      host.recording.set({
+        state: 'recording',
+        spoken: 'This call is being recorded. Everyone here agreed.',
+      });
+      fixture.detectChanges();
+      expect(q('[data-testid="recording"]')?.textContent?.trim()).toBe(
+        'Recording',
+      );
+      expect(q('[data-testid="live"]')?.children[1].textContent).toBe(
+        'This call is being recorded. Everyone here agreed.',
+      );
+      host.recording.set({ state: 'off', spoken: '' });
+      fixture.detectChanges();
+      expect(q('[data-testid="recording"]')).toBeNull();
+      expect(q('[data-testid="live"]')?.children[1].textContent).toBe('');
+    });
+
+    it('keeps the consent prompt the same element before and in the call, never inside the stage or over the controls', async () => {
+      host.consentShown.set(true);
+      fixture.detectChanges();
+      const prompt = q('.consent-prompt');
+      const slot = q('[data-testid="room-consent"]');
+      expect(prompt?.parentElement).toBe(slot);
+      expect(prompt?.closest('.stage')).toBeNull();
+      await enter();
+      expect(view()).toBe('call');
+      expect(q('.consent-prompt')).toBe(prompt);
+      // In the call it follows the controls (phones: a section under them).
+      const controls = q('sneat-meeting-room-controls') as HTMLElement;
+      expect(
+        controls.compareDocumentPosition(slot as HTMLElement) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it('the recording pill opens "Change my answer" when the host gives it that action', async () => {
+      host.recording.set({ state: 'recording' });
+      await enter();
+      expect(q('[data-testid="recording"]')?.tagName).toBe('P');
+      host.recordingAction.set('Change my answer');
+      fixture.detectChanges();
+      const pill = q('[data-testid="recording"]') as HTMLElement;
+      expect(pill.tagName).toBe('BUTTON');
+      expect(pill.getAttribute('aria-label')).toBe(
+        'Recording, Change my answer',
+      );
+      pill.click();
+      expect(host.events).toContain('recording-pressed');
     });
 
     it('shows the recording pill during a call and keeps it while reconnecting', async () => {
@@ -1758,7 +1845,7 @@ describe('MeetingRoomComponent', () => {
       expect(q('[data-testid="preview-problem"]')?.textContent?.trim()).toBe(
         'The camera did not start.',
       );
-      // Join without the camera, or look again; a plain Join would hang.
+      // A late camera may still start: Join stays, as the second way on.
       expect(
         all('sneat-meeting-room-actions button').map((b) => [
           b.getAttribute('data-testid'),
@@ -1767,8 +1854,41 @@ describe('MeetingRoomComponent', () => {
         ]),
       ).toEqual([
         ['audio-only', 'Join without camera', true],
-        ['preview-toggle', 'Try again', false],
+        ['entry', 'Start', false],
+        ['preview-toggle', 'Check camera again', false],
       ]);
+    });
+
+    it('keeps the pressed way on busy while the entry is asked, never a dead "Join without camera"', async () => {
+      adapter.failNextPreviewWith('no-camera');
+      await click('preview-toggle');
+      await settle();
+      await settle();
+      let answer: (e: IMeetingRoomEntry) => void = () => undefined;
+      host.entryResult = () => new Promise((r) => (answer = r));
+      await click('audio-only');
+      await settle();
+      const buttons = all('sneat-meeting-room-actions button');
+      expect(buttons.map((b) => b.getAttribute('data-testid'))).not.toContain(
+        'audio-only',
+      );
+      const busy = buttons.filter(
+        (b) => b.getAttribute('aria-busy') === 'true',
+      );
+      expect(busy.length).toBe(1);
+      expect(busy[0].textContent?.trim()).toBe('Join without camera');
+      expect(
+        buttons.every(
+          (b) =>
+            b.getAttribute('aria-busy') === 'true' ||
+            b.getAttribute('data-testid') === 'cancel' ||
+            !b.hasAttribute('disabled'),
+        ),
+      ).toBe(true);
+      answer({ credential: SECRET, roomRef: 'room-1' });
+      await settle();
+      await settle();
+      expect(adapter.joinRequests[0].startCameraOn).toBe(false);
     });
 
     it('tells the adapter Join was pressed, so it may keep the camera for the call', async () => {

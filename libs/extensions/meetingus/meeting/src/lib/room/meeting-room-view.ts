@@ -24,6 +24,13 @@ export interface IMeetingRecording {
   readonly state: MeetingRecordingState;
   /** People still to answer, while `waiting`. */
   readonly waitingCount?: number;
+  /**
+   * What the room says aloud for this state, instead of the pill's word: a
+   * host sentence such as "This call is being recorded. Everyone here
+   * agreed." (see `meetingConsentRecording`). Said once, when it changes;
+   * '' says nothing.
+   */
+  readonly spoken?: string;
 }
 
 /**

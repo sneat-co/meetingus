@@ -1,8 +1,9 @@
 :host {
-  /* Wide: the pickers side by side in equal columns; phones: stacked. */
-  display: grid;
-  grid-auto-columns: minmax(0, 1fr);
-  grid-auto-flow: column;
+  /* Each picker is as wide as its longest device name (at least 200 px) and
+     wraps to its own row when that does not fit: a name is never cut short
+     unless it is wider than the whole panel. */
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   box-sizing: border-box;
   padding: 14px;
@@ -16,8 +17,10 @@
 label {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   gap: 4px;
-  min-width: 0;
+  min-width: min(200px, 100%);
+  max-width: 100%;
   font-size: 0.875rem;
   font-weight: 600;
 }
@@ -47,7 +50,6 @@ select:focus-visible {
 }
 @container (max-width: 600px) {
   :host {
-    grid-auto-flow: row;
     box-shadow: none;
   }
 }

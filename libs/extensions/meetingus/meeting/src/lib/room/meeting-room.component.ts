@@ -38,6 +38,7 @@ import {
   meetingPeople,
   meetingRecordingText,
   meetingStatus,
+  minutesUntilOpen,
   resolveMeetingLabels,
 } from './meeting-room-view';
 import {
@@ -48,6 +49,8 @@ import { MeetingRoomBadgesComponent } from './meeting-room-badges.component';
 import { MeetingRoomControlsComponent } from './meeting-room-controls.component';
 import { MeetingRoomPeopleComponent } from './meeting-room-people.component';
 import { MeetingRoomRosterComponent } from './meeting-room-roster.component';
+import { MeetingSpinnerComponent } from './meeting-spinner.component';
+import { MeetingRoomConsentSlotComponent } from './meeting-room-consent-slot.component';
 
 let nextId = 0;
 
@@ -163,6 +166,8 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
 @Component({
   selector: 'sneat-meeting-room',
   imports: [
+    MeetingSpinnerComponent,
+    MeetingRoomConsentSlotComponent,
     MeetingRoomActionsComponent,
     MeetingRoomBadgesComponent,
     MeetingRoomControlsComponent,
@@ -228,6 +233,8 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
             [state]="recording()?.state"
             [test]="testLabel()"
             [pulse]="effects().recordingPulse"
+            [action]="recordingAction()"
+            (pressed)="recordingPressed.emit()"
           />
           @if (view() === 'invite') {
             <div class="overlay" data-testid="invite">
@@ -236,7 +243,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
                   <div #preview class="feed" data-testid="preview"></div>
                   @if (previewPending()) {
                     <p class="waiting" data-testid="preview-waiting">
-                      <span class="spinner" aria-hidden="true"></span>
+                      <sneat-meeting-spinner />
                       {{ text().waitingForCamera }}
                     </p>
                   }
@@ -275,7 +282,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
             </div>
           } @else if (connection().status === 'joining') {
             <div class="overlay" data-testid="joining">
-              <span class="spinner big" aria-hidden="true"></span>
+              <sneat-meeting-spinner [big]="true" />
               <p aria-hidden="true">{{ text().joining }}</p>
               @if (joiningWho()) {
                 <p class="note" data-testid="joining-who">{{ joiningWho() }}</p>
@@ -297,7 +304,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
 
         <div class="sr" role="status" aria-live="polite" data-testid="live">
           <span>{{ announcement() }}</span>
-          <span>{{ recordingText() }}</span>
+          <span>{{ recordingSpoken() }}</span>
           <span>{{ statusNote() }}</span>
           <span>{{ previewProblem() }}</span>
           <span>{{ previewPending() ? text().waitingForCamera : '' }}</span>
@@ -314,7 +321,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
           >
             @if (connection().status !== 'joining') {
               @if (status().tone === 'busy') {
-                <span class="spinner" aria-hidden="true"></span>
+                <sneat-meeting-spinner />
               } @else if (status().tone === 'problem') {
                 <svg class="icon" aria-hidden="true" focusable="false">
                   <use href="#smr-weak" />
@@ -375,6 +382,17 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
             />
           </div>
         }
+        <!-- The same element before and in the call: joining never
+             dismisses what it asks. Before joining the invitation's last
+             section; in the call a panel over the lower part of the video
+             (wide) or a section under the controls (narrow). Never over
+             the controls. -->
+        <sneat-meeting-room-consent-slot
+          class="consent"
+          data-testid="room-consent"
+        >
+          <ng-content select="[roomConsent]" />
+        </sneat-meeting-room-consent-slot>
       </div>
       <div class="aside"><ng-content /></div>
     </div>
@@ -429,6 +447,11 @@ export class MeetingRoomComponent {
   /** A prominent label such as "TEST" for simulated media. */
   readonly testLabel = input<string | undefined>(undefined);
   readonly recording = input<IMeetingRecording | undefined>(undefined);
+  /**
+   * When set, the recording pill is a button with this action (e.g.
+   * "Change my answer"); pressing it emits `recordingPressed`.
+   */
+  readonly recordingAction = input('');
   /** Offer audio-only when the camera is missing or blocked. */
   readonly allowAudioOnly = input(true);
   /** `auto`: the list of people is hidden when the provider writes names on tiles. */
@@ -461,12 +484,16 @@ export class MeetingRoomComponent {
   readonly failed = output<IMeetingFailure>();
   /** "Back to session" was pressed; the host decides where that goes. */
   readonly back = output<void>();
+  /** The recording pill was pressed (see `recordingAction`). */
+  readonly recordingPressed = output<void>();
 
   private readonly media = viewChild.required<ElementRef<HTMLElement>>('media');
   private readonly previewBox = viewChild<ElementRef<HTMLElement>>('preview');
   private readonly ticked = signal(new Date());
   private readonly inBrowser = signal(false);
   protected readonly requesting = signal(false);
+  /** The entry being asked for was pressed as "Join without camera". */
+  private readonly withoutCamera = signal(false);
   protected readonly exiting = signal(false);
   private readonly entryError = signal<IMeetingFailure | undefined>(undefined);
   /** The call was ended here although the adapter did not say so. */
@@ -531,7 +558,7 @@ export class MeetingRoomComponent {
       return { status: 'idle' };
     }
     const failure = this.entryError();
-    return failure && NOT_IN_CALL.includes(a.status)
+    return failure && NOT_IN_CALL.includes(a.status) && !this.opensLater()
       ? { status: 'failed', ...failure }
       : a;
   });
@@ -585,14 +612,18 @@ export class MeetingRoomComponent {
       if (x) list.push({ ...x, testId: this.testId(x.kind), primary });
     };
     // The camera check found no usable camera: offer to join without it.
-    // Missing (or never started): a plain Join cannot work, so it goes.
-    // Blocked: the person may allow it and join with it, so Join stays.
+    // None at all: a plain Join cannot work, so it goes. Blocked, or not
+    // started in time: it may still work, so Join stays as the second way.
+    // Never while an entry is being asked for: the pressed button stays busy.
     const blocked = this.previewError()?.reason;
-    const missing = blocked === 'no-camera' || blocked === 'timeout';
+    const missing = blocked === 'no-camera';
     if (
       this.view() === 'invite' &&
+      !this.requesting() &&
       this.allowAudioOnly() &&
-      (missing || blocked === 'permission-denied-camera') &&
+      (missing ||
+        blocked === 'timeout' ||
+        blocked === 'permission-denied-camera') &&
       a.primary &&
       (a.primary.kind === 'join' || a.primary.kind === 'start')
     ) {
@@ -603,6 +634,9 @@ export class MeetingRoomComponent {
         primary: true,
       });
       if (!missing) add(a.primary, false);
+    } else if (this.requesting() && this.withoutCamera() && a.primary?.busy) {
+      // Busy, it keeps the words that were pressed.
+      add({ ...a.primary, label: t.joinWithoutCamera }, true);
     } else {
       add(a.primary, true);
     }
@@ -620,11 +654,9 @@ export class MeetingRoomComponent {
         kind: 'preview',
         label: this.previewOn()
           ? t.hidePreview
-          : blocked === 'timeout'
-            ? t.tryAgain
-            : blocked === 'no-camera'
-              ? t.checkCameraAgain
-              : t.checkCamera,
+          : blocked === 'timeout' || blocked === 'no-camera'
+            ? t.checkCameraAgain
+            : t.checkCamera,
         testId: 'preview-toggle',
         primary: false,
         expanded: this.previewOn(),
@@ -681,6 +713,15 @@ export class MeetingRoomComponent {
   protected readonly recordingText = computed(() =>
     meetingRecordingText(this.recording(), this.text()),
   );
+  /** What the live region says about recording: the host's sentence, else the pill. */
+  protected readonly recordingSpoken = computed(
+    () => this.recording()?.spoken ?? this.recordingText(),
+  );
+  /** Before the opening time the invitation shows its countdown, whatever an early try said. */
+  private readonly opensLater = computed(() => {
+    const opens = this.opensAt();
+    return !!opens && !!minutesUntilOpen(opens, this.clock());
+  });
   protected readonly people = computed(() =>
     meetingPeople({
       participants: this.adapter().participants(),
@@ -793,6 +834,11 @@ export class MeetingRoomComponent {
         () => {
           const now = doc.activeElement;
           if (now && now !== doc.body) return;
+          // A question still waiting for the person comes first.
+          const asked = host.querySelector<HTMLElement>(
+            '.consent [role="dialog"] [tabindex="-1"]',
+          );
+          if (view === 'call' && asked) return asked.focus();
           const target =
             view === 'call'
               ? '[data-testid="mic-toggle"], [data-testid="exit"]'
@@ -1035,6 +1081,7 @@ export class MeetingRoomComponent {
     // The self-view stays up while the entry is asked for; it is let go
     // just before `join` (or on any way out before it).
     this.previewError.set(undefined);
+    this.withoutCamera.set(audioOnly);
     this.requesting.set(true);
     this.entryError.set(undefined);
     this.localEnd.set(false);
@@ -1135,6 +1182,17 @@ export class MeetingRoomComponent {
     this.stopPreview();
     this.requesting.set(false);
     this.cancelled.emit({ stage: 'entry' });
+    // Cancel goes with the wait: give the keyboard to the entry button again.
+    const room = this.media().nativeElement.closest('sneat-meeting-room');
+    afterNextRender(
+      () => {
+        const doc = room?.ownerDocument;
+        const active = doc?.activeElement;
+        if (active && active !== doc.body && active.isConnected) return;
+        room?.querySelector<HTMLElement>('[data-testid="entry"]')?.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   protected async exit(): Promise<void> {

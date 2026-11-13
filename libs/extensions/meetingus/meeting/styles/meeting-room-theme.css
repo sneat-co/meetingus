@@ -1,5 +1,8 @@
 /*
- * Theme tokens for <sneat-meeting-room>. Include this file once in the host
+ * Theme tokens for <sneat-meeting-room> and the session pieces that also
+ * stand on their own (<sneat-meeting-agenda>, <sneat-meeting-consent>,
+ * <sneat-meeting-recording-status>, <sneat-meeting-entry-wait>); inside a
+ * room they take the room's tokens, the dark stage's included. Include this file once in the host
  * app's global styles, for example in angular.json:
  *   "styles": ["node_modules/@sneat/ext-meeting/styles/meeting-room-theme.css"]
  * (inside this monorepo: libs/meeting/styles/meeting-room-theme.css).
@@ -22,7 +25,13 @@
  * stage keeps the controls on screen below it. Left unset, the room measures
  * its own distance from the top of the page.
  */
-sneat-meeting-room {
+sneat-meeting-room,
+:is(
+  sneat-meeting-agenda,
+  sneat-meeting-consent,
+  sneat-meeting-recording-status,
+  sneat-meeting-entry-wait
+):not(sneat-meeting-room *) {
   --smr-text: var(
     --sneat-meeting-room-color,
     var(--ion-text-color, currentColor)
@@ -77,7 +86,13 @@ sneat-meeting-room {
 /* Custom properties are not checked when declared, so light-dark() is used
    only where the browser knows it; elsewhere the light values above hold. */
 @supports (color: light-dark(#000, #fff)) {
-  sneat-meeting-room {
+  sneat-meeting-room,
+  :is(
+    sneat-meeting-agenda,
+    sneat-meeting-consent,
+    sneat-meeting-recording-status,
+    sneat-meeting-entry-wait
+  ):not(sneat-meeting-room *) {
     --smr-danger-fg: var(
       --sneat-meeting-room-danger-text,
       var(--ion-color-danger, light-dark(#c5221f, #ff8a80))
@@ -89,9 +104,30 @@ sneat-meeting-room {
     );
   }
 }
-:root[data-theme='dark'] sneat-meeting-room,
-.dark sneat-meeting-room,
-.ion-palette-dark sneat-meeting-room {
+:root[data-theme='dark']
+  :is(
+    sneat-meeting-room,
+    sneat-meeting-agenda,
+    sneat-meeting-consent,
+    sneat-meeting-recording-status,
+    sneat-meeting-entry-wait
+  ),
+.dark
+  :is(
+    sneat-meeting-room,
+    sneat-meeting-agenda,
+    sneat-meeting-consent,
+    sneat-meeting-recording-status,
+    sneat-meeting-entry-wait
+  ),
+.ion-palette-dark
+  :is(
+    sneat-meeting-room,
+    sneat-meeting-agenda,
+    sneat-meeting-consent,
+    sneat-meeting-recording-status,
+    sneat-meeting-entry-wait
+  ) {
   --smr-danger-fg: var(
     --sneat-meeting-room-danger-text,
     var(--ion-color-danger, #ff8a80)
