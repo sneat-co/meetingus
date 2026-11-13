@@ -17,9 +17,14 @@ import { expect, test, type Page } from '@playwright/test';
 // and in both, no answer is in the viewport while no line of the
 // disclosure is. "No" looks like "Yes" (fill, border, weight, size).
 //
-// CI runs a subset (every state in EN at 3 sizes, DE/RU at the two
-// tightest, EN dark at two), each page resized through its sizes and back,
-// so a prompt returns beside the video when the window grows again.
+// Never vacuous: each state names what the element must show (the prompt
+// with at least two answers and its text, the chip, the "can't be shown"
+// line, or a notice alone), asserted at every size.
+//
+// CI runs a subset (every state in EN at 5 sizes down to 640x360, DE/RU at
+// 1024x576 and 800x450, EN dark at two), each page resized through its
+// sizes and back, so a prompt returns beside the video when the window
+// grows again.
 // MEETING_LAYOUT_FULL=1: every size x EN/DE/RU x light, dark, a toolbar.
 
 type Size = readonly [number, number];
@@ -50,31 +55,66 @@ const then =
     await p.evaluate(() => scrollTo(0, 0));
   };
 
-/** Every state the consent element shows something in: [name, query, steps]. */
-const STATES: readonly [string, string, Step][] = [
-  ['series-prejoin', 'present=3&pnames=Maria,Daniel&cs=series', none],
-  ['series-in-call', 'present=3&cs=series&ag=turn', join()],
+/**
+ * What the consent element must show: the prompt (with at least two
+ * answers and its text), the "Decide later" chip, the "can't be shown"
+ * line, or a notice alone (`data-shows` absent).
+ */
+type Shows = 'prompt' | 'chip' | 'problem' | 'notice';
+
+/** Every state the consent element shows something in: [name, query, steps, what it shows]. */
+const STATES: readonly [string, string, Step, Shows][] = [
+  ['series-prejoin', 'present=3&pnames=Maria,Daniel&cs=series', none, 'prompt'],
+  ['series-in-call', 'present=3&cs=series&ag=turn', join(), 'prompt'],
   [
     'decide-later-chip',
     'present=3&cs=series&ag=turn',
     then(join(), 'consent-later'),
+    'chip',
   ],
-  ['single-call', 'present=3&cs=single', join()],
-  ['one-to-one-series', 'present=1&pnames=Maria&cs=series121', join(2)],
-  ['one-to-one-call-prejoin', 'present=1&pnames=Maria&cs=single121', none],
+  ['single-call', 'present=3&cs=single', join(), 'prompt'],
+  [
+    'one-to-one-series',
+    'present=1&pnames=Maria&cs=series121',
+    join(2),
+    'prompt',
+  ],
+  [
+    'one-to-one-call-prejoin',
+    'present=1&pnames=Maria&cs=single121',
+    none,
+    'prompt',
+  ],
   [
     'pill-opens-change',
     'present=3&cs=recording&ag=turn',
     then(join(), 'recording'),
+    'prompt',
   ],
   [
     'change-after-no',
     'present=3&cs=no&ag=turn',
     then(join(), 'consent-change'),
+    'prompt',
   ],
-  ['change-answer', 'present=3&cs=change&ag=turn', join()],
-  ['wording-mismatch', 'present=3&cs=mismatch', none],
-  ['missing-fact', 'present=3&cs=facts', none],
+  ['change-answer', 'present=3&cs=change&ag=turn', join(), 'prompt'],
+  ['wording-mismatch', 'present=3&cs=mismatch', none, 'problem'],
+  ['missing-fact', 'present=3&cs=facts', none, 'problem'],
+  ['unverified', 'present=3&cs=unverified', none, 'problem'],
+  // A yes refused because the request changed: the notice in the prompt's foot.
+  [
+    'refused-changed',
+    'present=3&cs=series&ag=turn&notice=changed',
+    join(),
+    'prompt',
+  ],
+  // A withdrawal being retried, no prompt open: the notice alone.
+  [
+    'withdrawal-retrying',
+    'present=3&cs=recording&ag=turn&notice=retrying',
+    join(),
+    'notice',
+  ],
 ];
 
 const WIDE: Size[] = [
@@ -118,7 +158,9 @@ const RUNS: readonly Run[] = process.env['MEETING_LAYOUT_FULL']
         sizes: back([
           [1280, 720],
           [1024, 576],
+          [960, 540],
           [800, 450],
+          [640, 360],
         ]),
       },
       {
@@ -148,7 +190,7 @@ const RUNS: readonly Run[] = process.env['MEETING_LAYOUT_FULL']
     ];
 
 /** Measured in the page: the failed assertions, by name ('' passes). */
-function check(): Record<string, string> {
+function check(want: Shows): Record<string, string> {
   const q = <T extends Element = HTMLElement>(
     s: string,
     root: ParentNode = document,
@@ -198,7 +240,36 @@ function check(): Record<string, string> {
   const wide = innerWidth > 600;
   const host = q('sneat-meeting-consent');
   const flow = !!host?.hasAttribute('data-flow');
-  const sec = q('section', host ?? document);
+  const sec = host ? q('section', host) : null;
+  // Never vacuous: the element shows what this state must show.
+  const shows = host?.getAttribute('data-shows') ?? '';
+  out['shows'] = !host
+    ? 'no consent element'
+    : host.hidden
+      ? 'the consent element is hidden'
+      : shows !== (want === 'notice' ? '' : want)
+        ? `shows "${shows}", not "${want}"`
+        : '';
+  const visible = (el: Element | null) =>
+    !!el && R(el).height > 0 && !!el.textContent?.trim();
+  if (want === 'prompt' && !sec) out['prompt'] = 'no prompt';
+  if (want === 'chip' && !visible(q('[data-testid="consent-reopen"]'))) {
+    out['chip'] = 'no chip';
+  }
+  if (want === 'problem' && !visible(q('[data-testid="consent-problem"]'))) {
+    out['problem'] = 'no problem line';
+  }
+  if (want === 'notice') {
+    const n = q('[data-testid="consent-notice"]');
+    out['notice'] = visible(n) ? seen(n, 'notice') : 'no notice';
+    // Wide, it lies over the video: on its own backdrop, never bare.
+    if (call && wide && host && !flow) {
+      out['noticeBackdrop'] =
+        getComputedStyle(host).backgroundColor === 'rgba(0, 0, 0, 0)'
+          ? 'a notice over the video without a backdrop'
+          : '';
+    }
+  }
   const ctl = q('sneat-meeting-room-controls');
   // Exit and Mute in view (the room's promise above its 220 px stage
   // floor: a window under ~460 px less a toolbar cannot hold both).
@@ -221,6 +292,9 @@ function check(): Record<string, string> {
   const text = q('[data-testid="consent-text"]', sec);
   if (!text) return { ...out, text: 'no text' };
   const answers = btns.filter((b) => !b.classList.contains('quiet'));
+  out['answers'] =
+    answers.length >= 2 ? '' : `${answers.length} answers (at least 2)`;
+  out['textEmpty'] = text.textContent?.trim() ? '' : 'the text is empty';
   out['disabled'] = btns.some((b) => b.disabled) ? 'a choice is disabled' : '';
   out['order'] =
     btns.length &&
@@ -342,7 +416,7 @@ function check(): Record<string, string> {
 }
 
 for (const run of RUNS) {
-  for (const [name, query, steps] of STATES) {
+  for (const [name, query, steps, shows] of STATES) {
     const tag = [run.lang, run.variant].filter(Boolean).join('-');
     test(`consent ${name} ${tag}: ${run.sizes.map(([w, h]) => `${w}x${h}`).join(' ')}`, async ({
       browser,
@@ -366,7 +440,7 @@ for (const run of RUNS) {
         await page.setViewportSize({ width: sw, height: sh });
         await page.evaluate(() => scrollTo(0, 0));
         await page.waitForTimeout(250);
-        const bad = Object.entries(await page.evaluate(check)).filter(
+        const bad = Object.entries(await page.evaluate(check, shows)).filter(
           ([, v]) => v,
         );
         // The keyboard to the first answer: the page scrolls to it, and the
