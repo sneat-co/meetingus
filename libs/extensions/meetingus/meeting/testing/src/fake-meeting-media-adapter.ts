@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import {
+  IMeetingFailure,
   IMeetingJoinRequest,
   IMeetingMediaDevices,
   IMeetingMediaParticipant,
@@ -21,7 +22,10 @@ export type RecordedJoinRequest = Omit<IMeetingJoinRequest, 'credential'> & {
  * An in-memory adapter for tests and demos: nothing is captured or sent.
  * Script it from the test: `failNextJoinWith`, `setParticipants`, `speak`,
  * `dropConnection` / `restoreConnection`, `kick`, `setConnectionQuality`,
- * `failNextPreviewWith`, `holdNextPreview`, `keepPreviewForJoin`. It follows the adapter contract: `join` and
+ * `failNextPreviewWith`, `holdNextPreview`, `keepPreviewForJoin`, and for a
+ * video-required room `interruptCamera` / `resumeCamera`,
+ * `holdNextCameraStart`, `failNextCameraStartWith`, `loseCamera` (it
+ * records `setReceiving` in `receiving`). It follows the adapter contract: `join` and
  * `preview` after `destroy` reject.
  *
  * In the call it draws nothing but an empty root element (class
@@ -48,6 +52,12 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   private readonly quality = signal<MeetingConnectionQuality | undefined>(
     undefined,
   );
+  private readonly sending = signal(false);
+  private readonly camProblem = signal<IMeetingFailure | undefined>(undefined);
+  private readonly receivingState = signal(true);
+  /** `setCameraOn(true)` turns the camera on but it sends nothing yet. */
+  private cameraHeld = false;
+  private nextCameraFailure: MeetingMediaFailureReason | undefined;
   private nextFailure: MeetingMediaFailureReason | undefined;
   private nextPreviewFailure: MeetingMediaFailureReason | undefined;
   private failuresLeft = 0;
@@ -62,6 +72,12 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   readonly micOn = this.mic.asReadonly();
   readonly devices = this.deviceState.asReadonly();
   readonly connectionQuality = this.quality.asReadonly();
+  readonly cameraSending = this.sending.asReadonly();
+  readonly cameraProblem = this.camProblem.asReadonly();
+  /** Whether others' audio and video play here (`setReceiving`). */
+  readonly receiving = this.receivingState.asReadonly();
+  /** Every `setMicOn` / `setCameraOn` / `setReceiving` call, oldest first. */
+  readonly mediaCalls: string[] = [];
   drawsParticipantNames = false;
   drawsOwnControls = false;
 
@@ -236,6 +252,53 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     );
   }
 
+  /**
+   * The camera stays on but stops sending (a frozen or covered-up driver):
+   * `cameraOn` stays `true`, `cameraSending` goes `false`.
+   */
+  interruptCamera(): void {
+    this.sending.set(false);
+  }
+
+  /**
+   * The camera hardware sends again after an interruption: only if it is
+   * still switched on (a camera the room switched off stays dark).
+   */
+  resumeCamera(): void {
+    if (this.camera()) this.sending.set(true);
+  }
+
+  /**
+   * The next `setCameraOn(true)` turns the camera on but nothing is sent
+   * until `resumeCamera()` (a camera that is slow to start).
+   */
+  holdNextCameraStart(hold = true): void {
+    this.cameraHeld = hold;
+  }
+
+  /** The next `setCameraOn(true)` fails with this reason (the browser refuses). */
+  failNextCameraStartWith(reason: MeetingMediaFailureReason | undefined): void {
+    this.nextCameraFailure = reason;
+  }
+
+  /**
+   * The browser takes the camera away in the call (permission withdrawn,
+   * or the device unplugged): off, with the reason.
+   */
+  loseCamera(
+    reason: MeetingMediaFailureReason = 'permission-denied-camera',
+  ): void {
+    this.camera.set(false);
+    this.sending.set(false);
+    this.camProblem.set({ reason });
+    this.updateLocal({ videoOn: false });
+  }
+
+  setReceiving(on: boolean): void {
+    this.mediaCalls.push(`receive:${on}`);
+    this.receivingState.set(on);
+  }
+
   setDevices(devices: IMeetingMediaDevices): void {
     this.deviceState.set(devices);
   }
@@ -269,6 +332,7 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
       return;
     }
     this.camera.set(request.startCameraOn);
+    this.sending.set(request.startCameraOn);
     this.mic.set(request.startMicOn);
     if (this.autoComplete) {
       this.completeJoin();
@@ -298,11 +362,26 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   }
 
   setCameraOn(on: boolean): void {
+    this.mediaCalls.push(`camera:${on}`);
+    if (on) {
+      this.camProblem.set(undefined);
+      const failure = this.nextCameraFailure;
+      this.nextCameraFailure = undefined;
+      if (failure) {
+        this.camera.set(false);
+        this.sending.set(false);
+        this.camProblem.set({ reason: failure });
+        return;
+      }
+    }
     this.camera.set(on);
+    this.sending.set(on && !this.cameraHeld);
+    if (on) this.cameraHeld = false;
     this.updateLocal({ videoOn: on });
   }
 
   setMicOn(on: boolean): void {
+    this.mediaCalls.push(`mic:${on}`);
     this.mic.set(on);
     this.updateLocal({ audioOn: on });
   }

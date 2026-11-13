@@ -195,6 +195,10 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
   private readonly quality = signal<MeetingConnectionQuality | undefined>(
     undefined,
   );
+  private readonly sending = signal(false);
+  private readonly camProblem = signal<IMeetingFailure | undefined>(undefined);
+  /** Others' audio and video play here (`setReceiving`). */
+  private receiving = true;
 
   readonly connection = this.state.asReadonly();
   readonly participants = this.people.asReadonly();
@@ -202,6 +206,10 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
   readonly micOn = this.mic.asReadonly();
   readonly devices = this.deviceState.asReadonly();
   readonly connectionQuality = this.quality.asReadonly();
+  /** The local camera track is `playable`: pictures are going out. */
+  readonly cameraSending = this.sending.asReadonly();
+  /** Why the camera last stopped or would not start in the call. */
+  readonly cameraProblem = this.camProblem.asReadonly();
   /** The room's people strip stays: it carries the flags and pinning. */
   readonly drawsParticipantNames = false;
   readonly drawsOwnControls = false;
@@ -345,12 +353,25 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
 
   setCameraOn(on: boolean): void {
     const s = this.session;
+    if (on) this.camProblem.set(undefined);
     this.camera.set(on);
+    if (!on) this.sending.set(false);
     if (!s || s.closed) return;
     this.people.update((l) =>
       l.map((p) => (p.isLocal ? { ...p, videoOn: on } : p)),
     );
     this.safely('setLocalVideo', s, () => s.call.setLocalVideo(on));
+  }
+
+  /**
+   * Whether others' audio and video play and show here: off, the stage
+   * detaches every remote track (nothing is played or drawn) while the call
+   * stays connected. Kept across calls.
+   */
+  setReceiving(on: boolean): void {
+    if (this.receiving === on) return;
+    this.receiving = on;
+    if (this.session && !this.session.closed) this.refresh(this.session);
   }
 
   setMicOn(on: boolean): void {
@@ -625,6 +646,14 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
         const f = cameraFailure(e.error, s.wanted, this.messages);
         if (f) return this.endSession(s, { status: 'failed', ...f });
       }
+      if (s.mode === 'call' && s === this.session) {
+        const f = cameraFailure(
+          e.error,
+          { video: true, audio: false },
+          this.messages,
+        );
+        if (f) this.camProblem.set(f);
+      }
       refresh();
     });
     this.on(s, 'nonfatal-error', (e) => {
@@ -812,8 +841,12 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     const list = toParticipants(ordered, s.speaker, this.name);
     this.people.set(list);
     if (local) {
-      this.camera.set(trackOn(local.tracks?.video));
+      const video = local.tracks?.video;
+      this.camera.set(trackOn(video));
+      this.sending.set(video?.state === 'playable');
       this.mic.set(trackOn(local.tracks?.audio));
+      const blocked = blockedTrackFailure(video, this.messages);
+      if (blocked) this.camProblem.set(blocked);
     }
     s.stage.render(
       ordered.map((p, i) =>
@@ -836,6 +869,18 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
   ): IDailyTile {
     const video = p.tracks?.video;
     const audio = p.tracks?.audio;
+    // Not receiving (a cut-off device): nothing of anyone else plays.
+    if (!p.local && !this.receiving) {
+      return {
+        sessionId: p.session_id || participantKey(p),
+        key,
+        name,
+        isLocal: false,
+        video: undefined,
+        audio: undefined,
+        speaking,
+      };
+    }
     return {
       sessionId: p.session_id || participantKey(p),
       key,
@@ -949,6 +994,8 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     this.people.set([]);
     this.quality.set(undefined);
     this.camera.set(false);
+    this.sending.set(false);
+    this.camProblem.set(undefined);
     this.mic.set(false);
   }
 

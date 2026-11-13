@@ -185,6 +185,20 @@ export interface MeetingMediaAdapter {
    * surface then says "Your connection is unstable" in the status line.
    */
   readonly connectionQuality?: Signal<MeetingConnectionQuality | undefined>;
+  /**
+   * Optional, for a room that requires video: `true` while the local camera
+   * is actually sending pictures (switched on, not blocked, frames flowing).
+   * `cameraOn` stays `true` while a camera starts or is interrupted; this
+   * one is `false` then. Left out: the room reads `cameraOn` as sending.
+   */
+  readonly cameraSending?: Signal<boolean>;
+  /**
+   * Optional, for a room that requires video: why the local camera last
+   * stopped or would not start in the call (`permission-denied-camera`,
+   * `no-camera`, or `other`), else `undefined`. Cleared when
+   * `setCameraOn(true)` is called.
+   */
+  readonly cameraProblem?: Signal<IMeetingFailure | undefined>;
 
   /** Resolves once the attempt has started; progress and failure arrive in `connection`. */
   join(request: IMeetingJoinRequest): Promise<void>;
@@ -195,6 +209,13 @@ export interface MeetingMediaAdapter {
   setCameraOn(on: boolean): void;
   setMicOn(on: boolean): void;
   selectDevice(kind: MeetingDeviceKind, id: string): void;
+  /**
+   * Optional, required for a room that requires video (`videoRequired`):
+   * whether other people's audio and video play and show on this device.
+   * `false`: nothing from anyone else is played or drawn (the call stays
+   * connected). Remembered across `join`s until changed; on by default.
+   */
+  setReceiving?(on: boolean): void;
   /** Optional: show this participant large in the provider's own layout. */
   focusParticipant?(alias: string | undefined): void;
   /**

@@ -325,6 +325,100 @@ seconds.
 `FakeMeetingMediaAdapter` for tests and demos is in
 `@sneat/ext-meeting/testing`; it never keeps a credential.
 
+#### Video required (`videoRequired`, `callKind`)
+
+A meeting can require cameras on. Two inputs, both new; with neither set
+the room behaves exactly as before:
+
+| Input           | Meaning                                                                                             |
+| --------------- | --------------------------------------------------------------------------------------------------- |
+| `videoRequired` | `true`: the meeting requires video. Default `false` (no host passes it yet).                        |
+| `callKind`      | `'group'` (default) or `'one-to-one'`: the kind the host marks, never the number of people present. |
+
+The input is what the screens before entry show; the server's admission
+decision is the call's value: give it as `IMeetingRoomEntry.videoRequired`
+from `requestEntry` and it wins for that call (and for every later entry
+that carries none). In a group call where the admission says `true` and the
+page said otherwise, the room does not join: it shows the joining notice
+with Join, and joins (with a fresh entry) only on that press. A one-to-one
+call never waits. Admission `false` where the page said `true`: the call
+runs as with the option off. It applies to everyone, the host included.
+
+**Group call, before entry.** The invitation says "This group meets with
+cameras on.". When "Check camera" finds the camera blocked, missing or not
+starting, "Join without camera" becomes **Join anyway** (whatever
+`allowAudioOnly` says), with the check's words ("Your camera is blocked.
+Allow it in your browser's site settings, then check again." / "No camera
+was found." / "The camera did not start."), **Check camera again**, and,
+under Join anyway, "You won't see, hear or talk to the group until your
+camera is on. Your microphone stays off until you unmute.". Join stays
+second for a blocked or slow camera. When the entry will start with the
+camera off (a recorded camera-off choice, a cut-off, or `startCameraOn`
+`false`), the invitation, and the screen after Exit or a failed call, say
+"You'll join with your camera off." with that note under Join, Rejoin or
+Try again. The room never turns the camera on by itself.
+
+**Group call, cut off.** Each device is judged by its own camera: on means
+switched on, not blocked and sending. A camera starting at entry or
+interrupted counts as on for `MEETING_CAMERA_ALLOWANCE_MS` (5 s); off,
+blocked, lost, or not sending past that, the device is cut off at once. The
+allowance is suspended while the call reconnects or the room brings it back
+(a connection loss never cuts anyone off). When the cut-off starts the room
+switches both the microphone and the camera off and writes both into the
+choice recorder (whatever caused it, a browser denial included: here it
+departs from the rule above), and calls `adapter.setReceiving(false)`. A
+cut-off device stays connected and shows exactly, over a hidden stage:
+"Your camera is off, so you can't see, hear or talk to the group. Turn it on
+to come back.", **Turn camera on**, Settings (always, device pickers only),
+Exit, the host's `[roomClock]` content, the recording badge and the
+`roomConsent` slot; after a permission or device loss also the device hint.
+No Mute, no Stop video, no people, no status line, no `statusNote`, and the
+side content (the agenda) is hidden (kept mounted). The reconnecting
+overlay shows no Mute or camera button; Turn camera on comes back with the
+call. Every later entry of the room (an automatic rejoin included) starts
+cut off and muted.
+
+Only the person's press of Turn camera on ends it, and only once the camera
+is sending: meanwhile the button says "Starting your camera…"; a browser
+refusal (`cameraProblem`) or no picture within
+`MEETING_CAMERA_START_TIMEOUT_MS` (10 s) shows "We couldn't start your
+camera." with the join screen's help, switches the camera off again (a late
+start sends nothing), and the person may press again. Back, others play
+again at once and the microphone stays off: "You're in. Your microphone is
+off — unmute when you're ready." shows until Unmute.
+
+**One-to-one.** Nobody is cut off; the join screen is today's ("Join without
+camera", `allowAudioOnly`), the microphone is untouched. In the call a
+camera that is off (by the same test) shows a band over the stage, not
+dismissible: "Your camera is off — {name} can't see you." (the other
+person's name, else `presentNames[0]`, else "the other person") with Turn
+camera on (failing as above). It goes once the camera is sending.
+
+Host slot: put the call clock in `[roomClock]` (shown under the stage, also
+while cut off); everything else projected stays as before.
+
+Adapter: `setReceiving(on)` (no remote audio or video played or drawn while
+`false`, the call connected, kept across joins), `cameraSending` (pictures
+are going out; left out, `cameraOn` counts as sending) and `cameraProblem`
+(why the camera stopped or would not start, cleared by `setCameraOn(true)`)
+are optional members; a room with `videoRequired` needs an adapter with
+`setReceiving` and without `drawsOwnControls` (a provider's own controls
+could unmute a cut-off device). `DailyRoomAdapter` and
+`FakeMeetingMediaAdapter` have all three (the fake also scripts
+`interruptCamera`, `resumeCamera`, `holdNextCameraStart`,
+`failNextCameraStartWith` and `loseCamera`).
+
+Labels: `videoRequiredLine`, `videoRequiredBlocked`, `videoRequiredNoCamera`,
+`videoRequiredNotStarted`, `videoRequiredCameraOff`, `joinAnyway`,
+`joinAnywayNote`, `cutOffMessage`, `turnCameraOn`, `startingCamera`,
+`cameraStartFailed`, `backInCall`, `oneToOneCameraOff(name)` and
+`otherPerson`, optional (English when left out).
+
+Not in this slice: the one-minute join without camera, the request to stay,
+approvals and removal, and any attendance effect (a cut-off device's
+connected time counts as today). The cut-off runs in the person's own
+browser: an incentive, not policing.
+
 ### Daily adapter (`@sneat/ext-meeting/daily`)
 
 `DailyRoomAdapter` puts the room on a Daily

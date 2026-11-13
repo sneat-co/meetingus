@@ -18,6 +18,7 @@
     "main.ts",
     "qualify.ts",
     "endings.ts",
+    "video-required.ts",
     "../../src/lib/room/fake-daily.test.ts"
   ],
   "include": [

@@ -53,6 +53,7 @@ import { MeetingRoomPeopleComponent } from './meeting-room-people.component';
 import { MeetingRoomRosterComponent } from './meeting-room-roster.component';
 import { MeetingSpinnerComponent } from './meeting-spinner.component';
 import { MeetingRoomConsentSlotComponent } from './meeting-room-consent-slot.component';
+import { MeetingRoomCameraNoticeComponent } from './meeting-room-camera-notice.component';
 
 let nextId = 0;
 
@@ -117,6 +118,17 @@ const TRANSIENT: readonly MeetingMediaFailureReason[] = [
 
 const RECONNECTING: MeetingConnectionState = { status: 'reconnecting' };
 
+/**
+ * Video required: how long a camera that is on but sends nothing (starting
+ * at entry, or interrupted) still counts as on.
+ */
+export const MEETING_CAMERA_ALLOWANCE_MS = 5000;
+/** Video required: how long Turn camera on waits for a picture. */
+export const MEETING_CAMERA_START_TIMEOUT_MS = 10000;
+
+/** What kind of call the host marks: decides who a video-required call cuts off. */
+export type MeetingCallKind = 'group' | 'one-to-one';
+
 /** What the host's entry call returns for the person who pressed Start or Join. */
 export interface IMeetingRoomEntry {
   /** Short-lived; handed to the adapter and forgotten. */
@@ -129,6 +141,12 @@ export interface IMeetingRoomEntry {
    * refused join. `MeetingEntryFlow` sets it.
    */
   readonly issuedAt?: number | Date | string;
+  /**
+   * The admission decision's video-required value for this call, when the
+   * server gives one: it wins over the page's `videoRequired` input. Left
+   * out: the input applies.
+   */
+  readonly videoRequired?: boolean;
 }
 
 /** One try at bringing a lost call back, made by the room itself. */
@@ -208,6 +226,14 @@ const INERT: MeetingMediaAdapter = {
 };
 
 const IN_CALL = ['joining', 'joined', 'reconnecting'];
+/** The actions that enter the call (they carry the video-required note). */
+const ENTERS: readonly string[] = [
+  'start',
+  'join',
+  'retry',
+  'rejoin',
+  'rejoin-here',
+];
 const NOT_IN_CALL = ['idle', 'left', 'failed'];
 
 /**
@@ -240,6 +266,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
     MeetingRoomControlsComponent,
     MeetingRoomPeopleComponent,
     MeetingRoomRosterComponent,
+    MeetingRoomCameraNoticeComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
@@ -247,6 +274,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
     '[attr.data-view]': 'view()',
     '[attr.lang]': 'text().lang',
     '[style.--smr-auto-offset]': "autoOffset() + 'px'",
+    '[attr.data-cut-off]': "cutOffShown() ? '' : null",
   },
   template: `
     <svg class="sprite" aria-hidden="true" focusable="false">
@@ -294,7 +322,12 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
     <div class="room">
       <div class="main">
         <div class="stage">
-          <div #media class="media" data-testid="room-media"></div>
+          <div
+            #media
+            class="media"
+            data-testid="room-media"
+            [style.visibility]="cutOffShown() ? 'hidden' : null"
+          ></div>
           <sneat-meeting-room-badges
             [recording]="recordingText()"
             [state]="recording()?.state"
@@ -340,6 +373,24 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
                   {{ previewProblem() }}
                 </p>
               }
+              @if (requiredNotice(); as n) {
+                <p
+                  class="required"
+                  aria-hidden="true"
+                  data-testid="video-required-line"
+                >
+                  {{ n.line }}
+                </p>
+                @if (n.detail) {
+                  <p
+                    class="note"
+                    aria-hidden="true"
+                    data-testid="video-required-detail"
+                  >
+                    {{ n.detail }}
+                  </p>
+                }
+              }
               <sneat-meeting-room-actions
                 [buttons]="buttons()"
                 [hint]="actions().hint"
@@ -362,7 +413,29 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
               <p aria-hidden="true">{{ status().text }}</p>
             </div>
           }
-          @if (rosterOpen() && view() === 'call') {
+          @if (cutOffScreen()) {
+            <!-- Video required, camera off: nothing of the call shows. -->
+            <sneat-meeting-room-camera-notice
+              mode="cut-off"
+              data-testid="cut-off"
+              [message]="text().cutOffMessage"
+              [hint]="cameraHint()"
+              [buttons]="cameraButtons()"
+              [problem]="cameraStartProblem()"
+              (pressed)="run($event)"
+            />
+          } @else if (oneToOneShown()) {
+            <!-- One-to-one, camera off: a notice that stays until it is on. -->
+            <sneat-meeting-room-camera-notice
+              mode="one-to-one"
+              data-testid="one-to-one-notice"
+              [message]="oneToOneText()"
+              [buttons]="cameraButtons()"
+              [problem]="cameraStartProblem()"
+              (pressed)="run($event)"
+            />
+          }
+          @if (rosterOpen() && view() === 'call' && !cutOffShown()) {
             <sneat-meeting-room-roster
               [id]="rosterId"
               [tiles]="people()"
@@ -381,7 +454,10 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
           <span>{{ statusNote() }}</span>
           <span>{{ previewProblem() }}</span>
           <span>{{ previewPending() ? text().waitingForCamera : '' }}</span>
+          <span>{{ requiredSpoken() }}</span>
         </div>
+        <!-- The call clock: stays in view on a cut-off device. -->
+        <ng-content select="[roomClock]" />
 
         @if (view() === 'call') {
           <!-- Always there, empty while joining (the stage says it), so
@@ -392,7 +468,11 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
             [attr.data-tone]="status().tone"
             data-testid="status"
           >
-            @if (connection().status !== 'joining' && !rejoining()) {
+            @if (
+              connection().status !== 'joining' &&
+              !rejoining() &&
+              !(cutOffShown() && connection().status === 'joined')
+            ) {
               @if (status().tone === 'busy') {
                 <sneat-meeting-spinner />
               } @else if (status().tone === 'problem') {
@@ -403,8 +483,13 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
               {{ status().text }}
             }
           </p>
-          @if (statusNote()) {
+          @if (statusNote() && !cutOffShown()) {
             <p class="note" aria-hidden="true">{{ statusNote() }}</p>
+          }
+          @if (backInCallShown()) {
+            <p class="note" aria-hidden="true" data-testid="back-in-call">
+              {{ text().backInCall }}
+            </p>
           }
           <sneat-meeting-room-controls
             [labels]="text()"
@@ -412,13 +497,14 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
             [cameraOn]="cameraOn()"
             [devices]="devices()"
             [ownControls]="!!adapter().drawsOwnControls"
+            [cutOff]="cutOffControls()"
             [exiting]="exiting()"
             (micToggle)="toggleMic()"
             (cameraToggle)="toggleCamera()"
             (exit)="exit()"
             (selectDevice)="selectDevice($event.kind, $event.id)"
           />
-          @if (showRoster()) {
+          @if (showRoster() && !cutOffShown()) {
             <sneat-meeting-room-people
               [tiles]="people()"
               [label]="text().participants"
@@ -451,6 +537,24 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
             @if (statusNote()) {
               <p class="note" aria-hidden="true">{{ statusNote() }}</p>
             }
+            @if (requiredNotice(); as n) {
+              <p
+                class="required"
+                aria-hidden="true"
+                data-testid="video-required-line"
+              >
+                {{ n.line }}
+              </p>
+              @if (n.detail) {
+                <p
+                  class="note"
+                  aria-hidden="true"
+                  data-testid="video-required-detail"
+                >
+                  {{ n.detail }}
+                </p>
+              }
+            }
             <sneat-meeting-room-actions
               [buttons]="buttons()"
               (pressed)="run($event)"
@@ -469,7 +573,10 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
           <ng-content select="[roomConsent]" />
         </sneat-meeting-room-consent-slot>
       </div>
-      <div class="aside"><ng-content /></div>
+      <!-- A cut-off device sees no agenda and no names (the clock stays). -->
+      <div class="aside" [style.display]="cutOffShown() ? 'none' : null">
+        <ng-content />
+      </div>
     </div>
   `,
   styleUrl: './meeting-room.component.scss',
@@ -571,6 +678,20 @@ export class MeetingRoomComponent {
    * once. Default `MEETING_REJOIN_WITHIN_MS` (3 min).
    */
   readonly rejoinWithinMs = input(MEETING_REJOIN_WITHIN_MS);
+  /**
+   * The meeting requires video (default `false`: the room as before). In a
+   * group call a device whose camera is off, blocked, lost or not sending
+   * for more than `MEETING_CAMERA_ALLOWANCE_MS` is cut off: its microphone
+   * and camera are switched off (and recorded so), nothing from others
+   * plays or shows, and only the person's own Turn camera on brings it
+   * back. In a one-to-one call (`callKind`) nobody is cut off; a camera that
+   * is off shows a notice. The admission's `IMeetingRoomEntry.videoRequired`
+   * wins over this input for the call. Needs an adapter with `setReceiving`
+   * that does not draw its own controls.
+   */
+  readonly videoRequired = input(false);
+  /** The kind of call the host marks (not the headcount). Default `group`. */
+  readonly callKind = input<MeetingCallKind>('group');
 
   /** The person is in the room. */
   readonly entered = output<void>();
@@ -660,6 +781,22 @@ export class MeetingRoomComponent {
   private aliveAt = 0;
   /** The leave of a try the limit cut off: the next join waits for it. */
   private rejoinLeave: Promise<void> | undefined;
+  /** Video required: the admission's value, as the server last gave it. */
+  private readonly admittedRequired = signal<boolean | undefined>(undefined);
+  /** Video required: the value fixed for the current (or last) entry. */
+  private readonly entryRequired = signal(false);
+  /** Video required, group call: this device is cut off. */
+  protected readonly cutOff = signal(false);
+  /** A camera that is on but not sending has had its allowance. */
+  private readonly allowanceOver = signal(false);
+  /** Turn camera on: idle, waiting for the picture, or it did not come. */
+  private readonly cameraStart = signal<'idle' | 'starting' | 'failed'>('idle');
+  private readonly cameraStartFailure = signal<IMeetingFailure | undefined>(
+    undefined,
+  );
+  private cameraStartTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A cut-off has just ended: the microphone stays off until Unmute. */
+  private readonly backInCall = signal(false);
   /** Aborted when the room goes. */
   private readonly life = new AbortController();
   private destroyed = false;
@@ -802,30 +939,46 @@ export class MeetingRoomComponent {
     // Never while an entry is being asked for: the pressed button stays busy.
     const blocked = this.previewError()?.reason;
     const missing = blocked === 'no-camera';
+    // Video required (group call): joining without a camera is joining cut
+    // off, so it is "Join anyway", with what that means, whatever
+    // `allowAudioOnly` says.
+    const required = this.groupRequiredBefore();
+    const cutOffNote =
+      required && this.requiredNotice()?.cutOff ? t.joinAnywayNote : undefined;
+    /** The entry starts with the camera off: Join, Rejoin or Try again says what that means. */
+    const withCutOffNote = (x: IMeetingAction | undefined) =>
+      x && cutOffNote && ENTERS.includes(x.kind)
+        ? { ...x, note: x.note ? `${x.note} ${cutOffNote}` : cutOffNote }
+        : x;
     if (
       this.view() === 'invite' &&
       !this.requesting() &&
-      this.allowAudioOnly() &&
+      (this.allowAudioOnly() || required) &&
       (missing ||
         blocked === 'timeout' ||
-        blocked === 'permission-denied-camera') &&
+        blocked === 'permission-denied-camera' ||
+        (required && !!blocked)) &&
       a.primary &&
       (a.primary.kind === 'join' || a.primary.kind === 'start')
     ) {
       list.push({
         kind: 'audio-only',
-        label: t.joinWithoutCamera,
+        label: required ? t.joinAnyway : t.joinWithoutCamera,
         testId: 'audio-only',
         primary: true,
+        ...(required ? { note: t.joinAnywayNote } : {}),
       });
       if (!missing) add(a.primary, false);
     } else if (this.requesting() && this.withoutCamera() && a.primary?.busy) {
       // Busy, it keeps the words that were pressed.
-      add({ ...a.primary, label: t.joinWithoutCamera }, true);
+      add(
+        { ...a.primary, label: required ? t.joinAnyway : t.joinWithoutCamera },
+        true,
+      );
     } else {
-      add(a.primary, true);
+      add(withCutOffNote(a.primary), true);
     }
-    add(a.secondary, false);
+    add(withCutOffNote(a.secondary), false);
     if (a.cancel) {
       list.push({
         kind: 'cancel',
@@ -839,7 +992,9 @@ export class MeetingRoomComponent {
         kind: 'preview',
         label: this.previewOn()
           ? t.hidePreview
-          : blocked === 'timeout' || blocked === 'no-camera'
+          : blocked === 'timeout' ||
+              blocked === 'no-camera' ||
+              (required && !!blocked)
             ? t.checkCameraAgain
             : t.checkCamera,
         testId: 'preview-toggle',
@@ -858,9 +1013,13 @@ export class MeetingRoomComponent {
     return list;
   });
   /** What is said aloud: the status, unless the focused notice says it already. */
-  protected readonly announcement = computed(() =>
-    this.view() === 'ended' && this.noticeFocused() ? '' : this.status().text,
-  );
+  protected readonly announcement = computed(() => {
+    // A cut-off device is told nothing about the others.
+    if (this.cutOffShown() && this.connection().status === 'joined') return '';
+    return this.view() === 'ended' && this.noticeFocused()
+      ? ''
+      : this.status().text;
+  });
   protected readonly namesLine = computed(() =>
     meetingNamesLine(this.presentNames(), this.presentCount(), this.text()),
   );
@@ -890,7 +1049,8 @@ export class MeetingRoomComponent {
   });
   protected readonly previewProblem = computed(() => {
     const e = this.previewError();
-    if (!e || this.view() !== 'invite') return '';
+    // Video required (group call): the joining notice says it in its words.
+    if (!e || this.view() !== 'invite' || this.groupRequiredBefore()) return '';
     return e.reason === 'timeout' && !e.message
       ? this.text().previewTimeout
       : meetingFailureText(e, this.text());
@@ -940,6 +1100,131 @@ export class MeetingRoomComponent {
     }
     return { mic: a.micOn(), camera: a.cameraOn() };
   });
+  /** Video required, before an entry: the admission's value, else the input. */
+  private readonly requiredBefore = computed(
+    () => this.admittedRequired() ?? this.videoRequired(),
+  );
+  private readonly groupCall = computed(() => this.callKind() !== 'one-to-one');
+  /** The joining notice applies: a video-required group call, not yet in it. */
+  private readonly groupRequiredBefore = computed(
+    () => this.requiredBefore() && this.groupCall(),
+  );
+  /** The camera test runs: a video-required call, joined (never while it comes back). */
+  private readonly watchingCamera = computed(
+    () =>
+      this.entryRequired() &&
+      this.view() === 'call' &&
+      this.adapter().connection().status === 'joined' &&
+      !this.rejoining(),
+  );
+  /** The camera is off, blocked or lost, or on but not sending past its allowance. */
+  private readonly cameraTestFailed = computed(() => {
+    if (!this.watchingCamera()) return false;
+    return !this.adapter().cameraOn() || this.allowanceOver();
+  });
+  /** The cut-off screen shows (group call, in the call's layout). */
+  protected readonly cutOffShown = computed(
+    () =>
+      this.cutOff() &&
+      this.entryRequired() &&
+      this.groupCall() &&
+      this.view() === 'call',
+  );
+  /** The cut-off screen over the stage (not while joining or coming back). */
+  protected readonly cutOffScreen = computed(
+    () =>
+      this.cutOffShown() &&
+      this.connection().status !== 'joining' &&
+      !this.rejoining(),
+  );
+  /** Mute and Stop video go (also while the call comes back). */
+  protected readonly cutOffControls = computed(
+    () => this.cutOffShown() && !this.adapter().drawsOwnControls,
+  );
+  protected readonly oneToOneShown = computed(
+    () =>
+      this.entryRequired() &&
+      !this.groupCall() &&
+      this.watchingCamera() &&
+      (this.cameraTestFailed() || this.cameraStart() !== 'idle'),
+  );
+  protected readonly oneToOneText = computed(() => {
+    const other = this.adapter()
+      .participants()
+      .find((p) => !p.isLocal)?.displayName;
+    const name = other || this.presentNames()?.[0] || this.text().otherPerson;
+    return this.text().oneToOneCameraOff(name);
+  });
+  protected readonly backInCallShown = computed(
+    () =>
+      this.backInCall() &&
+      this.view() === 'call' &&
+      !this.cutOff() &&
+      !this.adapter().micOn(),
+  );
+  /** Turn camera on: only once the call is there (not while it comes back). */
+  protected readonly cameraButtons = computed<IMeetingRoomButton[]>(() => {
+    if (!this.watchingCamera()) return [];
+    const starting = this.cameraStart() === 'starting';
+    return [
+      {
+        kind: 'camera-on',
+        label: starting ? this.text().startingCamera : this.text().turnCameraOn,
+        testId: 'turn-camera-on',
+        primary: true,
+        busy: starting,
+        disabled: starting,
+      },
+    ];
+  });
+  /** Turn camera on failed: the words and the join screen's help. */
+  protected readonly cameraStartProblem = computed(() => {
+    if (this.cameraStart() !== 'failed') return '';
+    const t = this.text();
+    return `${t.cameraStartFailed}. ${this.cameraHelp(this.cameraStartFailure())}`;
+  });
+  /** After a permission or device loss: the existing device hint. */
+  protected readonly cameraHint = computed(() => {
+    if (this.cameraStart() === 'failed') return '';
+    const p = this.adapter().cameraProblem?.();
+    return p ? meetingFailureText(p, this.text()) : '';
+  });
+  /**
+   * The joining notice of a video-required group call: on the invitation,
+   * and on the screen after Exit or a failed call.
+   */
+  protected readonly requiredNotice = computed(() => {
+    const view = this.view();
+    if (!this.groupRequiredBefore() || view === 'call') return undefined;
+    if (view === 'ended' && !this.actions().primary) return undefined;
+    const t = this.text();
+    const check = view === 'invite' ? this.previewError()?.reason : undefined;
+    const failed = check ? this.cameraHelp({ reason: check }) : '';
+    const detail =
+      failed || (this.entryMedia().camera ? '' : t.videoRequiredCameraOff);
+    return { line: t.videoRequiredLine, detail, cutOff: !!detail };
+  });
+  /** What the live region says of the video-required states. */
+  protected readonly requiredSpoken = computed(() => {
+    if (this.cutOffShown()) {
+      return [
+        this.text().cutOffMessage,
+        this.cameraHint(),
+        this.cameraStart() === 'starting' ? this.text().startingCamera : '',
+        this.cameraStartProblem(),
+      ]
+        .filter(Boolean)
+        .join(' ');
+    }
+    if (this.oneToOneShown()) {
+      return [this.oneToOneText(), this.cameraStartProblem()]
+        .filter(Boolean)
+        .join(' ');
+    }
+    if (this.backInCallShown()) return this.text().backInCall;
+    const n = this.requiredNotice();
+    return n ? [n.line, n.detail].filter(Boolean).join(' ') : '';
+  });
   protected readonly micOn = computed(() => this.shownMedia().mic);
   protected readonly cameraOn = computed(() => this.shownMedia().camera);
   protected readonly devices = computed(() => this.adapter().devices());
@@ -960,6 +1245,7 @@ export class MeetingRoomComponent {
       this.rejoinAbort?.abort('destroy');
       this.abort?.abort();
       this.explainAbort?.abort();
+      clearTimeout(this.cameraStartTimer);
       this.stopPreview();
       // A join in flight finishes first; `enter()` then tears down.
       if (!this.joinStarted) this.teardown = this.release();
@@ -999,6 +1285,55 @@ export class MeetingRoomComponent {
         this.heldMic.set(mic);
         this.heldCamera.set(camera);
       });
+    });
+
+    // Video required: a camera that is on but sends nothing (starting at
+    // entry, or interrupted) counts as on for its allowance, never longer.
+    // The allowance starts again whenever the call is back (a connection
+    // loss never cuts anyone off by itself).
+    effect((onCleanup) => {
+      const a = this.adapter();
+      const watching = this.watchingCamera();
+      const on = a.cameraOn();
+      const sending = a.cameraSending?.() ?? on;
+      untracked(() => this.allowanceOver.set(false));
+      if (!watching || !on || sending) return;
+      const timer = setTimeout(
+        () => this.allowanceOver.set(true),
+        MEETING_CAMERA_ALLOWANCE_MS,
+      );
+      onCleanup(() => clearTimeout(timer));
+    });
+    // Video required, group call: the camera test failed, so this device is
+    // cut off, with no pause.
+    effect(() => {
+      if (this.cameraTestFailed() && this.groupCall()) {
+        untracked(() => this.startCutOff());
+      }
+    });
+    // Turn camera on was pressed: back once the camera is sending; a camera
+    // the browser refuses fails at once.
+    effect(() => {
+      if (this.cameraStart() !== 'starting') return;
+      const a = this.adapter();
+      const on = a.cameraOn();
+      const sending = a.cameraSending?.() ?? on;
+      const problem = a.cameraProblem?.();
+      const joined = a.connection().status === 'joined';
+      untracked(() => {
+        if (on && sending && joined) this.cameraBack();
+        else if (problem && !on) this.cameraStartFailed(problem);
+      });
+    });
+    // Video required: nothing from others plays or shows on a cut-off device.
+    effect(() => {
+      const a = this.adapter();
+      const receive = !(
+        this.cutOff() &&
+        this.entryRequired() &&
+        this.groupCall()
+      );
+      untracked(() => a.setReceiving?.(receive));
     });
 
     // The network took the call: bring it back (one loop at a time).
@@ -1523,6 +1858,8 @@ export class MeetingRoomComponent {
         return this.cancel();
       case 'preview':
         return this.togglePreview();
+      case 'camera-on':
+        return this.turnCameraOn();
       default:
         return this.enter(kind === 'audio-only');
     }
@@ -1622,6 +1959,8 @@ export class MeetingRoomComponent {
       // entry, until they press Start video.
       if (audioOnly) this.choose({ camera: false });
     }
+    /** What the screen before this press said of video required. */
+    const pageRequired = this.requiredBefore();
     const gen = ++this.entrySeq;
     this.entryOwner = gen;
     /** This entry still owns the room's state (not cut off, not replaced). */
@@ -1683,6 +2022,15 @@ export class MeetingRoomComponent {
         ) {
           return;
         }
+        // Video required: the admission's value is the call's. A group call
+        // the page did not know requires video waits for the person's own
+        // press on the joining notice (that press asks for a fresh entry).
+        const admitted = entry.videoRequired;
+        if (admitted !== undefined) this.admittedRequired.set(admitted);
+        if (admitted === true && !pageRequired && !rejoin && this.groupCall()) {
+          return;
+        }
+        this.entryRequired.set(admitted ?? pageRequired);
         // A try the room cut off: whatever it left behind goes first.
         if (this.rejoinLeave) {
           await this.rejoinLeave;
@@ -1702,6 +2050,13 @@ export class MeetingRoomComponent {
         let joinError = false;
         // Read now: a change made while this entry waited for it counts.
         const { mic: micOn, camera: cameraOn } = this.entryMedia(rejoin);
+        if (this.entryRequired() && this.groupCall() && !cameraOn) {
+          // An entry that starts with the camera off is cut off from the
+          // first moment: nothing from others plays while it joins.
+          this.cutOff.set(true);
+          this.backInCall.set(false);
+          this.choose({ mic: false, camera: false });
+        }
         // `'join'` only when `join` is called next, in this same task, with
         // the camera on: the adapter may hand its camera to the call.
         this.stopPreview(cameraOn ? 'join' : undefined);
@@ -1870,7 +2225,104 @@ export class MeetingRoomComponent {
     const camera =
       this.chosenCamera() ??
       (rejoin ? (this.heldCamera() ?? rejoin.camera) : this.startCameraOn());
+    // Video required (group call): an entry without the camera is cut off,
+    // so it never starts with the microphone on.
+    const required = rejoin ? this.entryRequired() : this.requiredBefore();
+    if (required && this.groupCall() && !camera) return { mic: false, camera };
     return { mic, camera };
+  }
+
+  /** The join screen's help for a camera that would not start, in the notice's words. */
+  private cameraHelp(failure: IMeetingFailure | undefined): string {
+    const t = this.text();
+    switch (failure?.reason) {
+      case 'permission-denied-camera':
+        return t.videoRequiredBlocked;
+      case 'no-camera':
+        return t.videoRequiredNoCamera;
+      default:
+        return t.videoRequiredNotStarted;
+    }
+  }
+
+  /**
+   * Video required, group call: the cut-off starts. Both the microphone and
+   * the camera go off and are recorded so (whatever caused it), so a late
+   * or resumed camera sends nothing and every later entry starts cut off.
+   */
+  private startCutOff(): void {
+    if (this.cutOff()) return;
+    this.cutOff.set(true);
+    this.backInCall.set(false);
+    this.endCameraStart();
+    this.choose({ mic: false, camera: false });
+    const a = this.adapter();
+    a.setMicOn(false);
+    a.setCameraOn(false);
+    this.focusCameraButton();
+  }
+
+  /** The keyboard goes to Turn camera on when the pressed control went away. */
+  private focusCameraButton(): void {
+    const host = this.media().nativeElement.closest('sneat-meeting-room');
+    afterNextRender(
+      () => {
+        const doc = host?.ownerDocument;
+        const active = doc?.activeElement;
+        if (active && active !== doc.body && active.isConnected) return;
+        host
+          ?.querySelector<HTMLElement>(
+            '[data-testid="turn-camera-on"], [data-testid="exit"]',
+          )
+          ?.focus();
+      },
+      { injector: this.injector },
+    );
+  }
+
+  /**
+   * Turn camera on: the person's own press, the only way a cut-off ends
+   * (and the one-to-one notice's button). It ends once the camera is
+   * sending; a refusal, or no picture within
+   * `MEETING_CAMERA_START_TIMEOUT_MS`, says so and the person may press again.
+   */
+  protected turnCameraOn(): void {
+    if (this.cameraStart() === 'starting') return;
+    this.cameraStart.set('starting');
+    this.cameraStartFailure.set(undefined);
+    clearTimeout(this.cameraStartTimer);
+    this.cameraStartTimer = setTimeout(
+      () => this.cameraStartFailed(undefined),
+      MEETING_CAMERA_START_TIMEOUT_MS,
+    );
+    this.adapter().setCameraOn(true);
+  }
+
+  private cameraStartFailed(failure: IMeetingFailure | undefined): void {
+    if (this.cameraStart() !== 'starting' || this.destroyed) return;
+    clearTimeout(this.cameraStartTimer);
+    this.cameraStartTimer = undefined;
+    this.cameraStartFailure.set(failure);
+    this.cameraStart.set('failed');
+    // A camera that starts after this must not send by itself.
+    this.adapter().setCameraOn(false);
+  }
+
+  /** The camera is sending after the press: back in the call, microphone off. */
+  private cameraBack(): void {
+    this.endCameraStart();
+    this.choose({ camera: true });
+    if (this.cutOff()) {
+      this.cutOff.set(false);
+      this.backInCall.set(true);
+    }
+  }
+
+  private endCameraStart(): void {
+    clearTimeout(this.cameraStartTimer);
+    this.cameraStartTimer = undefined;
+    this.cameraStart.set('idle');
+    this.cameraStartFailure.set(undefined);
   }
 
   /**
@@ -1892,12 +2344,15 @@ export class MeetingRoomComponent {
 
   protected toggleMic(): void {
     const on = !this.micOn();
+    if (this.cutOffControls()) return;
+    if (on) this.backInCall.set(false);
     this.choose({ mic: on });
     this.adapter().setMicOn(on);
   }
 
   protected toggleCamera(): void {
     const on = !this.cameraOn();
+    if (this.cutOffControls()) return;
     this.choose({ camera: on });
     this.adapter().setCameraOn(on);
   }

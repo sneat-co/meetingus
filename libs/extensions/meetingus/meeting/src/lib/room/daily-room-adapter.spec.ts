@@ -778,6 +778,51 @@ describe('DailyRoomAdapter', () => {
       expect(logs()).toContain('camera-error');
     });
 
+    it('video required: cameraSending follows the local track being playable; a camera turned on mid-call that is blocked says why (cameraProblem), cleared by the next setCameraOn(true)', async () => {
+      const a = make();
+      await joined(a);
+      expect(a.cameraSending()).toBe(true);
+      a.setCameraOn(false);
+      expect(a.cameraSending()).toBe(false);
+      await flush();
+      expect(a.cameraSending()).toBe(false);
+      daily.camera = 'denied';
+      a.setCameraOn(true);
+      await flush();
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+      expect(a.cameraSending()).toBe(false);
+      daily.camera = 'ok';
+      a.setCameraOn(true);
+      expect(a.cameraProblem()).toBeUndefined();
+      await flush();
+      expect(a.cameraSending()).toBe(true);
+    });
+
+    it('video required: setReceiving(false) plays and draws nothing of anyone else, the call connected; true brings them back; kept across calls', async () => {
+      daily.waiting = [
+        { session_id: 'r1', user_id: 'r1', user_name: 'Remote one' },
+      ];
+      const a = make();
+      await joined(a);
+      const theirs = () =>
+        container.querySelectorAll<HTMLElement>('.sneat-daily-tile')[1];
+      expect(playing(theirs().querySelector('audio'))).toBeTruthy();
+      a.setReceiving(false);
+      await flush();
+      expect(a.connection().status).toBe('joined');
+      expect(playing(theirs().querySelector('audio'))).toBeFalsy();
+      expect(playing(theirs().querySelector('video'))).toBeFalsy();
+      a.setReceiving(true);
+      await flush();
+      expect(playing(theirs().querySelector('audio'))).toBe(
+        daily.call.remotes.get('r1')?.tracks['audio'],
+      );
+      a.setReceiving(false);
+      await a.leave();
+      await joined(a);
+      expect(playing(theirs().querySelector('audio'))).toBeFalsy();
+    });
+
     it("tells a displaced device apart by Daily's message, released", async () => {
       const a = make();
       await joined(a);
