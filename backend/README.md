@@ -1,72 +1,32 @@
 # Meetingus backend
 
-Go domain module for this extension. Module path: `github.com/sneat-co/meetingus/backend`
-(the module is rooted here in `backend/`, not at the repo root — same shape as
-`eventius/backend` and `togethered/backend`).
+Go module `github.com/sneat-co/meetingus/backend`, rooted in `backend/`.
+Moved in with its history from sneat-work `backend/pkg/extensions/meetingus`
+(plus `backend/pkg/flowcontactus`, now `contactus4meetingus`).
 
-Built to the org standard
-[`extension-backend-architecture.md`](https://github.com/sneat-co/sneat-specs/blob/main/standards/extension-backend-architecture.md):
-the module depends on **`dal-go/dalgo` only**. It must not import `sneat-go-core`,
-`sneat-core-modules`, or another extension's backend. Platform needs are
-expressed as **ports** — small interfaces defined here — satisfied by
-**adapters** that live in the host composition root (`sneat-go`).
-
-This gets the module: no version treadmill against the kernel, independent
-`backend/vX.Y.Z` releases, trivial testability (fake the port, no Firestore
-emulator), and no public/private CI friction (a dalgo-only module builds
-anywhere, no GOPRIVATE needed).
-
-## What's here
-
-This scaffold ships one placeholder vertical slice, wired end to end, so
-`go build ./...` and `go test ./...` prove the shape works before you write
-anything real:
+The imported history starts at sneat-work `7defa72` ("feat(flow): extract
+backend module (#7)", 2026-07-21). Older history of this code is in
+sneat-go, where it lived before; `git blame` stops at that commit.
 
 | Package | What it is |
 |---|---|
-| `const4meetingus` | Extension ID (plain string constant) |
-| `models4meetingus` | A placeholder DBO + dalgo key builder |
-| `facade4meetingus` | `Facade` (injected `dal.DB` + ports) and one example command, `CreateExampleItem` |
+| `meetingusext` | Extension root: `Module()` for the host (`sneat-go`) |
+| `const4meetingus` | Extension ID `meetingus` |
+| `dbo4meetingus` | Meeting records (`spaces/{id}/ext/{extID}/meetings`) |
+| `facade4meetingus` | Meeting and timer commands |
+| `api4meetingus` | HTTP handlers |
+| `contactus4meetingus` | The read projection of a space's Contactus record that a meeting roster needs |
 
-**Delete the placeholder as you build real domain logic.** Nothing here is
-product code — it exists to prove the wiring, the way `Home.astro`'s example
-copy in `landings/` does for the frontend.
+Meeting-type extensions built on meetings (scrums, retrospectives) sit
+beside the core in this module as `backend/<extension>/`, with the same
+convention as the core: subpackages `<pkg>4<extension>` and the root package
+`<extension>ext` (for example `backend/scrumus/scrumusext`,
+`scrumusext.Extension()`).
 
-## Adding a real port
+Unlike the extension standard
+([`extension-backend-architecture.md`](https://github.com/sneat-co/sneat-specs/blob/main/standards/extension-backend-architecture.md),
+dalgo-only with ports), this code still depends on `sneat-go-core`,
+`sneat-core-modules` and the Contactus contract, as it did in sneat-work.
 
-1. Define the interface in `facade4meetingus` (or a new file) — small, one or
-   two methods, primitives + the extension's own spec types only. Never leak
-   another extension's DBO/DTO across it.
-2. Add it as a `Facade` field + `NewFacade` parameter.
-3. Write the real adapter in the host: `sneat-go/pkg/modules/<id>/adapters.go`,
-   registered alongside the extension's `module.go`.
-4. Fake the port in tests — see `facade_test.go`'s `fakeIDGenerator`.
-
-See `eventius/backend/eventius/ports.go` or
-`togethered/backend/facade4togd/ports.go` for real, larger examples of the
-same shape.
-
-## Build & test
-
-```bash
-go build ./...
-go test ./...
-go vet ./...
-```
-
-## CI & versioning
-
-`../.github/workflows/backend-ci.yml` runs strongo's Standard Go CI (lint ·
-test · build) on every push/PR touching `backend/**`, and auto-tags the next
-`backend/vX.Y.Z` on push to `main` from conventional-commit messages. Nothing
-to configure — it inherits the org's `SNEAT_CI_READWRITE_TOKEN`.
-
-## Where shared types go
-
-If a type here turns out to be needed by more than one extension, it likely
-belongs in the extension's contract module, not here — by default that's
-`<id>/go.mod` in `sneat-co/sneat-ext-contracts`; a standalone `ext-<id>`
-repo's `backend/` is the explicit-decision exception. See the architecture
-doc's "decision ladder" for exactly which packages move (`dto4<id>`,
-brief/read models, facade *interfaces*) versus which stay private to this
-implementation (`dbo4<id>`, `dal4<id>`, facade *implementations*).
+CI (`.github/workflows/backend-ci.yml`) runs lint, test (100% statement
+coverage) and build, and tags the next `backend/vX.Y.Z` on push to `main`.

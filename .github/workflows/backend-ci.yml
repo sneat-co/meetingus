@@ -1,8 +1,6 @@
 name: Backend CI
 
-# Go CI for the dalgo-only domain module at backend/ (module
-# github.com/sneat-co/meetingus/backend — customize.sh renames this along with
-# backend/go.mod when you run it).
+# Go CI for the meetingus module at backend/ (github.com/sneat-co/meetingus/backend).
 
 on:
   workflow_dispatch:
@@ -26,10 +24,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Carried over from sneat-work's backend CI: no imports of another repo's
+  # implementation module (only this module and ext-<id> contracts).
+  architecture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Reject sibling implementation dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          matches="$(git grep -nE 'github\.com/sneat-co/[a-z0-9-]+/backend' -- 'backend/go.mod' ':(glob)backend/**/*.go' 2>&1)"
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+            printf '%s\n' "$matches" >&2
+            exit "$status"
+          fi
+          violations=""
+          if [ "$status" -eq 0 ]; then
+            while IFS= read -r match; do
+              case "$match" in
+                *github.com/sneat-co/meetingus/backend*|*github.com/sneat-co/ext-*/backend*) ;;
+                *) violations="${violations}${match}"$'\n' ;;
+              esac
+            done <<< "$matches"
+          fi
+          if [[ -n "$violations" ]]; then
+            echo "Implementation imports are forbidden; use ext-<id>/backend contracts or a consumer-owned port."
+            printf '%s' "$violations"
+            exit 1
+          fi
+
   # Backend runs strongo's Standard Go CI (lint · test · build) AND auto-tags the
   # next backend/vX.Y.Z on push to main (conventional-commit version bump).
   backend:
-    uses: strongo/cicd/.github/workflows/workflow.yml@main
+    needs: architecture
+    # Same pin as sneat-work's backend CI.
+    uses: strongo/cicd/.github/workflows/workflow.yml@d015321b71acdf578f853ae65998efcb7f2849bb
     permissions:
       contents: write
     secrets:
