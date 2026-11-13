@@ -293,7 +293,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     } catch (e) {
       if (!s.closed) {
         this.log('join', e, s);
-        this.logRefusal(s, 'rejected');
+        this.logRefusal(s, dailyErrorType(e) ?? 'rejected');
         this.endSession(s, { status: 'failed', ...joinRejectionFailure() });
       }
     }
@@ -983,4 +983,12 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       /* a logger must never break the call */
     }
   }
+}
+
+/** Daily's error type on a rejected `join()` (`{error: {type}}` or `{type}`), if any. */
+function dailyErrorType(e: unknown): string | undefined {
+  if (!e || typeof e !== 'object') return undefined;
+  const o = e as { type?: unknown; error?: { type?: unknown } };
+  const t = o.error?.type ?? o.type;
+  return typeof t === 'string' && t ? t : undefined;
 }

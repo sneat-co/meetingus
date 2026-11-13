@@ -1412,6 +1412,19 @@ describe('MeetingRoomComponent', () => {
       expect(host.entryCalls).toBe(1);
     });
 
+    it('Exit while it reconnects tears the adapter down when leaving fails (review r1 m9)', async () => {
+      await inCall();
+      adapter.holdJoin();
+      adapter.failConnection('network');
+      await tick();
+      expect(adapter.connection().status).toBe('joining');
+      adapter.failNextLeave = true;
+      await press('exit');
+      await tick();
+      expect(adapter.destroyCount).toBe(1);
+      expect(host.events).toEqual(['entered', 'exited:user']);
+    });
+
     it('Exit while the rejoin is being asked for stops it too: the entry is aborted and never joined', async () => {
       await inCall();
       let release!: (e: IMeetingRoomEntry) => void;
@@ -1501,6 +1514,88 @@ describe('MeetingRoomComponent', () => {
         startMicOn: false,
         startCameraOn: false,
       });
+    });
+
+    it('applies a mute pressed while a try waits for its entry (review r1 B1)', async () => {
+      await inCall();
+      let release: (e: IMeetingRoomEntry) => void = () => undefined;
+      host.entryResult = () => new Promise((r) => (release = r));
+      adapter.failConnection('network');
+      await tick();
+      expect(host.entryCalls).toBe(2);
+      // The try is asking (as during a `checking_devices` wait).
+      await press('mic-toggle');
+      await press('camera-toggle');
+      expect(q('[data-testid="mic-toggle"]')?.classList).toContain('off');
+      release({ credential: `${SECRET}2`, roomRef: 'room-1' });
+      await tick();
+      expect(adapter.joinRequests[1]).toMatchObject({
+        startMicOn: false,
+        startCameraOn: false,
+      });
+      expect(state()).toBe('joined');
+      expect(adapter.micOn()).toBe(false);
+    });
+
+    it('applies a mute pressed while the adapter is joining, once it has joined', async () => {
+      await inCall();
+      adapter.holdJoin();
+      adapter.failConnection('network');
+      await tick();
+      expect(adapter.joinRequests[1]).toMatchObject({ startMicOn: true });
+      await press('mic-toggle');
+      adapter.completeJoin();
+      await tick();
+      expect(state()).toBe('joined');
+      expect(adapter.micOn()).toBe(false);
+      expect(q('[data-testid="mic-toggle"]')?.classList).toContain('off');
+    });
+
+    it('ends as the host’s refusal when the host refuses entry meanwhile, asking nothing more (review r1 M2)', async () => {
+      await inCall();
+      host.entryResult = () => Promise.reject({ reason: 'network' });
+      adapter.failConnection('network');
+      await tick();
+      const asked = host.entryCalls;
+      host.refusal.set('This session has closed');
+      await tick(60000);
+      expect(host.entryCalls).toBe(asked);
+      expect(state()).not.toBe('reconnecting');
+      expect(spoken()).toBe('This session has closed');
+      expect(q('[data-testid="rejoining"]')).toBeNull();
+    });
+
+    it('holds the limit hard: a join that never settles is left at the limit, and Rejoin waits for that leave (review r1 M3)', async () => {
+      await inCall();
+      // A join that does not return (a real adapter's join can hang).
+      let release: () => void = () => undefined;
+      adapter.joinGate = new Promise<void>((r) => (release = r));
+      adapter.failConnection('network');
+      await tick();
+      expect(host.entryCalls).toBe(2);
+      const leaves = adapter.leaveCount;
+      await tick(MEETING_REJOIN_WITHIN_MS);
+      expect(adapter.leaveCount).toBe(leaves + 1);
+      expect(state()).toBe('failed');
+      expect(buttons()).toEqual(['retry:Rejoin', 'back:Back to session']);
+      expect(host.events).toEqual([
+        'entered',
+        'failed:network',
+        'exited:failed',
+      ]);
+      // The hung join comes back late: it is dropped, not shown as joined.
+      adapter.joinGate = undefined;
+      release();
+      await tick();
+      expect(state()).not.toBe('joined');
+      expect(buttons()).toEqual(['retry:Rejoin', 'back:Back to session']);
+      expect(host.events).toEqual([
+        'entered',
+        'failed:network',
+        'exited:failed',
+      ]);
+      await press('entry');
+      expect(state()).toBe('joined');
     });
 
     describe('with the entry flow (room_enter)', () => {

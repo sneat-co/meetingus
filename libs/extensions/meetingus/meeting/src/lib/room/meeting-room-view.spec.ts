@@ -514,6 +514,23 @@ describe('meetingActions', () => {
 });
 
 describe('a call lost to the network', () => {
+  it('keeps a host set’s own reconnecting words when it has no offline words (review r1 M4)', () => {
+    const de = {
+      ...base({}).labels,
+      reconnecting: 'Verbindung unterbrochen. Wird wiederhergestellt…',
+      offlineReconnecting: undefined,
+    };
+    expect(
+      meetingStatus(
+        base({
+          connection: { status: 'reconnecting' },
+          offline: true,
+          labels: de,
+        }),
+      ).text,
+    ).toBe('Verbindung unterbrochen. Wird wiederhergestellt…');
+  });
+
   it('says "You\'re offline. Reconnecting…" while the browser is offline, the usual words otherwise, busy both ways', () => {
     const reconnecting = { status: 'reconnecting' } as const;
     expect(meetingStatus(base({ connection: reconnecting }))).toEqual({
@@ -532,7 +549,7 @@ describe('a call lost to the network', () => {
         }),
       ).text,
     ).toBe('You are offline. Reconnect to the internet.');
-    // A set without the word gets the English one.
+    // An English set without the word gets the English one.
     const older: IMeetingRoomLabels = { ...L };
     delete older.offlineReconnecting;
     expect(

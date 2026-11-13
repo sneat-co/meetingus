@@ -195,8 +195,9 @@ with the old token) does not end it. The room stays in the call's layout,
 says "You're offline. Reconnecting…" while the browser is offline (also
 during the provider's own reconnecting) and "Connection lost.
 Reconnecting…" otherwise, over the stage, and keeps Mute, Stop video,
-Settings and Exit: what the person sets meanwhile is what the call comes back
-with (as they had it before, by default). It waits for the browser to be
+Settings and Exit: what the person sets meanwhile, also while a try waits
+for its entry or is joining, is what the call comes back with (as they had
+it before, by default). It waits for the browser to be
 online, then enters again through `requestEntry`, exactly as a press would
 (a fresh entry, never the old credential; `entryTimeoutMs`, the silent
 retry of an expired entry and a host's `MeetingEntryFlow` with its
@@ -204,10 +205,12 @@ retry of an expired entry and a host's `MeetingEntryFlow` with its
 online it tries at once, then after 2, 4, 8 and 15 s (±20 %), cut short when
 the browser comes back online. A refusal on the way back (too many devices,
 the session closed, the entry flow giving up) is shown as that refusal and
-ends it; so do Exit (the person's own Exit: `exited` `user`) and the room
-going away. Removals, ends and displacements are never brought back. After
-`rejoinWithinMs` (default `MEETING_REJOIN_WITHIN_MS`, 3 min; a join already
-handed to the adapter is let finish) it shows the offline ending ("You are
+ends it; so does a host refusal given meanwhile through `[refusal]` (its
+words are shown, nothing more is asked), Exit (the person's own Exit:
+`exited` `user`) and the room going away. Removals, ends and displacements are never brought back. After
+`rejoinWithinMs` (default `MEETING_REJOIN_WITHIN_MS`, 3 min; a hard bound:
+a try still asking or joining then is left, and its late result dropped) it
+shows the offline ending ("You are
 offline. Reconnect to the internet.", or the network one) with Rejoin and
 Back to session. Nothing is told to the host while it tries: no `failed`,
 no `exited`, and no second `entered` when it gets back in; giving up tells
@@ -236,7 +239,8 @@ control words, and the endings `callEnded`, `callEndedForYou`,
 `removedFromCall`, `openedElsewhere`, `rejoinHere`, `rejoinHereNote` and
 `offlineReconnecting`) are optional in
 `IMeetingRoomLabels`; a set without them gets the English words (the short
-control words fall back to the set's own full words), and `withMeetingLabels`
+control words fall back to the set's own full words, and a non-English set
+without `offlineReconnecting` keeps its own `reconnecting` words), and `withMeetingLabels`
 warns about them in dev mode. German and Russian words for a call coming
 back are shipped as `MEETING_ROOM_RECONNECT_LABELS_DE` and `_RU`
 (`reconnecting` and `offlineReconnecting`):
@@ -706,7 +710,12 @@ try is one `request`: the flow's own waits run inside it (an immediate
 rejoin often gets `checking_devices`, because the departed device slot
 looks connected for up to about 45 s), the room waits for it to finish
 before deciding, and the flow's limits end it as the flow's refusal, never
-as another loop.
+as another loop. Two bounds apply: a try that times out (`entryTimeoutMs`,
+the flow's `entryTimeoutMs` of 210 s by default) counts as a passing network
+problem and the room tries again with a fresh flow request, so the room's
+`rejoinWithinMs` (180 s by default) is what ends a recovery stuck in
+`checking_devices`; it then shows the offline or network ending with
+Rejoin, not the flow's own "gave up" words.
 
 `hourCycle` (`'h12' | 'h23'`) on the room, the consent prompt, the agenda
 and the entry flow's `time` is the viewer's own clock, when they chose one

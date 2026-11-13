@@ -356,6 +356,18 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
 };
 
 /**
+ * The offline words while reconnecting. A set without them keeps its own
+ * `reconnecting` words (never English inside another language); an English
+ * set (its `reconnecting` is the built-in one) gets the English offline words.
+ */
+function offlineReconnecting(l: IMeetingRoomLabels): string {
+  if (l.offlineReconnecting) return l.offlineReconnecting;
+  return l.reconnecting === MEETING_ROOM_LABELS_EN.reconnecting
+    ? (MEETING_ROOM_LABELS_EN.offlineReconnecting ?? l.reconnecting)
+    : l.reconnecting;
+}
+
+/**
  * A label set with every optional word filled in: from English, except the
  * short control words, which fall back to the set's own full words.
  */
@@ -568,14 +580,15 @@ export function meetingStatus(input: IMeetingStatusInput): IMeetingStatus {
   const c = input.connection;
   switch (c.status) {
     case 'failed':
+      // The host's refusal is the reason once it is given (for example the
+      // session closed while the room was bringing a lost call back).
+      if (input.refusal) return { text: input.refusal, tone: 'problem' };
       return { text: meetingFailureText(c, l), tone: 'problem' };
     case 'joining':
       return { text: l.joining, tone: 'busy' };
     case 'reconnecting':
       return {
-        text: input.offline
-          ? resolveMeetingLabels(l).offlineReconnecting
-          : l.reconnecting,
+        text: input.offline ? offlineReconnecting(l) : l.reconnecting,
         tone: 'busy',
       };
     case 'joined': {
