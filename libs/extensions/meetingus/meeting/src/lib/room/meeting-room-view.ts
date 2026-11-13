@@ -672,6 +672,10 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
         back: false,
       };
     }
+    if (c.backFirst && primary === retry && offerBack) {
+      // Something has to happen elsewhere first: the way back leads.
+      return { primary: back, secondary: retry, cancel: false, back: false };
+    }
     return { primary, secondary, cancel: false, back: offerBack };
   }
   if (c.status === 'left') {

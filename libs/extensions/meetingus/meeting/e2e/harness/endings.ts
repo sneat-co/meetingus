@@ -8,7 +8,8 @@
 // enter=checking|too-many: the entry goes through `MeetingEntryFlow` over a
 // fake `room_enter` that says `checking_devices` `checks` times (default 1,
 // `retry` s each, default 1) before admitting, or refuses `too_many_devices`
-// (with `devices` as the host's limit, if given).
+// (with `devices` as the host's limit, if given). `checkms` sets the flow's
+// `maxDeviceCheckMs` (default 90 s).
 // From the page: `__join()` presses Join; `__end(name)` sends one of
 // `DAILY_ERRORS` (displaced, ejected, roomDeleted, ...) to the call;
 // `__nextJoin(name, times)` makes the next joins fail with one.
@@ -200,6 +201,9 @@ class EndingsComponent {
         send: fakeRoomEnter(),
         labels: MEETING_ENTRY_LABELS_EN,
         maxDevices: q.has('devices') ? Number(q.get('devices')) : undefined,
+        maxDeviceCheckMs: q.has('checkms')
+          ? Number(q.get('checkms'))
+          : undefined,
         random: () => 0.5,
       })
     : undefined;

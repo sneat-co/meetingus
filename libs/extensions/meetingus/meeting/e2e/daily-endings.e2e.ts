@@ -265,39 +265,46 @@ test('entry: checking your other devices (for the screenshots)', async ({
   await expect(page.locator('[data-testid="entry"]')).toBeEnabled();
 });
 
-test('entry: still checking after 3 more tries: says it could not check, with Try again', async ({
+test("entry: still checking past the device check's life: says it could not check, with Try again", async ({
   page,
 }) => {
   test.setTimeout(30000);
-  await page.goto('/endings.html?enter=checking&checks=9&retry=1');
+  // The check's life shortened to 3 s; answers 1 s apart (+10 %).
+  await page.goto('/endings.html?enter=checking&checks=9&retry=1&checkms=3000');
   await page.click('[data-testid="entry"]');
   await expect(page.locator('[data-testid="status"]')).toContainText(
     "We couldn't check your entry.",
     { timeout: 15000 },
   );
-  expect(await roomEnters(page)).toHaveLength(4);
+  // Asked at about 0, 1.1, 2.2 and 3.3 s: the answer after 3 s ends it.
+  const asked = await roomEnters(page);
+  expect(asked.length).toBeGreaterThanOrEqual(3);
+  expect(asked.length).toBeLessThanOrEqual(4);
   expect((await shown(page)).buttons).toContain('retry:Try again');
 });
 
 for (const [query, text, name] of [
   [
     '&devices=2',
-    "You're already in this call on 2 devices. Leave on one of them to join here.",
+    "You're already in this call on 2 devices. Leave the call on one of them to join here.",
     'entry-too-many-devices',
   ],
   [
     '',
-    "You're already in this call on your other devices. Leave on one of them to join here.",
+    "You're already in this call on your other devices. Leave the call on one of them to join here.",
     'entry-too-many-devices-no-count',
   ],
 ] as const) {
-  test(`entry: too many devices${query ? ' (host limit 2)' : ' (no count)'}: says so, Back to session only`, async ({
+  test(`entry: too many devices${query ? ' (host limit 2)' : ' (no count)'}: says so, Back to session first, Try again second`, async ({
     page,
   }) => {
     await page.goto(`/endings.html?enter=too-many${query}`);
     await page.click('[data-testid="entry"]');
     await ended(page);
-    expect(await shown(page)).toEqual({ text, buttons: [BACK] });
+    expect(await shown(page)).toEqual({
+      text,
+      buttons: [BACK, 'retry:Try again'],
+    });
     await shots(page, name);
   });
 }

@@ -56,7 +56,7 @@ providers: [
 ```html
 <sneat-meeting-room
   [labels]="labels"                <!-- a COMPLETE label set: MEETING_ROOM_LABELS_EN, or your own language -->
-  [requestEntry]="requestEntry"    <!-- (signal) => Promise<{ credential, roomUrl?, roomRef? }>; reject with { reason, message?, retryable? } -->
+  [requestEntry]="requestEntry"    <!-- (signal) => Promise<{ credential, roomUrl?, roomRef? }>; reject with { reason, message?, retryable?, backFirst? } -->
   [presentCount]="count"           <!-- Start only when known to be 0; unknown shows Join and no count -->
   [presentNames]="['Maria', 'Daniel']"
   [opensAt]="opensAt" [recording]="{ state: 'recording' }" testLabel="TEST"
@@ -69,8 +69,14 @@ providers: [
 </sneat-meeting-room>
 ```
 
-Include the theme tokens once in the host's global styles (the room still
-works without them, in the browser's system colours):
+Include `meeting-room-theme.css` once in the host's global styles: it gives
+the room its intended look. The first app that mounts `<sneat-meeting-room>`
+adds it to its `angular.json` `styles` in that same change. Without it the
+room still works, in the browser's system colours, and these parts are
+plainer: the notice after a call is a plain line (no card, its alert icon
+not red), the invitation's icon is small (22 px) and the names under it
+plain text, and the stage over the consent card keeps all four rounded
+corners.
 
 ```json
 "styles": ["node_modules/@sneat/ext-meeting/styles/meeting-room-theme.css"]
@@ -608,15 +614,18 @@ entry = new MeetingEntryFlow({ send: (body, signal) => api.roomEnter(body, signa
 The pure `entryFlow(state, event, limits?)` turns `room_enter` outcomes into
 what the room shows:
 
-- Every retry is bounded. It waits the server's `retryAfter` (or 2 s for
-  `checking_devices` and `rate_limited`, 5 s for `room_busy`, 1 s for
-  `in_progress` and `already_issued`), with ±20 % jitter and never less than
-  1 s, at most `maxAttempts` times (40), at most `maxDeviceChecks` times
-  after `checking_devices` (`MEETING_ENTRY_MAX_DEVICE_CHECKS`, 3), and never
-  longer in all than `maxWaitMs` (`MEETING_ENTRY_MAX_WAIT_MS`, 180 s, the
-  backend's bound). Then it stops calmly as a service refusal with Try
-  again. Join stays busy and Cancel (or the room going away) stops it. The
-  wait's clock runs only while it waits.
+- Every retry is bounded. It never asks before the server's `retryAfter`
+  (it waits up to 20 % longer, so people do not all ask at once); without
+  one it waits 2 s for `checking_devices` and `rate_limited`, 5 s for
+  `room_busy`, 1 s for `in_progress` and `already_issued`, ±20 %, never
+  less than 1 s. It asks at most `maxAttempts` times (40), keeps asking
+  after the first `checking_devices` for at most `maxDeviceCheckMs`
+  (`MEETING_ENTRY_MAX_DEVICE_CHECK_MS`, 90 s, the life of the server's
+  device check, which decides about 45-50 s in), and never longer in all
+  than `maxWaitMs` (`MEETING_ENTRY_MAX_WAIT_MS`, 180 s, the backend's
+  bound). Then it stops calmly as a service refusal with Try again. Join
+  stays busy and Cancel (or the room going away) stops it. The wait's clock
+  runs only while it waits.
 - Entering never disconnects another connection of the person: the server
   admits on a free device slot, says `checking_devices` while a device that
   just left still looks connected, or refuses `too_many_devices`.
@@ -627,9 +636,11 @@ what the room shows:
 - `opens_later` gives the room its opening time, and the room shows its
   countdown instead of a failure.
 - `too_many_devices` says "You're already in this call on 2 devices. Leave
-  on one of them to join here." (the count from the refusal's `maxDevices`
-  when the server sends it, else the host's `maxDevices`, else "on your
-  other devices"), with Back to session only.
+  the call on one of them to join here." (the count from the refusal's
+  `maxDevices` when the server sends it, else the host's `maxDevices`, else
+  "on your other devices"), with Back to session first and Try again as
+  the second way (`IMeetingFailure.backFirst`): once the person has left on
+  the other device, Try again gets `checking_devices` and then gets in.
 - Service refusals say "We couldn't check your entry." with the room's Try
   again.
 - Policy refusals use the host's own sentence, and "You can't join this

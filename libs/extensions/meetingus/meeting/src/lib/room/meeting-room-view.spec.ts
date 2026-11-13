@@ -480,6 +480,30 @@ describe('meetingActions', () => {
     expect(off.secondary).toBeUndefined();
   });
 
+  it('backFirst (something to do elsewhere first): Back to session leads, Try again second', () => {
+    const refusal = {
+      status: 'failed',
+      reason: 'entry-refused',
+      retryable: true,
+      backFirst: true,
+    } as const;
+    const a = meetingActions(base({ connection: refusal }));
+    expect(a.primary?.kind).toBe('back');
+    expect(a.secondary).toMatchObject({ kind: 'retry', label: 'Try again' });
+    expect(a.back).toBe(false);
+    // Without a way back, Try again is the one action.
+    const alone = meetingActions(
+      base({ connection: refusal, showBack: false }),
+    );
+    expect(alone.primary?.kind).toBe('retry');
+    expect(alone.secondary).toBeUndefined();
+    // Not retryable: Back only, as for any refusal.
+    expect(
+      meetingActions(base({ connection: { ...refusal, retryable: false } }))
+        .primary?.kind,
+    ).toBe('back');
+  });
+
   it('knows which reasons are worth retrying', () => {
     expect(defaultRetryable('network')).toBe(true);
     expect(defaultRetryable('room-closed')).toBe(false);

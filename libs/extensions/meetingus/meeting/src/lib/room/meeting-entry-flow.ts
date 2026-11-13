@@ -9,11 +9,13 @@ import { formatMeetingTime, IMeetingTimeFormat } from './meeting-room-view';
  * (`entryFlow`) and a small driver (`MeetingEntryFlow`) whose `request` is
  * the room's `[requestEntry]`. Every outcome that asks for another try
  * (`checking_devices`, `rate_limited`, `room_busy`, `in_progress`,
- * `already_issued`) waits, honouring `retryAfter`, at least 1 s, with ±20 %
- * jitter, and asks again by itself while Join stays busy and the room's
- * Cancel stops it. The tries are bounded (`maxAttempts`, `maxWaitMs`, and
- * `maxDeviceChecks` for `checking_devices`); past any of them the flow ends
- * calmly as a service refusal the room offers to try again.
+ * `already_issued`) waits and asks again by itself while Join stays busy
+ * and the room's Cancel stops it: never before the server's `retryAfter`
+ * (up to 20 % later, so many people do not ask at once), else a default
+ * wait with ±20 % jitter, at least 1 s. The tries are bounded
+ * (`maxAttempts`, `maxWaitMs`, and `maxDeviceCheckMs` from the first
+ * `checking_devices`); past any of them the flow ends calmly as a service
+ * refusal the room offers to try again.
  *
  * Entering never disconnects another connection of the person: the server
  * admits on a free device slot, says `checking_devices` while a device that
@@ -66,8 +68,8 @@ export type MeetingEntryFlowState =
       readonly tries: number;
       /** Ask with a new request id (the previous one is spent). */
       readonly fresh: boolean;
-      /** How many times the server has said `checking_devices` so far. */
-      readonly checks?: number;
+      /** When the server first said `checking_devices` for this press. */
+      readonly checkingSince?: number;
     }
   | {
       readonly step: 'waiting';
@@ -75,7 +77,7 @@ export type MeetingEntryFlowState =
       readonly retryAt: number;
       readonly since: number;
       readonly tries: number;
-      readonly checks?: number;
+      readonly checkingSince?: number;
     }
   | { readonly step: 'opens-later'; readonly opensAt?: string }
   | { readonly step: 'admitted' }
@@ -99,7 +101,10 @@ export type MeetingEntryFlowEvent =
       readonly type: 'response';
       readonly at: number;
       readonly response: MeetingEntryOutcome;
-      /** 0..1 for the ±20 % jitter of a wait; 0.5 (none) when left out. */
+      /**
+       * 0..1 for the jitter of a wait: +0..20 % on the server's
+       * `retryAfter`, ±20 % on a default wait; 0.5 when left out.
+       */
       readonly random?: number;
     }
   /** The call itself failed (network, HTTP 5xx). */
@@ -118,16 +123,17 @@ export interface IMeetingEntryFlowLimits {
   /** Most requests one press makes. Default 40. */
   readonly maxAttempts?: number;
   /**
-   * Most times the flow asks again after `checking_devices` (each waits the
-   * server's `retryAfter`, at most 45 s). Default 3.
+   * Longest the flow keeps asking after the server first said
+   * `checking_devices`. Default 90 s: the server's device check lives that
+   * long (it decides about 45-50 s in); a later answer means a new check.
    */
-  readonly maxDeviceChecks?: number;
+  readonly maxDeviceCheckMs?: number;
 }
 
 /** Defaults of `IMeetingEntryFlowLimits`. */
 export const MEETING_ENTRY_MAX_WAIT_MS = 180000;
 export const MEETING_ENTRY_MAX_ATTEMPTS = 40;
-export const MEETING_ENTRY_MAX_DEVICE_CHECKS = 3;
+export const MEETING_ENTRY_MAX_DEVICE_CHECK_MS = 90000;
 
 const EXPIRED = ['admission_expired', 'decision_expired', 'token_too_short'];
 /** Base wait when the server names none, per reason. */
@@ -147,7 +153,8 @@ export function entryFlow(
 ): MeetingEntryFlowState {
   const maxWait = limits.maxWaitMs ?? MEETING_ENTRY_MAX_WAIT_MS;
   const maxAttempts = limits.maxAttempts ?? MEETING_ENTRY_MAX_ATTEMPTS;
-  const maxChecks = limits.maxDeviceChecks ?? MEETING_ENTRY_MAX_DEVICE_CHECKS;
+  const maxCheckMs =
+    limits.maxDeviceCheckMs ?? MEETING_ENTRY_MAX_DEVICE_CHECK_MS;
   switch (event.type) {
     case 'press':
       return { step: 'requesting', since: event.at, tries: 1, fresh: true };
@@ -166,7 +173,9 @@ export function entryFlow(
             since: state.since,
             tries: state.tries + 1,
             fresh: state.reason !== 'in_progress',
-            ...(state.checks ? { checks: state.checks } : {}),
+            ...(state.checkingSince === undefined
+              ? {}
+              : { checkingSince: state.checkingSince }),
           }
         : state;
     default:
@@ -175,17 +184,22 @@ export function entryFlow(
   if (state.step !== 'requesting') return state;
   const r = event.response;
   const reason = r.reason ?? '';
-  const wait = (why: MeetingEntryWaitReason): MeetingEntryFlowState => {
-    const base =
-      r.retryAfter !== undefined && r.retryAfter > 0
-        ? r.retryAfter * 1000
-        : BASE_MS[why];
-    const jitter = 0.8 + 0.4 * Math.min(1, Math.max(0, event.random ?? 0.5));
-    const ms = Math.max(1000, Math.round(base * jitter));
-    const checks = (state.checks ?? 0) + (why === 'checking_devices' ? 1 : 0);
+  const wait = (
+    why: MeetingEntryWaitReason,
+    deviceCheck = false,
+  ): MeetingEntryFlowState => {
+    const told = r.retryAfter !== undefined && r.retryAfter > 0;
+    const random = Math.min(1, Math.max(0, event.random ?? 0.5));
+    // Never before the server said: asking early only costs another check.
+    const ms = told
+      ? Math.max(1000, Math.ceil((r.retryAfter ?? 0) * (1000 + 200 * random)))
+      : Math.max(1000, Math.round(BASE_MS[why] * (0.8 + 0.4 * random)));
+    const checkingSince = deviceCheck
+      ? (state.checkingSince ?? event.at)
+      : state.checkingSince;
     return state.tries >= maxAttempts ||
       event.at + ms - state.since > maxWait ||
-      checks > maxChecks
+      (deviceCheck && event.at - (checkingSince ?? event.at) > maxCheckMs)
       ? { step: 'refused', kind: 'service', reason: 'gave_up' }
       : {
           step: 'waiting',
@@ -193,7 +207,7 @@ export function entryFlow(
           retryAt: event.at + ms,
           since: state.since,
           tries: state.tries,
-          ...(checks ? { checks } : {}),
+          ...(checkingSince === undefined ? {} : { checkingSince }),
         };
   };
   switch (r.outcome) {
@@ -209,9 +223,10 @@ export function entryFlow(
       break;
   }
   if (reason === 'rate_limited' || reason === 'room_busy') return wait(reason);
-  if (r.class === 'retry' || reason === 'checking_devices') {
-    return wait('checking_devices');
-  }
+  if (reason === 'checking_devices') return wait('checking_devices', true);
+  // A retry-class reason this version does not know waits the same way,
+  // without starting the device check's clock.
+  if (r.class === 'retry') return wait('checking_devices');
   if (reason === 'opens_later')
     return { step: 'opens-later', opensAt: r.opensAt };
   if (reason === 'too_many_devices') {
@@ -243,8 +258,8 @@ export interface IMeetingEntryLabels {
   /** "retrying in 4 s" (not announced; it ticks). */
   retryingIn: (seconds: number) => string;
   /**
-   * "You're already in this call on 2 devices. Leave on one of them to join
-   * here." Without a count: "…on your other devices…".
+   * "You're already in this call on 2 devices. Leave the call on one of them
+   * to join here." Without a count: "…on your other devices…".
    */
   tooManyDevices: (maxDevices?: number) => string;
   /** The server could not decide. The room's "Try again" button follows it. */
@@ -267,8 +282,8 @@ export const MEETING_ENTRY_LABELS_EN: IMeetingEntryLabels = {
   retryingIn: (n) => `retrying in ${n} s`,
   tooManyDevices: (n) =>
     n === 1
-      ? "You're already in this call on another device. Leave it there to join here."
-      : `You're already in this call on ${n && n > 1 ? `${n} devices` : 'your other devices'}. Leave on one of them to join here.`,
+      ? "You're already in this call on another device. Leave the call there to join here."
+      : `You're already in this call on ${n && n > 1 ? `${n} devices` : 'your other devices'}. Leave the call on one of them to join here.`,
   serviceRefused: "We couldn't check your entry.",
   opensAt: (t) => `This session opens at ${t}.`,
   ended: 'This session has ended.',
@@ -306,8 +321,8 @@ export const MEETING_ENTRY_LABELS_RU: IMeetingEntryLabels = {
   retryingIn: (n) => `повтор через ${n} с`,
   tooManyDevices: (n) =>
     n === 1
-      ? 'Вы уже в этом звонке на другом устройстве. Выйдите там, чтобы войти здесь.'
-      : `Вы уже в этом звонке на ${n && n > 1 ? `${n} устройствах` : 'других своих устройствах'}. Выйдите на одном из них, чтобы войти здесь.`,
+      ? 'Вы уже в этом звонке на другом устройстве. Выйдите из звонка там, чтобы войти здесь.'
+      : `Вы уже в этом звонке на ${n && n > 1 ? `${n} устройствах` : 'других своих устройствах'}. Выйдите из звонка на одном из них, чтобы войти здесь.`,
   serviceRefused: 'Не удалось проверить ваш вход.',
   opensAt: (t) => `Встреча откроется в ${t}.`,
   ended: 'Встреча закончилась.',
@@ -405,15 +420,18 @@ function randomRequestId(): string {
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(new Error('aborted'));
-    const timer = setTimeout(resolve, Math.max(0, ms));
-    signal.addEventListener(
-      'abort',
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('aborted'));
+    };
+    const timer = setTimeout(
       () => {
-        clearTimeout(timer);
-        reject(new Error('aborted'));
+        signal.removeEventListener('abort', onAbort);
+        resolve();
       },
-      { once: true },
+      Math.max(0, ms),
     );
+    signal.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -530,8 +548,9 @@ export class MeetingEntryFlow {
       case 'expired':
         return new MeetingEntryError('entry-expired', text, true);
       case 'too-many-devices':
-        // A definite no for now: Back to session, nothing to retry here.
-        return new MeetingEntryError('entry-refused', text, false);
+        // The person has to leave elsewhere first: Back to session leads,
+        // Try again (after leaving) is the second way.
+        return new MeetingEntryError('entry-refused', text, true, true);
       case 'service':
         return new MeetingEntryError('authority-unavailable', text, true);
       default:

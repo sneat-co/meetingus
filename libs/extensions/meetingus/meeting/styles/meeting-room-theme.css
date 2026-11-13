@@ -139,7 +139,10 @@ sneat-meeting-room,
 /*
  * The room's own look that is not layout, kept here so the room's
  * component styles stay well under the apps' 4 kB budget. Without this
- * file these parts are plainer (the notice is a plain line), never broken.
+ * file these parts are plainer, never broken: the notice after a call is a
+ * plain line (no card, its alert icon not red), the invitation's icon is
+ * small (22 px) and the names under it plain text, and the stage over the
+ * consent card keeps all four rounded corners.
  */
 sneat-meeting-room .icon.big {
   width: 44px;
@@ -154,7 +157,7 @@ sneat-meeting-room .names {
   text-wrap: balance;
 }
 /* The notice after a call (why it ended, what failed). */
-sneat-meeting-room .notice {
+sneat-meeting-room p.notice {
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -163,7 +166,7 @@ sneat-meeting-room .notice {
   background: color-mix(in srgb, currentColor 8%, transparent);
   line-height: 1.5;
 }
-sneat-meeting-room .notice .icon {
+sneat-meeting-room p.notice .icon {
   stroke: var(--smr-danger-fg, #c5221f);
 }
 /* Before joining, the stage is the top of the consent card under it. */
