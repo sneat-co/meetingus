@@ -53,6 +53,8 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   private failuresLeft = 0;
   private autoComplete = true;
   private destroyed = false;
+  /** Bumped by `leave`: a join held at `joinGate` across it never joins. */
+  private leaves = 0;
 
   readonly connection = this.connectionState.asReadonly();
   readonly participants = this.participantList.asReadonly();
@@ -252,8 +254,10 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     this.previewHeldForJoin = false;
     this.previewActive = false;
     this.connectionState.set({ status: 'joining' });
+    const leaves = this.leaves;
     if (this.joinGate) await this.joinGate;
     if (this.destroyed) throw new Error('adapter destroyed');
+    if (leaves !== this.leaves) return;
     const root = request.container.ownerDocument.createElement('div');
     root.className = MEETING_MEDIA_ROOT_CLASS;
     request.container.replaceChildren(root);
@@ -273,6 +277,7 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
 
   async leave(): Promise<void> {
     this.leaveCount++;
+    this.leaves++;
     this.previewHeldForJoin = false;
     this.previewActive = false;
     if (this.failNextLeave) {
