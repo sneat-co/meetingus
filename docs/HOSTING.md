@@ -1,3 +1,7 @@
+> **Not in use.** This runbook came with `sneat-ext-template`. Nothing deploys
+> from meetingus yet: the deploy workflow is deleted and disabled. It is kept
+> because `landings/` refers to it, for the day a landing is deployed.
+
 # Hosting the landing site (`landings/`)
 
 The `landings/` directory is a static **Astro** marketing site, deployed to

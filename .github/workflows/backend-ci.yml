@@ -14,6 +14,11 @@ on:
       - backend/**
       - .github/workflows/backend-ci.yml
 
+# Read-only by default; the backend job grants itself contents: write for the
+# backend/v* tag on main.
+permissions:
+  contents: read
+
 concurrency:
   group: backend-ci-${{ github.ref }}
   cancel-in-progress: true
