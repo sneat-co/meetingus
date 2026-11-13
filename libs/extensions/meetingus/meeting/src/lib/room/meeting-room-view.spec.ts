@@ -279,8 +279,36 @@ describe('meetingActions', () => {
       'muteShort: "Stummschalten" (13)',
       'exitShort: "Einstellung" (11)',
     ]);
-    // Full words are not checked: English has no short forms and needs none.
+    // English has no short forms and needs none: its words fit.
     expect(meetingControlLabelProblems(L)).toEqual([]);
+  });
+
+  it('flags the full words a phone falls back to when a set gives no short words', () => {
+    // The German set of round 1: no short words, long phrases.
+    expect(
+      meetingControlLabelProblems({
+        ...L,
+        lang: 'de',
+        mute: 'Stummschalten',
+        unmute: 'Stummschaltung aufheben',
+        stopVideo: 'Kamera aus',
+        startVideo: 'Kamera an',
+        settings: 'Geräte',
+        exit: 'Verlassen',
+      }),
+    ).toEqual([
+      'mute: "Stummschalten" (13)',
+      'unmute: "Stummschaltung aufheben" (23)',
+      'stopVideo: "Kamera aus" (10)',
+    ]);
+    // A short word given replaces its long full word in the check.
+    expect(
+      meetingControlLabelProblems({
+        ...L,
+        unmute: 'Stummschaltung aufheben',
+        unmuteShort: 'Mikrofon',
+      }),
+    ).toEqual([]);
   });
 
   it('says it could not confirm the leave when the adapter would not let go', () => {

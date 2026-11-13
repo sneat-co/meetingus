@@ -99,8 +99,9 @@ changes size (a header above it that loads later). On wide screens the stage
 is never wider than 16:9 of that height and is centred, and the status line,
 the controls and the people line up with its edges. The status line keeps its
 place while joining, so the controls do not move when the call connects.
-Settings opens upward over the bottom of the stage on wide screens and as an
-inline panel under the controls on phones; in the tab order it comes right
+Settings opens upward over the bottom of the stage on wide screens, its
+pickers side by side in equal columns, and as an inline panel under the
+controls on phones, the pickers stacked; in the tab order it comes right
 after Settings, before Exit. Escape or a tap outside closes it and Escape
 gives the keyboard back to Settings. Settings that is open has an accent
 ring, distinct from the filled "off" of Mute and Stop video. When the people
@@ -110,10 +111,13 @@ its foot fades while there is more below; Escape returns to the chip, or to
 the first person when everyone now fits). Mute and camera flags on people are
 neutral, not red: red is kept for Exit and recording.
 
-Control labels: never cut. On wide screens each button is as wide as its full
-action phrase (`mute`, `unmute`, `stopVideo`, `startVideo`, `settings`,
-`exit`; 120 to 240 px). On phones (room under 600 px) four buttons share the
-width at 12 px or more, so a label has about **9 characters**
+Control labels: never cut. On wide screens the buttons are equal, each as
+wide as the longest full action phrase of any of them in either state
+(`mute` or `unmute`, `stopVideo` or `startVideo`, `settings`, `exit` or
+`leaving`; 120 to 240 px), so toggling never moves the row, and the row stays
+one line (a phrase too long for a narrow column wraps inside its button). On
+phones (the call's column under 600 px, whatever the window) four buttons
+share the width at 12 px or more, so a label has about **9 characters**
 (`MEETING_CONTROL_LABEL_BUDGET`). English fits as it is. For other languages
 give short words: `muteShort`, `unmuteShort`, `stopVideoShort`,
 `startVideoShort`, `settingsShort`, `exitShort`, shown only on phones. Nouns
@@ -126,11 +130,13 @@ style show the state. The library ships recommended sets,
 labels = { ...myGermanLabels, ...MEETING_ROOM_SHORT_LABELS_DE };
 ```
 
-The full phrase stays the button's tooltip and accessible name; when the
-short word is not part of it, the name starts with the short word
+The full phrase stays the button's accessible name, and the tooltip of the
+short word where one shows (never a tooltip repeating the visible label);
+when the short word is not part of it, the name starts with the short word
 ("Mikrofon, Stummschalten"), so what is seen can be said to voice control.
-A short word over the budget wraps onto a second line rather than being cut,
-and the room warns about it in dev mode (`meetingControlLabelProblems(labels)`
+A word over the budget wraps onto a second line rather than being cut, and
+the room warns about it in dev mode: a short word, or, in a set without one,
+the full word a phone falls back to (`meetingControlLabelProblems(labels)`
 lists them, for a test of your own set).
 
 Outputs: `(exited)` carries `{ cause: 'user' | 'ended' | 'failed' | 'removed' }`
@@ -139,8 +145,9 @@ and fires only after the call was joined (a failure while joining is only
 `(cancelled)` carries `{ stage: 'entry' | 'joining' }` and fires when the
 person gives up before getting in: Cancel while the entry is asked for
 (`entry`), or Exit while the call is connecting (`joining`). The room shows
-the invitation again (navigate on it too if Exit should leave the page); it
-never fires together with `exited`. After Exit the room offers "Back to session"
+the invitation again. If Exit should leave the page, navigate only on
+`stage: 'joining'`: `entry` is the invitation's Cancel, which only stops
+waiting. It never fires together with `exited`. After Exit the room offers "Back to session"
 (primary, `(back)`) and "Rejoin"; after a refusal or a failure that cannot
 be retried, "Back to session" is the one, primary, action. The entry is
 requested again once, silently, when it comes back `entry-expired`.
@@ -162,17 +169,22 @@ moves the layout.
 
 Labels: the words added in this version (`checkCamera`, `hidePreview`,
 `poorConnection`, `showEveryone`, `close`, `waitingForCamera`,
-`joinWithoutCamera` and the short control words) are optional in
+`joinWithoutCamera`, `checkCameraAgain`, `previewTimeout` and the short
+control words) are optional in
 `IMeetingRoomLabels`; a set without them gets the English words (the short
 control words fall back to the set's own full words), and `withMeetingLabels`
 warns about them in dev mode.
 
 Camera check: "Check camera" shows the adapter's preview as the picture of
 the invitation (full width, 16:9), with "Waiting for the camera…" until it
-shows; after `previewTimeoutMs` (default 20 s) it gives up and says so. When
-the check finds the camera blocked or missing, "Join without camera" (the
-audio-only path) becomes the primary button, unless `allowAudioOnly` is
-`false`.
+shows; after `previewTimeoutMs` (default 20 s) it gives up and says so ("The
+camera did not start."). The picture stays up while the entry is asked for
+("Connecting…") and goes when the call starts. When the check finds the
+camera blocked, "Join without camera" (the audio-only path) becomes the
+primary button, with Join kept for once the person allows it. When it finds
+no camera, or the camera never started, a plain Join cannot work: the card
+offers "Join without camera" and "Check camera again" (or "Try again" after
+the timeout). With `allowAudioOnly` `false` Join stays the primary button.
 
 Adapter rules: do not touch `window`, devices or the network before `join`
 (the room creates a factory adapter only in the browser, after its first
@@ -183,10 +195,15 @@ fills the container. `drawsParticipantNames` hides the people strip
 `preview(container, signal)` shows the person their own camera before they
 join, called only after they press "Check camera" (never on its own, so no
 permission prompt appears unasked); when `signal` aborts, empty the
-container and release the camera, except that on `signal.reason === 'join'`
-(Join was pressed and `join` follows at once) you may keep the camera tracks
-for that call, as a Daily call object does with `startCamera()` then
-`join()`. Other reasons (Hide, `'timeout'`, the room gone) mean let go now. A
+container and release the camera. One exception: `signal.reason === 'join'`
+means the room calls `join` next, synchronously in the same task, for a call
+that starts with the camera on, so you may keep the camera tracks for it, as
+a Daily call object does with `startCamera()` then `join()`. An adapter that
+keeps them MUST release them if `join` is not called within that task, and
+when `leave` or `destroy` is called. Every other abort has no reason or
+another one (Hide, `'timeout'`, the room gone, the entry refused, failed,
+timed out or cancelled, a host refusal, a call that starts with the camera
+off or "Join without camera") and means let go now. A
 `preview` may stay pending while a permission prompt is open; the room waits
 and aborts it on timeout. Optional: `connectionQuality`, a
 signal of `'good' | 'poor'`; report `poor` only once it has lasted a few

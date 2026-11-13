@@ -119,6 +119,10 @@ export interface IMeetingRoomLabels {
   waitingForCamera?: string;
   /** Pre-join, when the preview showed the camera is blocked or missing. */
   joinWithoutCamera?: string;
+  /** Pre-join: the camera check found no camera; look again. */
+  checkCameraAgain?: string;
+  /** Pre-join: the camera check gave up waiting for the camera. */
+  previewTimeout?: string;
   /*
    * Short words for the control row on phones (a room under 600 px wide),
    * where four buttons share the width: at most
@@ -175,27 +179,33 @@ export const MEETING_ROOM_SHORT_LABELS_RU: Required<IMeetingRoomShortLabels> = {
   exitShort: 'Выйти',
 };
 
+/** Each short control word and the full word it falls back to. */
 const SHORT_KEYS = [
-  'muteShort',
-  'unmuteShort',
-  'stopVideoShort',
-  'startVideoShort',
-  'settingsShort',
-  'exitShort',
+  ['muteShort', 'mute'],
+  ['unmuteShort', 'unmute'],
+  ['stopVideoShort', 'stopVideo'],
+  ['startVideoShort', 'startVideo'],
+  ['settingsShort', 'settings'],
+  ['exitShort', 'exit'],
 ] as const;
 
 /**
- * The short control labels of a set that are over the phone budget, as
- * `key: "word" (n)`; empty when all fit. The room warns about them in dev
- * mode.
+ * The control words a phone would show that are over its budget, as
+ * `key: "word" (n)` (the full word's key when no short word is given); empty
+ * when all fit. The English words are measured to fit and never listed. The
+ * room warns about them in dev mode.
  */
 export function meetingControlLabelProblems(
   l: Partial<IMeetingRoomLabels>,
 ): string[] {
-  return SHORT_KEYS.flatMap((k) => {
-    const word = l[k];
-    const n = word ? Array.from(word).length : 0;
-    return n > MEETING_CONTROL_LABEL_BUDGET ? [`${k}: "${word}" (${n})`] : [];
+  return SHORT_KEYS.flatMap(([short, full]) => {
+    const key = l[short] ? short : full;
+    const word = l[key];
+    if (!word || (key === full && word === MEETING_ROOM_LABELS_EN[full])) {
+      return [];
+    }
+    const n = Array.from(word).length;
+    return n > MEETING_CONTROL_LABEL_BUDGET ? [`${key}: "${word}" (${n})`] : [];
   });
 }
 
@@ -286,6 +296,8 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   close: 'Close',
   waitingForCamera: 'Waiting for the camera…',
   joinWithoutCamera: 'Join without camera',
+  checkCameraAgain: 'Check camera again',
+  previewTimeout: 'The camera did not start.',
 };
 
 /**

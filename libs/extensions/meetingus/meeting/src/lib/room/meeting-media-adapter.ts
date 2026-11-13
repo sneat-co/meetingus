@@ -170,13 +170,17 @@ export interface MeetingMediaAdapter {
    * never joins the call.
    *
    * When `signal` aborts, empty the container and stop the camera, with one
-   * exception: `signal.reason === 'join'` means Join was pressed and `join`
-   * follows at once, so you MAY keep the camera tracks for that call (as a
-   * Daily call object does with `startCamera()` then `join()`), to avoid the
-   * light flickering off and on. Any other reason (Hide, `'timeout'` when the
-   * picture did not show within the room's `previewTimeoutMs`, the room
-   * going away) means let go now. A `preview` that never settles is fine: the
-   * room shows "Waiting for the camera…" and aborts it on timeout.
+   * exception: `signal.reason === 'join'` means the room calls `join` next,
+   * synchronously in the same task, for a call that starts with the camera
+   * on, so you MAY keep the camera tracks for that call (as a Daily call
+   * object does with `startCamera()` then `join()`), to avoid the light
+   * flickering off and on. An adapter that keeps them MUST release them if
+   * `join` is not called within that task, and when `leave` or `destroy` is
+   * called. Any other abort (no reason, Hide, `'timeout'` when the picture
+   * did not show within the room's `previewTimeoutMs`, the entry refused,
+   * failed or cancelled, the room going away, a call with the camera off)
+   * means let go now. A `preview` that never settles is fine: the room shows
+   * "Waiting for the camera…" and aborts it on timeout.
    */
   preview?(container: HTMLElement, signal: AbortSignal): Promise<void>;
 }

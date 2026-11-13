@@ -585,11 +585,14 @@ export class MeetingRoomComponent {
       if (x) list.push({ ...x, testId: this.testId(x.kind), primary });
     };
     // The camera check found no usable camera: offer to join without it.
+    // Missing (or never started): a plain Join cannot work, so it goes.
+    // Blocked: the person may allow it and join with it, so Join stays.
     const blocked = this.previewError()?.reason;
+    const missing = blocked === 'no-camera' || blocked === 'timeout';
     if (
       this.view() === 'invite' &&
       this.allowAudioOnly() &&
-      (blocked === 'permission-denied-camera' || blocked === 'no-camera') &&
+      (missing || blocked === 'permission-denied-camera') &&
       a.primary &&
       (a.primary.kind === 'join' || a.primary.kind === 'start')
     ) {
@@ -599,7 +602,7 @@ export class MeetingRoomComponent {
         testId: 'audio-only',
         primary: true,
       });
-      add(a.primary, false);
+      if (!missing) add(a.primary, false);
     } else {
       add(a.primary, true);
     }
@@ -615,7 +618,13 @@ export class MeetingRoomComponent {
     if (this.view() === 'invite' && this.canPreview()) {
       list.push({
         kind: 'preview',
-        label: this.previewOn() ? t.hidePreview : t.checkCamera,
+        label: this.previewOn()
+          ? t.hidePreview
+          : blocked === 'timeout'
+            ? t.tryAgain
+            : blocked === 'no-camera'
+              ? t.checkCameraAgain
+              : t.checkCamera,
         testId: 'preview-toggle',
         primary: false,
         expanded: this.previewOn(),
@@ -638,9 +647,14 @@ export class MeetingRoomComponent {
   protected readonly namesLine = computed(() =>
     meetingNamesLine(this.presentNames(), this.presentCount(), this.text()),
   );
-  /** The names line as shown: its last two words never part (no orphan). */
+  /**
+   * The names line as shown: its last two words never part (no orphan), nor
+   * a number and the word after it ("1 weitere").
+   */
   protected readonly namesShown = computed(() =>
-    this.namesLine().replace(/ (\S+)$/, ' $1'),
+    this.namesLine()
+      .replace(/(\d) /g, '$1\u00a0')
+      .replace(/ (\S+)$/, '\u00a0$1'),
   );
   /** One "who is here" line: names when given, else the count. */
   protected readonly showStatusLine = computed(() => {
@@ -659,9 +673,10 @@ export class MeetingRoomComponent {
   });
   protected readonly previewProblem = computed(() => {
     const e = this.previewError();
-    return e && this.view() === 'invite'
-      ? meetingFailureText(e, this.text())
-      : '';
+    if (!e || this.view() !== 'invite') return '';
+    return e.reason === 'timeout' && !e.message
+      ? this.text().previewTimeout
+      : meetingFailureText(e, this.text());
   });
   protected readonly recordingText = computed(() =>
     meetingRecordingText(this.recording(), this.text()),
@@ -709,13 +724,14 @@ export class MeetingRoomComponent {
       this.watchOffset(host, destroyRef);
     });
 
-    // Dev mode: say which short control words will not fit on a phone.
+    // Dev mode: say which control words will not fit on a phone (the short
+    // words, or the full ones a set without short words falls back to).
     effect(() => {
       if (typeof ngDevMode === 'undefined' || !ngDevMode) return;
       const problems = meetingControlLabelProblems(this.labels());
       if (problems.length) {
         console.warn(
-          `sneat-meeting-room: short control labels over the ${MEETING_CONTROL_LABEL_BUDGET}-character phone budget (they will wrap): ${problems.join('; ')}`,
+          `sneat-meeting-room: control labels over the ${MEETING_CONTROL_LABEL_BUDGET}-character phone budget (they will wrap; give short words): ${problems.join('; ')}`,
         );
       }
     });
@@ -979,8 +995,8 @@ export class MeetingRoomComponent {
   }
 
   /**
-   * Lets go of the preview. `join`: Join was pressed, and the adapter may
-   * keep the camera for the call that follows at once.
+   * Lets go of the preview. `join`: `adapter.join` is called next, in the
+   * same task, with the camera on, so the adapter may keep its camera.
    */
   private stopPreview(reason?: 'join'): void {
     if (reason) this.previewAbort?.abort(reason);
@@ -1016,7 +1032,8 @@ export class MeetingRoomComponent {
   protected async enter(audioOnly: boolean): Promise<void> {
     const adapter = this.adapterRef();
     if (this.requesting() || this.destroyed || !adapter) return;
-    this.stopPreview('join');
+    // The self-view stays up while the entry is asked for; it is let go
+    // just before `join` (or on any way out before it).
     this.previewError.set(undefined);
     this.requesting.set(true);
     this.entryError.set(undefined);
@@ -1049,16 +1066,21 @@ export class MeetingRoomComponent {
           this.entryError.set(failure);
           return;
         }
-        if (this.destroyed || this.cancelled_) return;
+        if (this.destroyed || this.cancelled_ || this.refusal()) return;
         this.joinStarted = true;
         let joinError = false;
+        const cameraOn = !audioOnly && this.startCameraOn();
+        // `'join'` only when `join` is called next, in this same task, with
+        // the camera on: the adapter may hand its camera to the call.
+        this.stopPreview(cameraOn ? 'join' : undefined);
+        this.previewError.set(undefined);
         try {
           // The credential goes straight to the adapter, held in no field.
           await adapter.join({
             credential: entry.credential,
             roomUrl: entry.roomUrl,
             roomRef: entry.roomRef,
-            startCameraOn: audioOnly ? false : this.startCameraOn(),
+            startCameraOn: cameraOn,
             startMicOn: this.startMicOn(),
             container: this.media().nativeElement,
           });
@@ -1093,6 +1115,9 @@ export class MeetingRoomComponent {
       }
     } finally {
       clearTimeout(timer);
+      // Refused, timed out, failed, cancelled or destroyed before `join`:
+      // the adapter lets go of the preview camera (no reason given).
+      this.stopPreview();
       this.abort = undefined;
       this.maskExpiry.set(false);
       if (!this.destroyed) this.requesting.set(false);
@@ -1107,6 +1132,7 @@ export class MeetingRoomComponent {
     }
     this.cancelled_ = true;
     this.abort?.abort();
+    this.stopPreview();
     this.requesting.set(false);
     this.cancelled.emit({ stage: 'entry' });
   }

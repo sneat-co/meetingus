@@ -1,6 +1,8 @@
 :host {
-  display: flex;
-  flex-wrap: wrap;
+  /* Wide: the pickers side by side in equal columns; phones: stacked. */
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   gap: 12px;
   box-sizing: border-box;
   padding: 14px;
@@ -13,7 +15,6 @@
 }
 label {
   display: flex;
-  flex: 1 1 180px;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
@@ -46,6 +47,7 @@ select:focus-visible {
 }
 @container (max-width: 600px) {
   :host {
+    grid-auto-flow: row;
     box-shadow: none;
   }
 }

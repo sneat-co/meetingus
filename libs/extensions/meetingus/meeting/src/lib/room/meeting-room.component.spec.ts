@@ -141,6 +141,13 @@ describe('MeetingRoomComponent', () => {
     await settle();
   };
   const live = () => q('[data-testid="live"]')?.children[0].textContent?.trim();
+  /** A control's words as seen: without the unseen words of its other state. */
+  const words = (testId: string) => {
+    const b = q(`[data-testid="${testId}"]`)?.cloneNode(true) as
+      HTMLElement | undefined;
+    b?.querySelectorAll('.alt').forEach((n) => n.remove());
+    return b?.textContent?.trim();
+  };
   /** What a screen reader is given: the focused notice, else the live region. */
   const spoken = () => {
     const notice = q('.notice');
@@ -186,7 +193,7 @@ describe('MeetingRoomComponent', () => {
       fixture.detectChanges();
       // The last two words never part: no orphan word on a second line.
       expect(q('.names')?.textContent).toBe(
-        'Maria, Daniel and 1 more are\u00a0here',
+        'Maria, Daniel and 1\u00a0more are\u00a0here',
       );
       host.presentCount.set(2);
       fixture.detectChanges();
@@ -546,23 +553,20 @@ describe('MeetingRoomComponent', () => {
       await enter();
       const mic = q('[data-testid="mic-toggle"]');
       const cam = q('[data-testid="camera-toggle"]');
-      expect(mic?.textContent?.trim()).toBe('Mute');
+      expect(words('mic-toggle')).toBe('Mute');
       expect(mic?.hasAttribute('aria-pressed')).toBe(false);
-      expect(cam?.textContent?.trim()).toBe('Stop video');
-      expect(q('[data-testid="exit"]')?.textContent?.trim()).toBe('Exit');
+      expect(cam).not.toBeNull();
+      expect(words('camera-toggle')).toBe('Stop video');
+      expect(words('exit')).toBe('Exit');
       expect(all('sneat-meeting-room-controls button').length).toBe(3);
       await click('mic-toggle');
       expect(adapter.micOn()).toBe(false);
-      expect(q('[data-testid="mic-toggle"]')?.textContent?.trim()).toBe(
-        'Unmute',
-      );
+      expect(words('mic-toggle')).toBe('Unmute');
       expect(
         q('[data-testid="mic-toggle"]')?.hasAttribute('aria-pressed'),
       ).toBe(false);
       await click('camera-toggle');
-      expect(q('[data-testid="camera-toggle"]')?.textContent?.trim()).toBe(
-        'Start video',
-      );
+      expect(words('camera-toggle')).toBe('Start video');
       await click('camera-toggle');
       await click('mic-toggle');
       expect(adapter.micOn()).toBe(true);
@@ -852,7 +856,7 @@ describe('MeetingRoomComponent', () => {
         b.getAttribute('aria-label'),
       );
       expect(labels).toEqual(['Du', 'ANN, Mikrofon aus']);
-      expect(q('[data-testid="exit"]')?.textContent?.trim()).toBe('Verlassen');
+      expect(words('exit')).toBe('Verlassen');
       expect(el.querySelector('sneat-meeting-room')?.getAttribute('lang')).toBe(
         'de',
       );
@@ -1008,11 +1012,11 @@ describe('MeetingRoomComponent', () => {
       const cam = q<HTMLButtonElement>('[data-testid="camera-toggle"]');
       expect(mic?.classList.contains('off')).toBe(true);
       expect(mic?.disabled).toBe(false);
-      expect(mic?.textContent?.trim()).toBe('Unmute');
+      expect(words('mic-toggle')).toBe('Unmute');
       expect(mic?.querySelector('use')?.getAttribute('href')).toBe(
         '#smr-mic-off',
       );
-      expect(cam?.textContent?.trim()).toBe('Start video');
+      expect(words('camera-toggle')).toBe('Start video');
       expect(cam?.querySelector('use')?.getAttribute('href')).toBe(
         '#smr-cam-off',
       );
@@ -1029,11 +1033,9 @@ describe('MeetingRoomComponent', () => {
       await enter();
       await click('mic-toggle');
       const mic = q('[data-testid="mic-toggle"]');
-      expect(mic?.querySelectorAll('.label').length).toBe(1);
-      expect(mic?.textContent?.trim()).toBe('Stummschaltung aufheben');
-      expect(q('[data-testid="camera-toggle"]')?.textContent?.trim()).toBe(
-        'Video beenden',
-      );
+      expect(mic?.querySelectorAll('.label:not(.alt)').length).toBe(1);
+      expect(words('mic-toggle')).toBe('Stummschaltung aufheben');
+      expect(words('camera-toggle')).toBe('Video beenden');
     });
 
     it('keeps the status slot while joining, empty, so the row never moves', async () => {
@@ -1532,10 +1534,14 @@ describe('MeetingRoomComponent', () => {
     const parts = (testId: string) => {
       const b = q(`[data-testid="${testId}"]`);
       return {
-        full: b?.querySelector('.full')?.textContent?.trim(),
+        full: b?.querySelector('.full:not(.alt)')?.textContent?.trim(),
         short: b?.querySelector('.short')?.textContent?.trim(),
         name: b?.getAttribute('aria-label'),
-        title: b?.getAttribute('title'),
+        // The tooltip sits on the short word: only where it is shown.
+        title:
+          b?.getAttribute('title') ??
+          b?.querySelector('[title]')?.getAttribute('title') ??
+          null,
         hasShort: b?.classList.contains('has-short'),
       };
     };
@@ -1572,9 +1578,25 @@ describe('MeetingRoomComponent', () => {
         full: 'Verlassen',
         short: undefined,
         name: null,
-        title: 'Verlassen',
+        // Its tooltip would only repeat it.
+        title: null,
         hasShort: false,
       });
+    });
+
+    it('sizes each toggle for the words of both its states, unseen and unnamed', async () => {
+      host.labels.set(de());
+      await enter();
+      const alt = q('[data-testid="mic-toggle"] .alt');
+      expect(alt?.textContent?.trim()).toBe('Stummschaltung aufheben');
+      expect(alt?.getAttribute('aria-hidden')).toBe('true');
+      await click('mic-toggle');
+      expect(q('[data-testid="mic-toggle"] .alt')?.textContent?.trim()).toBe(
+        'Stummschalten',
+      );
+      expect(q('[data-testid="exit"] .alt')?.textContent?.trim()).toBe(
+        'Leaving…',
+      );
     });
 
     it('names a button by its full action when the short word is part of it', async () => {
@@ -1593,13 +1615,13 @@ describe('MeetingRoomComponent', () => {
       });
     });
 
-    it('keeps English as it is: one label per button, the full words, with a tooltip', async () => {
+    it('keeps English as it is: one label per button, the full words, no tooltip repeating them', async () => {
       await enter();
       for (const id of ['mic-toggle', 'camera-toggle', 'exit']) {
         const p = parts(id);
         expect(p.short).toBeUndefined();
         expect(p.name).toBeNull();
-        expect(p.title).toBe(p.full);
+        expect(p.title).toBeNull();
       }
       expect(parts('mic-toggle').full).toBe('Mute');
     });
@@ -1620,6 +1642,14 @@ describe('MeetingRoomComponent', () => {
         await settle();
         expect(warn).not.toHaveBeenCalledWith(
           expect.stringContaining('phone budget'),
+        );
+        // No short words at all, and phrases a phone cannot fit: warned too.
+        const { muteShort, unmuteShort, ...rest } = de();
+        expect([muteShort, unmuteShort]).toEqual(['Mikrofon', 'Mikrofon']);
+        host.labels.set(rest);
+        await settle();
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('mute: "Stummschalten" (13)'),
         );
       } finally {
         warn.mockRestore();
@@ -1726,8 +1756,19 @@ describe('MeetingRoomComponent', () => {
       expect(adapter.previewAbortReasons).toEqual(['timeout']);
       expect(q('[data-testid="preview"]')).toBeNull();
       expect(q('[data-testid="preview-problem"]')?.textContent?.trim()).toBe(
-        'This is taking too long.',
+        'The camera did not start.',
       );
+      // Join without the camera, or look again; a plain Join would hang.
+      expect(
+        all('sneat-meeting-room-actions button').map((b) => [
+          b.getAttribute('data-testid'),
+          b.textContent?.trim(),
+          b.classList.contains('primary'),
+        ]),
+      ).toEqual([
+        ['audio-only', 'Join without camera', true],
+        ['preview-toggle', 'Try again', false],
+      ]);
     });
 
     it('tells the adapter Join was pressed, so it may keep the camera for the call', async () => {
@@ -1738,6 +1779,107 @@ describe('MeetingRoomComponent', () => {
       expect(adapter.previewAbortReasons).toEqual(['join']);
       expect(adapter.joinReusedPreview).toBe(true);
       expect(adapter.previewActive).toBe(false);
+    });
+
+    it('keeps the self-view up while connecting, then hands the camera to the call', async () => {
+      adapter.keepPreviewForJoin = true;
+      let resolve!: (e: IMeetingRoomEntry) => void;
+      host.entryResult = () => new Promise((r) => (resolve = r));
+      await click('preview-toggle');
+      await settle();
+      await click('entry');
+      expect(adapter.previewActive).toBe(true);
+      expect(adapter.previewAbortReasons).toEqual([]);
+      expect(
+        q('[data-testid="preview"]')?.querySelector('[data-fake-preview]'),
+      ).not.toBeNull();
+      resolve({ credential: SECRET });
+      await settle();
+      expect(adapter.previewAbortReasons).toEqual(['join']);
+      expect(adapter.joinReusedPreview).toBe(true);
+      await new Promise((r) => setTimeout(r));
+      expect(adapter.previewKeptWithoutJoin).toBe(0);
+    });
+
+    describe('never leaves the camera on when no call with it follows', () => {
+      /** The camera check is on, with an adapter that would keep it for a call. */
+      const previewing = async () => {
+        adapter.keepPreviewForJoin = true;
+        await click('preview-toggle');
+        await settle();
+        expect(adapter.previewActive).toBe(true);
+      };
+      const released = async () => {
+        expect(adapter.previewAbortReasons).not.toContain('join');
+        expect(adapter.previewActive).toBe(false);
+        expect(adapter.previewHeldForJoin).toBe(false);
+        await new Promise((r) => setTimeout(r));
+        expect(adapter.previewKeptWithoutJoin).toBe(0);
+      };
+
+      it('when the entry is refused', async () => {
+        await previewing();
+        host.entryResult = async () => {
+          throw new MeetingEntryError('entry-refused', 'Members only.');
+        };
+        await enter();
+        expect(adapter.joinRequests.length).toBe(0);
+        await released();
+      });
+
+      it('when asking for the entry takes too long', async () => {
+        await previewing();
+        host.timeoutMs.set(30);
+        host.entryResult = () => new Promise(() => undefined);
+        fixture.detectChanges();
+        await click('entry');
+        await new Promise((r) => setTimeout(r, 60));
+        await settle();
+        expect(q('[data-testid="entry"]')?.textContent?.trim()).toBe(
+          'Try again',
+        );
+        await released();
+      });
+
+      it('when the person cancels', async () => {
+        await previewing();
+        host.entryResult = () => new Promise(() => undefined);
+        await click('entry');
+        expect(adapter.previewActive).toBe(true);
+        await click('cancel');
+        await released();
+      });
+
+      it('when the host refuses while the entry is on its way', async () => {
+        await previewing();
+        let resolve!: (e: IMeetingRoomEntry) => void;
+        host.entryResult = () => new Promise((r) => (resolve = r));
+        await click('entry');
+        host.refusal.set('Members only.');
+        await settle();
+        resolve({ credential: SECRET });
+        await settle();
+        expect(adapter.joinRequests.length).toBe(0);
+        await released();
+      });
+
+      it('when the room goes away while the entry is on its way', async () => {
+        await previewing();
+        host.entryResult = () => new Promise(() => undefined);
+        await click('entry');
+        fixture.destroy();
+        await released();
+      });
+
+      it('when the call starts with the camera off', async () => {
+        await previewing();
+        host.startCameraOn.set(false);
+        fixture.detectChanges();
+        await enter();
+        expect(adapter.joinRequests[0].startCameraOn).toBe(false);
+        expect(adapter.joinReusedPreview).toBe(false);
+        await released();
+      });
     });
 
     it('lets go of the preview when the host refuses entry meanwhile', async () => {
@@ -1767,6 +1909,26 @@ describe('MeetingRoomComponent', () => {
       await click('audio-only');
       await settle();
       expect(adapter.joinRequests[0].startCameraOn).toBe(false);
+    });
+
+    it('offers two ways on when there is no camera: without it, or check again', async () => {
+      adapter.failNextPreviewWith('no-camera');
+      await click('preview-toggle');
+      await settle();
+      await settle();
+      expect(
+        all('sneat-meeting-room-actions button').map((b) => [
+          b.getAttribute('data-testid'),
+          b.textContent?.trim(),
+          b.classList.contains('primary'),
+        ]),
+      ).toEqual([
+        ['audio-only', 'Join without camera', true],
+        ['preview-toggle', 'Check camera again', false],
+      ]);
+      await click('preview-toggle');
+      await settle();
+      expect(adapter.previewCount).toBe(2);
     });
 
     it('does not offer it when audio only is not allowed', async () => {

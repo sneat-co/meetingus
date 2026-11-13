@@ -84,10 +84,14 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   /**
    * Model a provider that keeps the preview's camera for the call (as a
    * Daily call object does): on an abort with reason `'join'` the camera stays
-   * held (`previewHeldForJoin`) until `join` takes it over.
+   * held (`previewHeldForJoin`) until `join` takes it over, or, as the
+   * contract requires, is let go when no `join` follows in that task (counted
+   * in `previewKeptWithoutJoin`) or on `leave` / `destroy`.
    */
   keepPreviewForJoin = false;
   previewHeldForJoin = false;
+  /** How often a camera kept for `'join'` saw no `join` follow in the same task. */
+  previewKeptWithoutJoin = 0;
   /** The latest `join` reused the camera of the preview. */
   joinReusedPreview = false;
   private previewHold: Promise<void> | undefined;
@@ -212,6 +216,16 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
         container.replaceChildren();
         if (this.keepPreviewForJoin && signal.reason === 'join') {
           this.previewHeldForJoin = true;
+          // The contract: tracks kept for 'join' are let go when no `join`
+          // follows in the same task. Counted, so a test can see it happen.
+          const joins = this.joinRequests.length;
+          setTimeout(() => {
+            if (this.previewHeldForJoin && this.joinRequests.length === joins) {
+              this.previewHeldForJoin = false;
+              this.previewActive = false;
+              this.previewKeptWithoutJoin++;
+            }
+          });
         } else {
           this.previewActive = false;
         }

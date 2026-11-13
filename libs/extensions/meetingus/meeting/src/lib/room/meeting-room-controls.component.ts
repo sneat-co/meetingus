@@ -44,17 +44,25 @@ let nextId = 0;
         [attr.aria-label]="c.name"
         [attr.aria-expanded]="c.kind === 'settings' ? settingsOpen() : null"
         [attr.aria-controls]="c.kind === 'settings' ? panelId : null"
-        [title]="c.full"
         [disabled]="c.kind === 'exit' && exiting()"
         (click)="press(c.kind)"
       >
         <svg aria-hidden="true" focusable="false">
           <use [attr.href]="c.icon" />
         </svg>
-        <span class="label full">{{ c.full }}</span>
-        @if (c.short !== c.full) {
-          <span class="label short" aria-hidden="true">{{ c.short }}</span>
-        }
+        <!-- One cell: the other state's words, unseen, keep the width. -->
+        <span class="labels">
+          <span class="label full">{{ c.full }}</span>
+          @if (c.alt) {
+            <span class="label full alt" aria-hidden="true">{{ c.alt }}</span>
+          }
+          @if (c.short !== c.full) {
+            <!-- The tooltip only where the short word stands for the phrase. -->
+            <span class="label short" aria-hidden="true" [title]="c.full">{{
+              c.short
+            }}</span>
+          }
+        </span>
       </button>
       <!-- The panel follows its button: Settings, the pickers, then Exit. -->
       @if (c.kind === 'settings' && settingsOpen()) {
@@ -102,9 +110,10 @@ export class MeetingRoomControlsComponent {
 
   /**
    * The buttons of the row. On phones the short word shows (when the set has
-   * one); the full action phrase is always the tooltip, and the name, which
-   * also keeps the short word when it is not part of the phrase, so what is
-   * seen can be said (voice control).
+   * one), with the full action phrase as its tooltip; the phrase is also the
+   * name, which keeps the short word when it is not part of the phrase, so
+   * what is seen can be said (voice control). `alt`: the words of the other
+   * state, which size the button so a toggle never moves the row.
    */
   protected readonly row = computed(() => {
     const l = this.labels();
@@ -117,6 +126,7 @@ export class MeetingRoomControlsComponent {
       icon: string,
       full: string,
       short: string,
+      alt: string,
       off = false,
     ) => ({
       kind,
@@ -124,6 +134,7 @@ export class MeetingRoomControlsComponent {
       icon,
       full,
       short,
+      alt,
       off,
       name:
         short === full
@@ -138,13 +149,21 @@ export class MeetingRoomControlsComponent {
     if (!this.ownControls()) {
       list.push(
         mic
-          ? button('mic', 'mic-toggle', '#smr-mic', l.mute, l.muteShort)
+          ? button(
+              'mic',
+              'mic-toggle',
+              '#smr-mic',
+              l.mute,
+              l.muteShort,
+              l.unmute,
+            )
           : button(
               'mic',
               'mic-toggle',
               '#smr-mic-off',
               l.unmute,
               l.unmuteShort,
+              l.mute,
               true,
             ),
         cam
@@ -154,6 +173,7 @@ export class MeetingRoomControlsComponent {
               '#smr-cam',
               l.stopVideo,
               l.stopVideoShort,
+              l.startVideo,
             )
           : button(
               'camera',
@@ -161,6 +181,7 @@ export class MeetingRoomControlsComponent {
               '#smr-cam-off',
               l.startVideo,
               l.startVideoShort,
+              l.stopVideo,
               true,
             ),
       );
@@ -173,13 +194,14 @@ export class MeetingRoomControlsComponent {
           '#smr-gear',
           l.settings,
           l.settingsShort,
+          '',
         ),
       );
     }
     list.push(
       exiting
-        ? button('exit', 'exit', '#smr-leave', l.leaving, l.leaving)
-        : button('exit', 'exit', '#smr-leave', l.exit, l.exitShort),
+        ? button('exit', 'exit', '#smr-leave', l.leaving, l.leaving, l.exit)
+        : button('exit', 'exit', '#smr-leave', l.exit, l.exitShort, l.leaving),
     );
     return list;
   });

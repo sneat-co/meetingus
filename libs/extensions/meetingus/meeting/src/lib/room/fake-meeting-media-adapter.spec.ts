@@ -187,6 +187,20 @@ describe('FakeMeetingMediaAdapter', () => {
     expect(box.children.length).toBe(0);
   });
 
+  it('lets go of a camera kept for join when no join follows in that task', async () => {
+    const a = new FakeMeetingMediaAdapter();
+    a.keepPreviewForJoin = true;
+    const box = document.createElement('div');
+    const ac = new AbortController();
+    await a.preview(box, ac.signal);
+    ac.abort('join');
+    expect(a.previewHeldForJoin).toBe(true);
+    await new Promise((r) => setTimeout(r));
+    expect(a.previewHeldForJoin).toBe(false);
+    expect(a.previewActive).toBe(false);
+    expect(a.previewKeptWithoutJoin).toBe(1);
+  });
+
   it('reports the connection quality it is told', () => {
     const a = new FakeMeetingMediaAdapter();
     expect(a.connectionQuality()).toBeUndefined();
