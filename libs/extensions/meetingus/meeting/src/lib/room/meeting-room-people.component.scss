@@ -6,6 +6,7 @@
   min-width: 0;
 }
 ul {
+  position: relative;
   display: flex;
   flex: 0 1 auto;
   gap: 8px;
@@ -106,13 +107,15 @@ button[aria-pressed='true'] {
   width: 16px;
   height: 16px;
   fill: none;
-  stroke: var(--smr-danger-fg, currentColor);
+  /* Muted or camera off is normal in a call: neutral, not alarm red. */
+  stroke: currentColor;
   stroke-width: 1.8;
+  opacity: 0.6;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 .pin {
-  stroke: currentColor;
+  opacity: 1;
 }
 button:focus-visible {
   outline: 3px solid currentColor;

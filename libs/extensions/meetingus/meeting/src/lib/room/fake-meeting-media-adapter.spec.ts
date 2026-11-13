@@ -154,6 +154,39 @@ describe('FakeMeetingMediaAdapter', () => {
     expect(a.previewCount).toBe(2);
   });
 
+  it('holds a preview until released or aborted, and can keep its camera for the join', async () => {
+    const a = new FakeMeetingMediaAdapter();
+    const box = document.createElement('div');
+    const release = a.holdNextPreview();
+    const first = new AbortController();
+    const shown = a.preview(box, first.signal);
+    await Promise.resolve();
+    expect(box.children.length).toBe(0);
+    release();
+    await shown;
+    expect(a.previewActive).toBe(true);
+    first.abort('join');
+    expect(a.previewAbortReasons).toEqual(['join']);
+    expect(a.previewActive).toBe(false);
+
+    a.keepPreviewForJoin = true;
+    const second = new AbortController();
+    await a.preview(box, second.signal);
+    second.abort('join');
+    expect(a.previewHeldForJoin).toBe(true);
+    expect(a.previewActive).toBe(true);
+    await a.join(request());
+    expect(a.joinReusedPreview).toBe(true);
+    expect(a.previewActive).toBe(false);
+
+    a.holdNextPreview();
+    const third = new AbortController();
+    const waiting = a.preview(box, third.signal);
+    third.abort();
+    await waiting;
+    expect(box.children.length).toBe(0);
+  });
+
   it('reports the connection quality it is told', () => {
     const a = new FakeMeetingMediaAdapter();
     expect(a.connectionQuality()).toBeUndefined();

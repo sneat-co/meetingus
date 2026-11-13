@@ -21,7 +21,7 @@ export type RecordedJoinRequest = Omit<IMeetingJoinRequest, 'credential'> & {
  * An in-memory adapter for tests and demos: nothing is captured or sent.
  * Script it from the test: `failNextJoinWith`, `setParticipants`, `speak`,
  * `dropConnection` / `restoreConnection`, `kick`, `setConnectionQuality`,
- * `failNextPreviewWith`. It follows the adapter contract: `join` and
+ * `failNextPreviewWith`, `holdNextPreview`, `keepPreviewForJoin`. It follows the adapter contract: `join` and
  * `preview` after `destroy` reject.
  *
  * In the call it draws nothing but an empty root element (class
@@ -79,6 +79,18 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   /** How often `preview` was called, and whether one is showing now. */
   previewCount = 0;
   previewActive = false;
+  /** The reason of every preview abort, oldest first (`'join'` on Join). */
+  readonly previewAbortReasons: unknown[] = [];
+  /**
+   * Model a provider that keeps the preview's camera for the call (as a
+   * Daily call object does): on an abort with reason `'join'` the camera stays
+   * held (`previewHeldForJoin`) until `join` takes it over.
+   */
+  keepPreviewForJoin = false;
+  previewHeldForJoin = false;
+  /** The latest `join` reused the camera of the preview. */
+  joinReusedPreview = false;
+  private previewHold: Promise<void> | undefined;
 
   /** The people already in the room when the local user joins. */
   remoteParticipants: IMeetingMediaParticipant[] = [];
@@ -142,9 +154,32 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     this.nextPreviewFailure = reason;
   }
 
+  /**
+   * Keep the next `preview` waiting (a permission prompt left open) until the
+   * returned function is called, or its signal aborts.
+   */
+  holdNextPreview(): () => void {
+    let release!: () => void;
+    this.previewHold = new Promise<void>((r) => (release = r));
+    return () => release();
+  }
+
   async preview(container: HTMLElement, signal: AbortSignal): Promise<void> {
     if (this.destroyed) throw new Error('adapter destroyed');
     this.previewCount++;
+    signal.addEventListener(
+      'abort',
+      () => this.previewAbortReasons.push(signal.reason),
+      { once: true },
+    );
+    const hold = this.previewHold;
+    this.previewHold = undefined;
+    if (hold) {
+      await new Promise<void>((resolve) => {
+        hold.then(resolve);
+        signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+    }
     if (this.nextPreviewFailure) {
       const reason = this.nextPreviewFailure;
       this.nextPreviewFailure = undefined;
@@ -174,8 +209,12 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     signal.addEventListener(
       'abort',
       () => {
-        this.previewActive = false;
         container.replaceChildren();
+        if (this.keepPreviewForJoin && signal.reason === 'join') {
+          this.previewHeldForJoin = true;
+        } else {
+          this.previewActive = false;
+        }
       },
       { once: true },
     );
@@ -195,6 +234,9 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     if (this.destroyed) throw new Error('adapter destroyed');
     this.onJoin?.(request);
     this.joinRequests.push({ ...request, credential: '[redacted]' });
+    this.joinReusedPreview = this.previewHeldForJoin;
+    this.previewHeldForJoin = false;
+    this.previewActive = false;
     this.connectionState.set({ status: 'joining' });
     if (this.joinGate) await this.joinGate;
     if (this.destroyed) throw new Error('adapter destroyed');
@@ -217,6 +259,8 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
 
   async leave(): Promise<void> {
     this.leaveCount++;
+    this.previewHeldForJoin = false;
+    this.previewActive = false;
     if (this.failNextLeave) {
       this.failNextLeave = false;
       throw new Error('leave failed');
@@ -229,6 +273,8 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     if (this.destroyed) return;
     this.destroyed = true;
     this.destroyCount++;
+    this.previewHeldForJoin = false;
+    this.previewActive = false;
     this.participantList.set([]);
   }
 

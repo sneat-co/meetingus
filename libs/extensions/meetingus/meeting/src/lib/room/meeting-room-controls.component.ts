@@ -14,7 +14,7 @@ import {
   IMeetingMediaDevices,
   MeetingDeviceKind,
 } from './meeting-media-adapter';
-import { IMeetingRoomLabels } from './meeting-room-view';
+import { IMeetingRoomLabelsResolved } from './meeting-room-view';
 import { MeetingRoomSettingsComponent } from './meeting-room-settings.component';
 
 let nextId = 0;
@@ -33,69 +33,38 @@ let nextId = 0;
     '(document:pointerdown)': 'outside($event)',
   },
   template: `
-    @if (!ownControls()) {
+    @for (c of row(); track c.kind) {
       <button
         type="button"
-        [class.off]="!micOn()"
-        data-testid="mic-toggle"
-        (click)="micToggle.emit()"
+        [class]="c.kind"
+        [class.off]="c.off"
+        [class.open]="c.kind === 'settings' && settingsOpen()"
+        [class.has-short]="c.short !== c.full"
+        [attr.data-testid]="c.testId"
+        [attr.aria-label]="c.name"
+        [attr.aria-expanded]="c.kind === 'settings' ? settingsOpen() : null"
+        [attr.aria-controls]="c.kind === 'settings' ? panelId : null"
+        [title]="c.full"
+        [disabled]="c.kind === 'exit' && exiting()"
+        (click)="press(c.kind)"
       >
         <svg aria-hidden="true" focusable="false">
-          <use [attr.href]="micOn() ? '#smr-mic' : '#smr-mic-off'" />
+          <use [attr.href]="c.icon" />
         </svg>
-        <span class="label">{{
-          micOn() ? labels().mute : labels().unmute
-        }}</span>
+        <span class="label full">{{ c.full }}</span>
+        @if (c.short !== c.full) {
+          <span class="label short" aria-hidden="true">{{ c.short }}</span>
+        }
       </button>
-      <button
-        type="button"
-        [class.off]="!cameraOn()"
-        data-testid="camera-toggle"
-        (click)="cameraToggle.emit()"
-      >
-        <svg aria-hidden="true" focusable="false">
-          <use [attr.href]="cameraOn() ? '#smr-cam' : '#smr-cam-off'" />
-        </svg>
-        <span class="label">{{
-          cameraOn() ? labels().stopVideo : labels().startVideo
-        }}</span>
-      </button>
-    }
-    @if (hasDeviceChoice()) {
-      <button
-        type="button"
-        class="settings"
-        data-testid="settings"
-        [class.open]="settingsOpen()"
-        [attr.aria-expanded]="settingsOpen()"
-        [attr.aria-controls]="panelId"
-        (click)="toggleSettings()"
-      >
-        <svg aria-hidden="true" focusable="false">
-          <use href="#smr-gear" />
-        </svg>
-        <span class="label">{{ labels().settings }}</span>
-      </button>
-    }
-    <button
-      type="button"
-      class="exit"
-      data-testid="exit"
-      [disabled]="exiting()"
-      (click)="exit.emit()"
-    >
-      <svg aria-hidden="true" focusable="false"><use href="#smr-leave" /></svg>
-      <span class="label">{{
-        exiting() ? labels().leaving : labels().exit
-      }}</span>
-    </button>
-    @if (settingsOpen() && hasDeviceChoice()) {
-      <sneat-meeting-room-settings
-        [id]="panelId"
-        [devices]="devices()"
-        [labels]="labels()"
-        (selected)="selectDevice.emit($event)"
-      />
+      <!-- The panel follows its button: Settings, the pickers, then Exit. -->
+      @if (c.kind === 'settings' && settingsOpen()) {
+        <sneat-meeting-room-settings
+          [id]="panelId"
+          [devices]="devices()"
+          [labels]="labels()"
+          (selected)="selectDevice.emit($event)"
+        />
+      }
     }
   `,
   styleUrl: './meeting-room-controls.component.scss',
@@ -103,7 +72,7 @@ let nextId = 0;
 export class MeetingRoomControlsComponent {
   private readonly host =
     inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
-  readonly labels = input.required<IMeetingRoomLabels>();
+  readonly labels = input.required<IMeetingRoomLabelsResolved>();
   readonly micOn = input.required<boolean>();
   readonly cameraOn = input.required<boolean>();
   readonly devices = input<IMeetingMediaDevices>({
@@ -130,6 +99,103 @@ export class MeetingRoomControlsComponent {
   });
 
   private readonly injector = inject(Injector);
+
+  /**
+   * The buttons of the row. On phones the short word shows (when the set has
+   * one); the full action phrase is always the tooltip, and the name, which
+   * also keeps the short word when it is not part of the phrase, so what is
+   * seen can be said (voice control).
+   */
+  protected readonly row = computed(() => {
+    const l = this.labels();
+    const mic = this.micOn();
+    const cam = this.cameraOn();
+    const exiting = this.exiting();
+    const button = (
+      kind: string,
+      testId: string,
+      icon: string,
+      full: string,
+      short: string,
+      off = false,
+    ) => ({
+      kind,
+      testId,
+      icon,
+      full,
+      short,
+      off,
+      name:
+        short === full
+          ? null
+          : full
+                .toLocaleLowerCase(l.lang)
+                .includes(short.toLocaleLowerCase(l.lang))
+            ? full
+            : `${short}, ${full}`,
+    });
+    const list = [];
+    if (!this.ownControls()) {
+      list.push(
+        mic
+          ? button('mic', 'mic-toggle', '#smr-mic', l.mute, l.muteShort)
+          : button(
+              'mic',
+              'mic-toggle',
+              '#smr-mic-off',
+              l.unmute,
+              l.unmuteShort,
+              true,
+            ),
+        cam
+          ? button(
+              'camera',
+              'camera-toggle',
+              '#smr-cam',
+              l.stopVideo,
+              l.stopVideoShort,
+            )
+          : button(
+              'camera',
+              'camera-toggle',
+              '#smr-cam-off',
+              l.startVideo,
+              l.startVideoShort,
+              true,
+            ),
+      );
+    }
+    if (this.hasDeviceChoice()) {
+      list.push(
+        button(
+          'settings',
+          'settings',
+          '#smr-gear',
+          l.settings,
+          l.settingsShort,
+        ),
+      );
+    }
+    list.push(
+      exiting
+        ? button('exit', 'exit', '#smr-leave', l.leaving, l.leaving)
+        : button('exit', 'exit', '#smr-leave', l.exit, l.exitShort),
+    );
+    return list;
+  });
+
+  protected press(kind: string): void {
+    switch (kind) {
+      case 'mic':
+        return this.micToggle.emit();
+      case 'camera':
+        return this.cameraToggle.emit();
+      case 'settings':
+        return this.toggleSettings();
+      default:
+        return this.exit.emit();
+    }
+  }
 
   protected toggleSettings(): void {
     this.settingsOpen.update((open) => !open);

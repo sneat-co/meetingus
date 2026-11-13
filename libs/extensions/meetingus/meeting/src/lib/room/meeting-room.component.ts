@@ -31,6 +31,8 @@ import {
   IMeetingRoomLabels,
   IMeetingStatusInput,
   meetingActions,
+  MEETING_CONTROL_LABEL_BUDGET,
+  meetingControlLabelProblems,
   meetingFailureText,
   meetingNamesLine,
   meetingPeople,
@@ -48,6 +50,17 @@ import { MeetingRoomPeopleComponent } from './meeting-room-people.component';
 import { MeetingRoomRosterComponent } from './meeting-room-roster.component';
 
 let nextId = 0;
+
+/**
+ * The person gave up before getting in: `entry` pressed Cancel while the
+ * entry was being asked for; `joining` pressed Exit while the call was
+ * connecting.
+ */
+export interface IMeetingCancel {
+  readonly stage: 'entry' | 'joining';
+}
+
+declare const ngDevMode: boolean | object | undefined;
 
 /** How a joined call ended. */
 export interface IMeetingExit {
@@ -219,7 +232,15 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
           @if (view() === 'invite') {
             <div class="overlay" data-testid="invite">
               @if (previewOn()) {
-                <div #preview class="preview" data-testid="preview"></div>
+                <div class="preview">
+                  <div #preview class="feed" data-testid="preview"></div>
+                  @if (previewPending()) {
+                    <p class="waiting" data-testid="preview-waiting">
+                      <span class="spinner" aria-hidden="true"></span>
+                      {{ text().waitingForCamera }}
+                    </p>
+                  }
+                </div>
               } @else {
                 <svg class="icon big" aria-hidden="true" focusable="false">
                   <use href="#smr-cam" />
@@ -279,16 +300,19 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
           <span>{{ recordingText() }}</span>
           <span>{{ statusNote() }}</span>
           <span>{{ previewProblem() }}</span>
+          <span>{{ previewPending() ? text().waitingForCamera : '' }}</span>
         </div>
 
         @if (view() === 'call') {
-          @if (connection().status !== 'joining' && status().text) {
-            <p
-              class="line"
-              aria-hidden="true"
-              [attr.data-tone]="status().tone"
-              data-testid="status"
-            >
+          <!-- Always there, empty while joining (the stage says it), so
+               the row below never moves when the call connects. -->
+          <p
+            class="line"
+            aria-hidden="true"
+            [attr.data-tone]="status().tone"
+            data-testid="status"
+          >
+            @if (connection().status !== 'joining') {
               @if (status().tone === 'busy') {
                 <span class="spinner" aria-hidden="true"></span>
               } @else if (status().tone === 'problem') {
@@ -297,8 +321,8 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
                 </svg>
               }
               {{ status().text }}
-            </p>
-          }
+            }
+          </p>
           @if (statusNote()) {
             <p class="note" aria-hidden="true">{{ statusNote() }}</p>
           }
@@ -413,6 +437,8 @@ export class MeetingRoomComponent {
   readonly showBack = input(true);
   readonly startCameraOn = input(true);
   readonly startMicOn = input(true);
+  /** How long "Check camera" may wait for the picture before it gives up. */
+  readonly previewTimeoutMs = input(20000);
   /** The small touches, each on unless set to `false` here (see `IMeetingRoomDelight`). */
   readonly delight = input<IMeetingRoomDelight>({});
 
@@ -426,11 +452,12 @@ export class MeetingRoomComponent {
    */
   readonly exited = output<IMeetingExit>();
   /**
-   * Exit was pressed while still joining: the person never got in. The room
-   * is back at the invitation; a host that navigates away on Exit does so
-   * here too.
+   * The person gave up before getting in: Cancel while the entry was asked
+   * for (`stage: 'entry'`), or Exit while joining (`stage: 'joining'`). The
+   * room is back at the invitation; a host that navigates away on Exit does
+   * so here too. Never together with `exited`.
    */
-  readonly cancelled = output<void>();
+  readonly cancelled = output<IMeetingCancel>();
   readonly failed = output<IMeetingFailure>();
   /** "Back to session" was pressed; the host decides where that goes. */
   readonly back = output<void>();
@@ -454,6 +481,8 @@ export class MeetingRoomComponent {
   private readonly noticeFocused = signal(false);
   protected readonly pinned = signal<string | undefined>(undefined);
   protected readonly previewOn = signal(false);
+  /** The preview was asked for and has not shown yet. */
+  protected readonly previewPending = signal(false);
   private readonly previewError = signal<IMeetingFailure | undefined>(
     undefined,
   );
@@ -555,7 +584,25 @@ export class MeetingRoomComponent {
     const add = (x: IMeetingAction | undefined, primary: boolean) => {
       if (x) list.push({ ...x, testId: this.testId(x.kind), primary });
     };
-    add(a.primary, true);
+    // The camera check found no usable camera: offer to join without it.
+    const blocked = this.previewError()?.reason;
+    if (
+      this.view() === 'invite' &&
+      this.allowAudioOnly() &&
+      (blocked === 'permission-denied-camera' || blocked === 'no-camera') &&
+      a.primary &&
+      (a.primary.kind === 'join' || a.primary.kind === 'start')
+    ) {
+      list.push({
+        kind: 'audio-only',
+        label: t.joinWithoutCamera,
+        testId: 'audio-only',
+        primary: true,
+      });
+      add(a.primary, false);
+    } else {
+      add(a.primary, true);
+    }
     add(a.secondary, false);
     if (a.cancel) {
       list.push({
@@ -660,6 +707,17 @@ export class MeetingRoomComponent {
       this.inBrowser.set(true);
       if (this.factory && !this.destroyed) this.adapterRef.set(this.factory());
       this.watchOffset(host, destroyRef);
+    });
+
+    // Dev mode: say which short control words will not fit on a phone.
+    effect(() => {
+      if (typeof ngDevMode === 'undefined' || !ngDevMode) return;
+      const problems = meetingControlLabelProblems(this.labels());
+      if (problems.length) {
+        console.warn(
+          `sneat-meeting-room: short control labels over the ${MEETING_CONTROL_LABEL_BUDGET}-character phone budget (they will wrap): ${problems.join('; ')}`,
+        );
+      }
     });
 
     // Tick each 30 s while a future opening is on show and the host supplies
@@ -783,13 +841,18 @@ export class MeetingRoomComponent {
   /**
    * Keeps the stage cap honest when the host sets no
    * `--smr-viewport-offset`: measures how far the room starts below the top
-   * of its scrolling page, at the first render and whenever the page or the
-   * visual viewport resizes.
+   * of its scrolling page, at the first render, when the call starts, and
+   * whenever the window, the visual viewport, or anything from the room up to
+   * its scrolling container changes size (a header above it that loads late).
    */
   private watchOffset(host: HTMLElement, destroyRef: DestroyRef): void {
     const win = host.ownerDocument.defaultView;
     if (!win) return;
     let frame: ReturnType<typeof setTimeout> | undefined;
+    const up = (n: Element): Element | null =>
+      (n as HTMLElement).assignedSlot ??
+      n.parentElement ??
+      ((n.getRootNode() as ShadowRoot).host || null);
     const measure = () => {
       frame = undefined;
       if (
@@ -802,13 +865,7 @@ export class MeetingRoomComponent {
       }
       let top = host.getBoundingClientRect().top;
       // Add back what the page and any scrolling ancestor have scrolled away.
-      for (let n: Element | null = host; n;) {
-        top += n === host ? 0 : n.scrollTop;
-        n =
-          (n as HTMLElement).assignedSlot ??
-          n.parentElement ??
-          ((n.getRootNode() as ShadowRoot).host || null);
-      }
+      for (let n = up(host); n; n = up(n)) top += n.scrollTop;
       this.autoOffset.set(Math.max(0, Math.round(top)));
     };
     // At most once a frame, however many resizes arrive.
@@ -822,11 +879,30 @@ export class MeetingRoomComponent {
       typeof ResizeObserver === 'undefined'
         ? undefined
         : new ResizeObserver(schedule);
-    ro?.observe(host.ownerDocument.body);
+    if (ro) {
+      // The room's ancestors up to (and including) the first that scrolls:
+      // content above the room changes one of their sizes.
+      for (let n = up(host); n; n = up(n)) {
+        ro.observe(n);
+        const y = win.getComputedStyle(n).overflowY;
+        if (n === host.ownerDocument.body || y === 'auto' || y === 'scroll') {
+          break;
+        }
+      }
+    }
+    // The call starting changes what sits around the room (a host may hide
+    // its pre-join content): measure again.
+    const onCall = effect(
+      () => {
+        if (this.view() === 'call') untracked(schedule);
+      },
+      { injector: this.injector },
+    );
     destroyRef.onDestroy(() => {
       win.removeEventListener('resize', schedule);
       win.visualViewport?.removeEventListener('resize', schedule);
       ro?.disconnect();
+      onCall.destroy();
       clearTimeout(frame);
     });
   }
@@ -863,6 +939,7 @@ export class MeetingRoomComponent {
     if (this.previewOn()) return this.stopPreview();
     this.previewError.set(undefined);
     this.previewOn.set(true);
+    this.previewPending.set(true);
     afterNextRender(() => void this.startPreview(), {
       injector: this.injector,
     });
@@ -874,33 +951,64 @@ export class MeetingRoomComponent {
     if (!adapter?.preview || !box || !this.previewOn() || this.destroyed) {
       return;
     }
+    // Check, Hide, Check in one frame: the first preview must still let go.
+    this.previewAbort?.abort();
     const ac = new AbortController();
     this.previewAbort = ac;
+    const timer = setTimeout(() => {
+      if (ac.signal.aborted) return;
+      ac.abort('timeout');
+      this.previewFailed(ac, { reason: 'timeout' });
+    }, this.previewTimeoutMs());
     try {
       await adapter.preview(box, ac.signal);
+      if (!ac.signal.aborted) this.previewPending.set(false);
     } catch (e) {
-      if (ac.signal.aborted) return;
-      this.previewAbort = undefined;
-      this.previewError.set(failureFromRejection(e));
-      this.previewOn.set(false);
+      if (!ac.signal.aborted) this.previewFailed(ac, failureFromRejection(e));
+    } finally {
+      clearTimeout(timer);
     }
   }
 
-  private stopPreview(): void {
-    this.previewAbort?.abort();
+  private previewFailed(ac: AbortController, failure: IMeetingFailure): void {
+    if (this.previewAbort === ac) this.previewAbort = undefined;
+    if (this.destroyed) return;
+    this.previewError.set(failure);
+    this.previewOn.set(false);
+    this.previewPending.set(false);
+  }
+
+  /**
+   * Lets go of the preview. `join`: Join was pressed, and the adapter may
+   * keep the camera for the call that follows at once.
+   */
+  private stopPreview(reason?: 'join'): void {
+    if (reason) this.previewAbort?.abort(reason);
+    else this.previewAbort?.abort();
     this.previewAbort = undefined;
-    if (!this.destroyed) this.previewOn.set(false);
+    if (this.destroyed) return;
+    this.previewOn.set(false);
+    this.previewPending.set(false);
   }
 
   protected closeRoster(refocus: boolean): void {
     this.rosterOpen.set(false);
     if (!refocus) return;
     const host = this.media().nativeElement.closest('sneat-meeting-room');
+    // Back to the chip that opened it; if everyone fits now and it is gone,
+    // to the first person, else to the row.
     afterNextRender(
-      () =>
-        host
-          ?.querySelector<HTMLElement>('[data-testid="people-more"]')
-          ?.focus(),
+      () => {
+        for (const sel of [
+          '[data-testid="people-more"]',
+          'sneat-meeting-room-people li button',
+          '[data-testid="mic-toggle"]',
+          '[data-testid="exit"]',
+        ]) {
+          const target = host?.querySelector<HTMLElement>(sel);
+          if (target) return target.focus();
+        }
+      },
       { injector: this.injector },
     );
   }
@@ -908,7 +1016,7 @@ export class MeetingRoomComponent {
   protected async enter(audioOnly: boolean): Promise<void> {
     const adapter = this.adapterRef();
     if (this.requesting() || this.destroyed || !adapter) return;
-    this.stopPreview();
+    this.stopPreview('join');
     this.previewError.set(undefined);
     this.requesting.set(true);
     this.entryError.set(undefined);
@@ -1000,6 +1108,7 @@ export class MeetingRoomComponent {
     this.cancelled_ = true;
     this.abort?.abort();
     this.requesting.set(false);
+    this.cancelled.emit({ stage: 'entry' });
   }
 
   protected async exit(): Promise<void> {
@@ -1024,7 +1133,7 @@ export class MeetingRoomComponent {
     } finally {
       this.exiting.set(false);
     }
-    if (joining) this.cancelled.emit();
+    if (joining) this.cancelled.emit({ stage: 'joining' });
   }
 
   protected toggleMic(): void {

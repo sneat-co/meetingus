@@ -14,6 +14,8 @@ import {
   IMeetingRoomDelight,
   IMeetingRoomLabels,
   MEETING_ROOM_LABELS_EN,
+  MEETING_ROOM_SHORT_LABELS_DE,
+  MEETING_ROOM_SHORT_LABELS_RU,
   withMeetingLabels,
 } from './meeting-room-view';
 import { IMeetingRoomEntry } from './meeting-room.component';
@@ -43,8 +45,9 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       [entryTimeoutMs]="timeoutMs()"
       [labels]="labels()"
       [delight]="delight()"
+      [previewTimeoutMs]="previewTimeoutMs()"
       (entered)="events.push('entered')"
-      (cancelled)="events.push('cancelled')"
+      (cancelled)="events.push('cancelled:' + $event.stage)"
       (exited)="events.push('exited:' + $event.cause)"
       (failed)="events.push('failed:' + $event.reason)"
       (back)="events.push('back')"
@@ -73,6 +76,7 @@ class HostComponent {
   readonly labels = signal<IMeetingRoomLabels>(MEETING_ROOM_LABELS_EN);
   readonly agenda = signal('Opening');
   readonly delight = signal<IMeetingRoomDelight>({});
+  readonly previewTimeoutMs = signal(20000);
   readonly events: string[] = [];
   entryCalls = 0;
   lastSignal: AbortSignal | undefined;
@@ -240,7 +244,8 @@ describe('MeetingRoomComponent', () => {
         false,
       );
       expect(adapter.joinRequests.length).toBe(0);
-      expect(host.events).toEqual([]);
+      // Cancel is a cancel: the same output as Exit while joining.
+      expect(host.events).toEqual(['cancelled:entry']);
     });
 
     it('times out a request that never settles and offers Try again', async () => {
@@ -1031,11 +1036,17 @@ describe('MeetingRoomComponent', () => {
       );
     });
 
-    it('renders no empty status row while joining', async () => {
+    it('keeps the status slot while joining, empty, so the row never moves', async () => {
       adapter.holdJoin();
       await enter();
       expect(view()).toBe('call');
-      expect(q('[data-testid="status"]')).toBeNull();
+      const slot = q('[data-testid="status"]');
+      expect(slot?.classList.contains('line')).toBe(true);
+      expect(slot?.textContent?.trim()).toBe('');
+      // Directly above the controls, as it will be once connected.
+      expect(slot?.nextElementSibling?.tagName).toBe(
+        'SNEAT-MEETING-ROOM-CONTROLS',
+      );
       adapter.completeJoin();
       await settle();
       expect(q('[data-testid="status"]')?.textContent?.trim()).toBe(
@@ -1111,7 +1122,7 @@ describe('MeetingRoomComponent', () => {
       expect(adapter.connection().status).toBe('joining');
       await click('exit');
       await settle();
-      expect(host.events).toEqual(['cancelled']);
+      expect(host.events).toEqual(['cancelled:joining']);
       expect(view()).toBe('invite');
       expect(q('[data-testid="entry"]')?.textContent?.trim()).toBe('Start');
       expect(adapter.leaveCount).toBe(1);
@@ -1150,15 +1161,44 @@ describe('MeetingRoomComponent', () => {
   });
 
   describe('people strip overflow', () => {
-    /** Lay the strip out as a 400 px row of 150 px chips. */
+    /**
+     * Lay every strip out as a 400 px row of 140 px chips, 150 px apart, by
+     * layout position (what a running slide's transform does not change).
+     */
+    const proto = HTMLElement.prototype;
+    const props = ['offsetLeft', 'offsetWidth', 'clientWidth'] as const;
+    let saved: (PropertyDescriptor | undefined)[] = [];
     const layOut = () => {
-      const ul = q('sneat-meeting-room-people ul') as HTMLElement;
-      ul.getBoundingClientRect = () => ({ left: 0, right: 400 }) as DOMRect;
-      Array.from(ul.children).forEach((li, i) => {
-        (li as HTMLElement).getBoundingClientRect = () =>
-          ({ left: i * 150, right: i * 150 + 140 }) as DOMRect;
+      saved = props.map((p) => Object.getOwnPropertyDescriptor(proto, p));
+      const index = (e: HTMLElement) =>
+        Array.from(e.parentElement?.children ?? []).indexOf(e);
+      Object.defineProperty(proto, 'offsetLeft', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.tagName === 'LI' ? index(this) * 150 : 0;
+        },
+      });
+      Object.defineProperty(proto, 'offsetWidth', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.tagName === 'LI' ? 140 : 0;
+        },
+      });
+      Object.defineProperty(proto, 'clientWidth', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.tagName === 'UL' ? 400 : 0;
+        },
       });
     };
+    afterEach(() => {
+      props.forEach((p, i) => {
+        const d = saved[i];
+        if (d) Object.defineProperty(proto, p, d);
+        else delete (proto as unknown as Record<string, unknown>)[p];
+      });
+      saved = [];
+    });
     const fiveInRoom = async () => {
       adapter.remoteParticipants = ['ann', 'bob', 'cy', 'dee'].map((a) =>
         remote(a),
@@ -1254,6 +1294,67 @@ describe('MeetingRoomComponent', () => {
       await settle();
       expect(q('[data-testid="people-more"]')).toBeNull();
     });
+
+    it('counts again when someone joins, even though the strip keeps its size', async () => {
+      adapter.remoteParticipants = [remote('ann'), remote('bob')];
+      layOut();
+      await enter();
+      await settle();
+      // Middles at 70, 220 and 370 px: all in view.
+      expect(q('[data-testid="people-more"]')).toBeNull();
+      adapter.addRemote(remote('cy'));
+      await settle();
+      expect(q('[data-testid="people-more"]')?.textContent?.trim()).toBe('+1');
+      adapter.addRemote(remote('dee'));
+      await settle();
+      expect(q('[data-testid="people-more"]')?.textContent?.trim()).toBe('+2');
+    });
+
+    it('gives focus to the first person when the chip is gone on Escape', async () => {
+      document.body.appendChild(el);
+      await fiveInRoom();
+      await click('people-more');
+      // Three leave: everyone fits, the chip goes.
+      adapter.setParticipants(
+        adapter
+          .participants()
+          .filter((p) => ['local', 'ann'].includes(p.alias)),
+      );
+      await settle();
+      expect(q('[data-testid="people-more"]')).toBeNull();
+      q('[data-testid="roster"]')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+      await settle();
+      expect(document.activeElement).toBe(
+        q('sneat-meeting-room-people li button'),
+      );
+      el.remove();
+    });
+
+    it('fades the foot of the full list while there is more below', async () => {
+      await fiveInRoom();
+      await click('people-more');
+      const roster = q('[data-testid="roster"]') as HTMLElement;
+      const list = roster.querySelector(
+        'sneat-meeting-room-people',
+      ) as HTMLElement;
+      const size = { scrollHeight: 400, clientHeight: 200, scrollTop: 0 };
+      for (const [k, v] of Object.entries(size)) {
+        Object.defineProperty(list, k, {
+          configurable: true,
+          writable: true,
+          value: v,
+        });
+      }
+      list.dispatchEvent(new Event('scroll'));
+      fixture.detectChanges();
+      expect(roster.classList.contains('more-below')).toBe(true);
+      list.scrollTop = 200;
+      list.dispatchEvent(new Event('scroll'));
+      fixture.detectChanges();
+      expect(roster.classList.contains('more-below')).toBe(false);
+    });
   });
 
   describe('camera check before joining', () => {
@@ -1270,9 +1371,10 @@ describe('MeetingRoomComponent', () => {
       expect(adapter.previewActive).toBe(true);
       const box = q('[data-testid="preview"]');
       expect(box?.querySelector('[data-fake-preview]')).not.toBeNull();
+      expect(q('[data-testid="preview-waiting"]')).toBeNull();
       // The picture comes first, above the sentence and the buttons.
       const invite = q('[data-testid="invite"]') as HTMLElement;
-      expect(invite.firstElementChild).toBe(box);
+      expect(invite.firstElementChild).toBe(box?.parentElement);
       expect(q('[data-testid="preview-toggle"]')?.textContent?.trim()).toBe(
         'Hide preview',
       );
@@ -1413,6 +1515,332 @@ describe('MeetingRoomComponent', () => {
       host.recording.set({ state: 'recording' });
       fixture.detectChanges();
       expect(pill()?.classList.contains('pulse')).toBe(false);
+    });
+  });
+  describe('control labels that fit', () => {
+    const de = () =>
+      withMeetingLabels(MEETING_ROOM_LABELS_EN, {
+        lang: 'de',
+        mute: 'Stummschalten',
+        unmute: 'Stummschaltung aufheben',
+        stopVideo: 'Video beenden',
+        startVideo: 'Video starten',
+        settings: 'Einstellungen',
+        exit: 'Verlassen',
+        ...MEETING_ROOM_SHORT_LABELS_DE,
+      });
+    const parts = (testId: string) => {
+      const b = q(`[data-testid="${testId}"]`);
+      return {
+        full: b?.querySelector('.full')?.textContent?.trim(),
+        short: b?.querySelector('.short')?.textContent?.trim(),
+        name: b?.getAttribute('aria-label'),
+        title: b?.getAttribute('title'),
+        hasShort: b?.classList.contains('has-short'),
+      };
+    };
+    const twoCameras = () =>
+      adapter.setDevices({
+        cameras: [
+          { id: 'c1', label: 'One' },
+          { id: 'c2', label: 'Two' },
+        ],
+        microphones: [],
+        speakers: [],
+      });
+
+    it('shows the short word on phones, the full action everywhere else, and never loses either', async () => {
+      host.labels.set(de());
+      await enter();
+      twoCameras();
+      await click('mic-toggle');
+      expect(parts('mic-toggle')).toEqual({
+        full: 'Stummschaltung aufheben',
+        short: 'Mikrofon',
+        // What is seen can be said: the short word leads the name.
+        name: 'Mikrofon, Stummschaltung aufheben',
+        title: 'Stummschaltung aufheben',
+        hasShort: true,
+      });
+      expect(parts('camera-toggle').short).toBe('Kamera');
+      expect(parts('settings')).toMatchObject({
+        full: 'Einstellungen',
+        short: 'Geräte',
+      });
+      // Same word both ways: one label, named by its text.
+      expect(parts('exit')).toEqual({
+        full: 'Verlassen',
+        short: undefined,
+        name: null,
+        title: 'Verlassen',
+        hasShort: false,
+      });
+    });
+
+    it('names a button by its full action when the short word is part of it', async () => {
+      host.labels.set(
+        withMeetingLabels(MEETING_ROOM_LABELS_EN, {
+          lang: 'ru',
+          mute: 'Выключить микрофон',
+          ...MEETING_ROOM_SHORT_LABELS_RU,
+        }),
+      );
+      await enter();
+      expect(parts('mic-toggle')).toMatchObject({
+        full: 'Выключить микрофон',
+        short: 'Микрофон',
+        name: 'Выключить микрофон',
+      });
+    });
+
+    it('keeps English as it is: one label per button, the full words, with a tooltip', async () => {
+      await enter();
+      for (const id of ['mic-toggle', 'camera-toggle', 'exit']) {
+        const p = parts(id);
+        expect(p.short).toBeUndefined();
+        expect(p.name).toBeNull();
+        expect(p.title).toBe(p.full);
+      }
+      expect(parts('mic-toggle').full).toBe('Mute');
+    });
+
+    it('warns in dev mode about a short word over the phone budget', async () => {
+      const warn = vi
+        .spyOn(console, 'warn')
+        .mockImplementation(() => undefined);
+      try {
+        host.labels.set({ ...de(), unmuteShort: 'Mikrofon an!!' });
+        fixture.detectChanges();
+        await settle();
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('unmuteShort: "Mikrofon an!!" (13)'),
+        );
+        warn.mockClear();
+        host.labels.set(de());
+        await settle();
+        expect(warn).not.toHaveBeenCalledWith(
+          expect.stringContaining('phone budget'),
+        );
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('puts the Settings panel right after its button: Settings, pickers, Exit', async () => {
+      await enter();
+      twoCameras();
+      fixture.detectChanges();
+      await click('settings');
+      const gear = q('[data-testid="settings"]');
+      const panel = q('sneat-meeting-room-settings');
+      expect(gear?.nextElementSibling).toBe(panel);
+      expect(panel?.nextElementSibling).toBe(q('[data-testid="exit"]'));
+    });
+
+    it('shows Settings open with its own style, never the "off" fill', async () => {
+      await enter();
+      twoCameras();
+      fixture.detectChanges();
+      await click('settings');
+      const gear = q('[data-testid="settings"]');
+      expect(gear?.classList.contains('open')).toBe(true);
+      expect(gear?.classList.contains('off')).toBe(false);
+    });
+  });
+
+  describe('Cancel and Exit before getting in', () => {
+    it('reports the stage the person gave up at', async () => {
+      host.entryResult = () => new Promise(() => undefined);
+      await click('entry');
+      await click('cancel');
+      host.entryResult = async () => ({ credential: SECRET });
+      adapter.holdJoin();
+      await enter();
+      await click('exit');
+      await settle();
+      expect(host.events).toEqual(['cancelled:entry', 'cancelled:joining']);
+    });
+  });
+
+  describe('camera check, the hard cases', () => {
+    it('lets the first preview go when Check, Hide, Check happen in one frame', async () => {
+      const toggle = () =>
+        q<HTMLButtonElement>('[data-testid="preview-toggle"]')?.click();
+      toggle();
+      toggle();
+      toggle();
+      await settle();
+      await settle();
+      expect(adapter.previewCount).toBe(2);
+      expect(adapter.previewAbortReasons.length).toBe(1);
+      expect(adapter.previewActive).toBe(true);
+      expect(
+        q('[data-testid="preview"]')?.querySelectorAll('[data-fake-preview]')
+          .length,
+      ).toBe(1);
+    });
+
+    it('says it is waiting for the camera until the picture shows', async () => {
+      const release = adapter.holdNextPreview();
+      await click('preview-toggle');
+      await settle();
+      expect(q('[data-testid="preview-waiting"]')?.textContent?.trim()).toBe(
+        'Waiting for the camera…',
+      );
+      expect(q('[data-testid="live"]')?.textContent).toContain(
+        'Waiting for the camera…',
+      );
+      release();
+      await settle();
+      await settle();
+      expect(q('[data-testid="preview-waiting"]')).toBeNull();
+      expect(adapter.previewActive).toBe(true);
+    });
+
+    it('stops a preview that never shows when it is hidden, or the room goes away', async () => {
+      adapter.holdNextPreview();
+      await click('preview-toggle');
+      await settle();
+      await click('preview-toggle');
+      expect(adapter.previewAbortReasons.length).toBe(1);
+      expect(q('[data-testid="preview-waiting"]')).toBeNull();
+      adapter.holdNextPreview();
+      await click('preview-toggle');
+      await settle();
+      fixture.destroy();
+      expect(adapter.previewAbortReasons.length).toBe(2);
+    });
+
+    it('gives up on a preview that never shows, and says so', async () => {
+      vi.useFakeTimers();
+      host.previewTimeoutMs.set(5000);
+      fixture.detectChanges();
+      adapter.holdNextPreview();
+      q('[data-testid="preview-toggle"]')?.click();
+      fixture.detectChanges();
+      await vi.advanceTimersByTimeAsync(10);
+      fixture.detectChanges();
+      expect(q('[data-testid="preview-waiting"]')).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(5000);
+      fixture.detectChanges();
+      expect(adapter.previewAbortReasons).toEqual(['timeout']);
+      expect(q('[data-testid="preview"]')).toBeNull();
+      expect(q('[data-testid="preview-problem"]')?.textContent?.trim()).toBe(
+        'This is taking too long.',
+      );
+    });
+
+    it('tells the adapter Join was pressed, so it may keep the camera for the call', async () => {
+      adapter.keepPreviewForJoin = true;
+      await click('preview-toggle');
+      await settle();
+      await enter();
+      expect(adapter.previewAbortReasons).toEqual(['join']);
+      expect(adapter.joinReusedPreview).toBe(true);
+      expect(adapter.previewActive).toBe(false);
+    });
+
+    it('lets go of the preview when the host refuses entry meanwhile', async () => {
+      await click('preview-toggle');
+      await settle();
+      expect(adapter.previewActive).toBe(true);
+      host.refusal.set('Members only.');
+      await settle();
+      expect(adapter.previewActive).toBe(false);
+    });
+
+    it('offers to join without camera when the check finds it blocked, if audio only is allowed', async () => {
+      adapter.failNextPreviewWith('permission-denied-camera');
+      await click('preview-toggle');
+      await settle();
+      await settle();
+      const kinds = all('sneat-meeting-room-actions button').map((b) => [
+        b.getAttribute('data-testid'),
+        b.textContent?.trim(),
+        b.classList.contains('primary'),
+      ]);
+      expect(kinds).toEqual([
+        ['audio-only', 'Join without camera', true],
+        ['entry', 'Start', false],
+        ['preview-toggle', 'Check camera', false],
+      ]);
+      await click('audio-only');
+      await settle();
+      expect(adapter.joinRequests[0].startCameraOn).toBe(false);
+    });
+
+    it('does not offer it when audio only is not allowed', async () => {
+      host.allowAudioOnly.set(false);
+      adapter.failNextPreviewWith('no-camera');
+      await click('preview-toggle');
+      await settle();
+      await settle();
+      expect(q('[data-testid="audio-only"]')).toBeNull();
+      expect(q('[data-testid="entry"]')?.classList.contains('primary')).toBe(
+        true,
+      );
+    });
+  });
+
+  describe('stage height, later changes', () => {
+    class FakeObserver {
+      static last: FakeObserver | undefined;
+      readonly observed: Element[] = [];
+      constructor(readonly callback: () => void) {
+        FakeObserver.last = this;
+      }
+      observe(e: Element) {
+        this.observed.push(e);
+      }
+      disconnect() {
+        this.observed.length = 0;
+      }
+    }
+    const withObserver = () => {
+      const g = globalThis as { ResizeObserver?: unknown };
+      const had = g.ResizeObserver;
+      g.ResizeObserver = FakeObserver;
+      TestBed.resetTestingModule();
+      adapter = new FakeMeetingMediaAdapter();
+      setup([
+        { provide: MEETING_MEDIA_ADAPTER_FACTORY, useValue: () => adapter },
+      ]);
+      return () => (g.ResizeObserver = had);
+    };
+
+    it('measures again when something above the room changes size', async () => {
+      const restore = withObserver();
+      try {
+        vi.useFakeTimers();
+        document.body.appendChild(el);
+        fixture.detectChanges();
+        const room = el.querySelector('sneat-meeting-room') as HTMLElement;
+        const observed = FakeObserver.last?.observed ?? [];
+        // Every ancestor up to the page that scrolls.
+        expect(observed[0]).toBe(room.parentElement);
+        expect(observed).toContain(document.body);
+        room.getBoundingClientRect = () => ({ top: 120 }) as DOMRect;
+        FakeObserver.last?.callback();
+        await vi.advanceTimersByTimeAsync(20);
+        fixture.detectChanges();
+        expect(room.style.getPropertyValue('--smr-auto-offset')).toBe('120px');
+        el.remove();
+      } finally {
+        restore();
+      }
+    });
+
+    it('measures again when the call starts', async () => {
+      vi.useFakeTimers();
+      const room = el.querySelector('sneat-meeting-room') as HTMLElement;
+      room.getBoundingClientRect = () => ({ top: 90 }) as DOMRect;
+      q('[data-testid="entry"]')?.click();
+      await vi.advanceTimersByTimeAsync(0);
+      fixture.detectChanges();
+      expect(view()).toBe('call');
+      await vi.advanceTimersByTimeAsync(20);
+      fixture.detectChanges();
+      expect(room.style.getPropertyValue('--smr-auto-offset')).toBe('90px');
     });
   });
 });

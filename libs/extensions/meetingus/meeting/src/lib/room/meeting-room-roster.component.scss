@@ -55,6 +55,10 @@ sneat-meeting-room-people {
   min-height: 0;
   overflow-y: auto;
 }
+/* The last visible row fades: there is more below. */
+:host(.more-below) sneat-meeting-room-people {
+  mask-image: linear-gradient(#000 calc(100% - 36px), transparent);
+}
 @container (max-width: 600px) {
   :host {
     left: 10px;

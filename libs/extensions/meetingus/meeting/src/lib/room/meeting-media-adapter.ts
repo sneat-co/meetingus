@@ -166,9 +166,17 @@ export interface MeetingMediaAdapter {
    * after they press "Check camera" (never on its own, so no permission
    * prompt appears unasked). Draw into `container` (one root element, as for
    * `join`) and resolve once the picture shows; reject with
-   * `{ reason, message? }` (for example `permission-denied-camera`). When
-   * `signal` aborts (hidden, Join pressed, the room destroyed) release the
-   * camera and empty the container. It never joins the call.
+   * `{ reason, message? }` (for example `permission-denied-camera`). It
+   * never joins the call.
+   *
+   * When `signal` aborts, empty the container and stop the camera, with one
+   * exception: `signal.reason === 'join'` means Join was pressed and `join`
+   * follows at once, so you MAY keep the camera tracks for that call (as a
+   * Daily call object does with `startCamera()` then `join()`), to avoid the
+   * light flickering off and on. Any other reason (Hide, `'timeout'` when the
+   * picture did not show within the room's `previewTimeoutMs`, the room
+   * going away) means let go now. A `preview` that never settles is fine: the
+   * room shows "Waiting for the camera…" and aborts it on timeout.
    */
   preview?(container: HTMLElement, signal: AbortSignal): Promise<void>;
 }

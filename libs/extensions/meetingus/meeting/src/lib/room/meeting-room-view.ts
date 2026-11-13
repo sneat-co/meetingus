@@ -115,6 +115,88 @@ export interface IMeetingRoomLabels {
   /** Name of the "+N" chip that opens the full list of people. */
   showEveryone?: (count: number) => string;
   close?: string;
+  /** Pre-join, while the camera starts for the preview. */
+  waitingForCamera?: string;
+  /** Pre-join, when the preview showed the camera is blocked or missing. */
+  joinWithoutCamera?: string;
+  /*
+   * Short words for the control row on phones (a room under 600 px wide),
+   * where four buttons share the width: at most
+   * `MEETING_CONTROL_LABEL_BUDGET` characters each, or they wrap. Left out,
+   * the full word shows there too. The full action phrase (`mute`, `unmute`…)
+   * stays the button's name and tooltip, and shows on wider screens. A noun
+   * ("Mikrofon") is fine where the action cannot fit: the slashed icon and
+   * the filled "off" style carry the state. See `MEETING_ROOM_SHORT_LABELS_DE`
+   * and `_RU`.
+   */
+  muteShort?: string;
+  unmuteShort?: string;
+  stopVideoShort?: string;
+  startVideoShort?: string;
+  settingsShort?: string;
+  exitShort?: string;
+}
+
+/** The words of the control row that have a short form for phones. */
+export type IMeetingRoomShortLabels = Pick<
+  IMeetingRoomLabels,
+  | 'muteShort'
+  | 'unmuteShort'
+  | 'stopVideoShort'
+  | 'startVideoShort'
+  | 'settingsShort'
+  | 'exitShort'
+>;
+
+/**
+ * Characters a control label may have on a phone: four buttons share about
+ * 360 px at 12 px bold. English needs no short forms ("Start video" is the
+ * longest and fits); most other languages do.
+ */
+export const MEETING_CONTROL_LABEL_BUDGET = 9;
+
+/** Recommended short control words for German (nouns; the icon shows the state). */
+export const MEETING_ROOM_SHORT_LABELS_DE: Required<IMeetingRoomShortLabels> = {
+  muteShort: 'Mikrofon',
+  unmuteShort: 'Mikrofon',
+  stopVideoShort: 'Kamera',
+  startVideoShort: 'Kamera',
+  settingsShort: 'Geräte',
+  exitShort: 'Verlassen',
+};
+
+/** Recommended short control words for Russian (nouns; the icon shows the state). */
+export const MEETING_ROOM_SHORT_LABELS_RU: Required<IMeetingRoomShortLabels> = {
+  muteShort: 'Микрофон',
+  unmuteShort: 'Микрофон',
+  stopVideoShort: 'Камера',
+  startVideoShort: 'Камера',
+  settingsShort: 'Настройки',
+  exitShort: 'Выйти',
+};
+
+const SHORT_KEYS = [
+  'muteShort',
+  'unmuteShort',
+  'stopVideoShort',
+  'startVideoShort',
+  'settingsShort',
+  'exitShort',
+] as const;
+
+/**
+ * The short control labels of a set that are over the phone budget, as
+ * `key: "word" (n)`; empty when all fit. The room warns about them in dev
+ * mode.
+ */
+export function meetingControlLabelProblems(
+  l: Partial<IMeetingRoomLabels>,
+): string[] {
+  return SHORT_KEYS.flatMap((k) => {
+    const word = l[k];
+    const n = word ? Array.from(word).length : 0;
+    return n > MEETING_CONTROL_LABEL_BUDGET ? [`${k}: "${word}" (${n})`] : [];
+  });
 }
 
 /** The optional words, as the surface uses them. */
@@ -202,13 +284,27 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   poorConnection: 'Your connection is unstable',
   showEveryone: (n) => `Show all ${n} people`,
   close: 'Close',
+  waitingForCamera: 'Waiting for the camera…',
+  joinWithoutCamera: 'Join without camera',
 };
 
-/** A label set with every optional word filled in from English. */
+/**
+ * A label set with every optional word filled in: from English, except the
+ * short control words, which fall back to the set's own full words.
+ */
 export function resolveMeetingLabels(
   l: IMeetingRoomLabels,
 ): IMeetingRoomLabelsResolved {
-  return { ...(MEETING_ROOM_LABELS_EN as IMeetingRoomLabelsResolved), ...l };
+  return {
+    ...(MEETING_ROOM_LABELS_EN as IMeetingRoomLabelsResolved),
+    ...l,
+    muteShort: l.muteShort || l.mute,
+    unmuteShort: l.unmuteShort || l.unmute,
+    stopVideoShort: l.stopVideoShort || l.stopVideo,
+    startVideoShort: l.startVideoShort || l.startVideo,
+    settingsShort: l.settingsShort || l.settings,
+    exitShort: l.exitShort || l.exit,
+  };
 }
 
 /**

@@ -1,6 +1,10 @@
 import { IMeetingMediaParticipant } from './meeting-media-adapter';
 import {
+  MEETING_CONTROL_LABEL_BUDGET,
   MEETING_ROOM_LABELS_EN as L,
+  MEETING_ROOM_SHORT_LABELS_DE,
+  MEETING_ROOM_SHORT_LABELS_RU,
+  meetingControlLabelProblems,
   defaultRetryable,
   formatMeetingTime,
   meetingActions,
@@ -237,6 +241,46 @@ describe('meetingActions', () => {
     expect(r.checkCamera).toBe('Check camera');
     expect(r.close).toBe('Schließen');
     expect(r.showEveryone(12)).toBe('Show all 12 people');
+  });
+
+  it("falls back to the set's own full control words when it has no short ones", () => {
+    const de = withMeetingLabels(L, { lang: 'de', mute: 'Stummschalten' });
+    const r = resolveMeetingLabels(de);
+    expect(r.muteShort).toBe('Stummschalten');
+    expect(r.exitShort).toBe('Exit');
+    expect(
+      resolveMeetingLabels({ ...de, ...MEETING_ROOM_SHORT_LABELS_DE })
+        .muteShort,
+    ).toBe('Mikrofon');
+  });
+
+  it('ships German and Russian short control words that fit the phone budget', () => {
+    expect(MEETING_CONTROL_LABEL_BUDGET).toBe(9);
+    expect(meetingControlLabelProblems(MEETING_ROOM_SHORT_LABELS_DE)).toEqual(
+      [],
+    );
+    expect(meetingControlLabelProblems(MEETING_ROOM_SHORT_LABELS_RU)).toEqual(
+      [],
+    );
+    expect(Object.keys(MEETING_ROOM_SHORT_LABELS_DE).sort()).toEqual(
+      Object.keys(MEETING_ROOM_SHORT_LABELS_RU).sort(),
+    );
+  });
+
+  it('flags every short control word over the budget, counting characters not bytes', () => {
+    expect(
+      meetingControlLabelProblems({
+        muteShort: 'Stummschalten',
+        unmuteShort: 'Включить',
+        settingsShort: 'Настройки',
+        exitShort: 'Einstellung',
+      }),
+    ).toEqual([
+      'muteShort: "Stummschalten" (13)',
+      'exitShort: "Einstellung" (11)',
+    ]);
+    // Full words are not checked: English has no short forms and needs none.
+    expect(meetingControlLabelProblems(L)).toEqual([]);
   });
 
   it('says it could not confirm the leave when the adapter would not let go', () => {

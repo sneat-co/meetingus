@@ -70,10 +70,10 @@
   border: 1px solid var(--smr-line);
   border-radius: var(--smr-radius, 12px);
   background: var(--smr-stage, #0e0f12);
-  color: var(--smr-stage-text, #e9eaee);
   /* The stage is dark in every theme: what sits on it (buttons of the
      invitation, the list of people) takes the stage's colours. */
   --smr-text: var(--smr-stage-text, #e9eaee);
+  color: var(--smr-text);
   --smr-surface: rgb(255 255 255 / 0.1);
   --smr-line: rgb(255 255 255 / 0.28);
   --smr-panel: #1b1d22;
@@ -82,8 +82,13 @@
   aspect-ratio: 16 / 10;
   min-height: 220px;
   max-height: var(--smr-cap);
-  /* Never wider than 16:9 of that height: centred, not letterboxed. */
+}
+/* Never wider than 16:9 of that height, centred; the status, controls and
+   people line up with the video's edges. */
+:host([data-view='call']) .main {
+  width: 100%;
   max-width: calc(var(--smr-cap) * 16 / 9);
+  margin-inline: auto;
 }
 :host([data-view='invite']) .stage {
   max-width: 720px;
@@ -94,11 +99,13 @@
 :host([data-state='reconnecting']) .media {
   opacity: 0.5;
 }
-.media {
+.media,
+.feed,
+.waiting {
   position: absolute;
   inset: 0;
 }
-:host ::ng-deep :is(.media, .preview) > * {
+:host ::ng-deep :is(.media, .feed) > * {
   width: 100%;
   height: 100%;
   border: 0;
@@ -138,15 +145,19 @@ p {
 .note {
   opacity: 0.8;
 }
+/* The preview is the card's picture: full width, edge to edge, 16:9. */
 .preview {
   position: relative;
-  width: min(100%, 360px);
+  align-self: stretch;
   aspect-ratio: 16 / 9;
-  overflow: hidden;
-  border-radius: var(--smr-radius, 12px);
+  margin: -44px -16px 4px;
   background: #000;
 }
 .line {
+  min-height: 22px;
+}
+.line,
+.waiting {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -193,7 +204,6 @@ p {
     aspect-ratio: auto;
     height: min(var(--smr-cap), 135cqi);
     min-height: 0;
-    max-width: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

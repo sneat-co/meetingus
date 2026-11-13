@@ -117,44 +117,47 @@ export class MeetingRoomPeopleComponent {
       ro.observe(ul);
       destroyRef.onDestroy(() => ro.disconnect());
     });
-    // After the people change: slide those who stayed, fade in who came.
+    // After the people change: note the new places, then slide those who
+    // stayed from their old places and fade in who came.
     afterRenderEffect(() => {
       this.tiles();
-      this.slide();
+      const before = this.placed;
       this.measure();
+      this.slide(before);
     });
   }
 
-  /** Counts who is out of view and which edges fade; notes every chip's place. */
+  /**
+   * Counts who is out of view and which edges fade; notes every chip's
+   * place. Reads layout positions (`offsetLeft`), which a running slide's
+   * transform does not change.
+   */
   measure(): void {
     const ul = this.list().nativeElement;
-    const box = ul.getBoundingClientRect();
+    const view = ul.clientWidth;
     let hidden = 0;
     const placed = new Map<string, number>();
     for (const li of Array.from(ul.children) as HTMLElement[]) {
-      const r = li.getBoundingClientRect();
-      placed.set(li.dataset['alias'] ?? '', r.left);
+      placed.set(li.dataset['alias'] ?? '', li.offsetLeft);
       // A chip counts as shown while its middle is in view.
-      const middle = (r.left + r.right) / 2;
-      if (middle < box.left || middle > box.right) hidden++;
+      const middle = li.offsetLeft - ul.scrollLeft + li.offsetWidth / 2;
+      if (middle < 0 || middle > view) hidden++;
     }
     this.placed = placed;
     const strip = this.layout() === 'strip';
     this.hidden.set(strip ? hidden : 0);
     this.fadeStart.set(strip && ul.scrollLeft > 1);
-    this.fadeEnd.set(
-      strip && ul.scrollLeft + ul.clientWidth < ul.scrollWidth - 1,
-    );
+    this.fadeEnd.set(strip && ul.scrollLeft + view < ul.scrollWidth - 1);
   }
 
-  private slide(): void {
-    const before = this.placed;
+  private slide(before: Map<string, number>): void {
     if (!before.size || !this.animate() || reducedMotion()) return;
     const ul = this.list().nativeElement;
     for (const li of Array.from(ul.children) as HTMLElement[]) {
       if (typeof li.animate !== 'function') return;
-      const was = before.get(li.dataset['alias'] ?? '');
-      const now = li.getBoundingClientRect().left;
+      const alias = li.dataset['alias'] ?? '';
+      const was = before.get(alias);
+      const now = this.placed.get(alias) ?? 0;
       if (was === undefined) {
         li.animate(
           [

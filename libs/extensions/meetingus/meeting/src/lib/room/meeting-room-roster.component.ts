@@ -3,9 +3,11 @@ import {
   Component,
   ElementRef,
   afterNextRender,
+  afterRenderEffect,
   inject,
   input,
   output,
+  signal,
 } from '@angular/core';
 import { IMeetingTile } from './meeting-room-view';
 import { MeetingRoomPeopleComponent } from './meeting-room-people.component';
@@ -25,6 +27,7 @@ import { MeetingRoomPeopleComponent } from './meeting-room-people.component';
     'data-testid': 'roster',
     '(keydown.escape)': 'closed.emit(true)',
     '(document:pointerdown)': 'outside($event)',
+    '[class.more-below]': 'moreBelow()',
   },
   template: `
     <div class="head">
@@ -42,6 +45,7 @@ import { MeetingRoomPeopleComponent } from './meeting-room-people.component';
       </button>
     </div>
     <sneat-meeting-room-people
+      (scroll)="measure()"
       layout="list"
       [tiles]="tiles()"
       [label]="label()"
@@ -62,13 +66,27 @@ export class MeetingRoomRosterComponent {
   readonly pin = output<string>();
   /** `true`: give the keyboard back to the chip that opened the list. */
   readonly closed = output<boolean>();
+  /** There are more people below the visible part of the list: fade its foot. */
+  protected readonly moreBelow = signal(false);
 
   constructor() {
+    afterRenderEffect(() => {
+      this.tiles();
+      this.measure();
+    });
     afterNextRender(() => {
       this.host
         .querySelector<HTMLElement>('sneat-meeting-room-people button')
         ?.focus();
     });
+  }
+
+  protected measure(): void {
+    const list = this.host.querySelector('sneat-meeting-room-people');
+    if (!list) return;
+    this.moreBelow.set(
+      list.scrollTop + list.clientHeight < list.scrollHeight - 1,
+    );
   }
 
   /** A tap outside closes the list; the chip that toggles it handles itself. */
