@@ -27,6 +27,7 @@ import {
   MeetingAgendaComponent,
   agendaButtonName,
 } from './meeting-agenda.component';
+import itemsGolden from './testdata/agenda-view-items-wire.json';
 
 @Component({
   imports: [MeetingAgendaComponent],
@@ -53,7 +54,15 @@ class HostComponent {
   readonly pending = signal<IMeetingAgendaPending | undefined>(undefined);
   readonly labels = signal<IMeetingAgendaLabels>(MEETING_AGENDA_LABELS_EN);
   readonly now = signal(new Date(at(100)));
-  readonly names = { A: 'Maria', B: 'Daniel', C: 'Aiko', D: 'Priya' };
+  readonly names: Record<string, string> = {
+    A: 'Maria',
+    B: 'Daniel',
+    C: 'Aiko',
+    D: 'Priya',
+    'c-u1': 'Maria',
+    'c-u2': 'Daniel',
+    'c-mentor1': 'Aiko',
+  };
   readonly intents: IMeetingAgendaIntent[] = [];
 }
 
@@ -133,6 +142,87 @@ describe('MeetingAgendaComponent', () => {
     );
     expect(text('agenda-clock')).toBe('1:45 left');
     expect(el('agenda-row-tA-1')?.dataset['state']).toBe('current');
+  });
+
+  describe('a topic (an agenda item, backend T1)', () => {
+    const items = itemsGolden as unknown as {
+      view: IMeetingAgendaView;
+      skipApplied: { view: IMeetingAgendaView };
+    };
+    const showGolden = (
+      v: IMeetingAgendaView,
+      allowed?: Partial<IMeetingAgendaAllowed>,
+    ) => {
+      host.view.set(
+        allowed ? { ...v, allowed: { ...v.allowed, ...allowed } } : v,
+      );
+      host.now.set(new Date(v.timeline.serverNow));
+      render();
+    };
+    const now = () =>
+      Array.from(
+        get('agenda-now').querySelectorAll('.who, .clock, .sub'),
+        (e) => e.textContent?.trim(),
+      );
+
+    it('shows the topic’s title, its countdown and the next item, never "The session has ended"', () => {
+      showGolden(items.view);
+      expect(now()).toEqual(['Budget', '4:59 left', 'Next: Hiring']);
+      expect(text('agenda-summary')).toBe('Budget · 4:59 left Next: Hiring');
+      expect(fixture.nativeElement.textContent).not.toContain(
+        'The session has ended',
+      );
+      expect(
+        fixture.nativeElement
+          .querySelector('sneat-meeting-agenda')
+          .getAttribute('data-kind'),
+      ).toBe('topic');
+    });
+
+    it('lists the items by title, with who presents them', () => {
+      showGolden(items.view);
+      const row = (key: string) => get(`agenda-row-${key}`);
+      expect(row('item-budget-1').dataset['state']).toBe('current');
+      expect(row('item-budget-1').querySelector('.who')?.textContent).toContain(
+        'Budget',
+      );
+      expect(row('item-budget-1').querySelector('.tag')?.textContent).toBe(
+        'Maria',
+      );
+      expect(row('item-hiring-1').querySelector('.tag')).toBeNull();
+      expect(row('item-aob-1').textContent).toContain('Any other business');
+      expect(row('item-aob-1').querySelector('.dur')?.textContent).toBe('3:00');
+    });
+
+    it('offers the server’s allowed actions on a topic, worded for an item', () => {
+      // The golden's master view after a skip allows extend, done, skip, pause.
+      showGolden(items.skipApplied.view);
+      expect(now()).toEqual([
+        'Hiring',
+        '4:00 left',
+        'Next: Any other business',
+      ]);
+      expect(
+        Array.from(
+          fixture.nativeElement.querySelectorAll('.acts button'),
+          (b: Element) => b.textContent?.trim(),
+        ),
+      ).toEqual(['+60 s', 'Done', 'Skip', 'Pause']);
+      expect(el('agenda-done')?.getAttribute('aria-label')).toBe(
+        'Done, go to the next item',
+      );
+      expect(el('agenda-skip')?.getAttribute('aria-label')).toBe('Skip Hiring');
+      get('agenda-done').click();
+      expect(host.intents).toEqual([
+        { kind: 'done', basedOnSlot: { id: 'item-hiring', attempt: 1 } },
+      ]);
+    });
+
+    it('offers nothing the server does not allow (a member during a topic)', () => {
+      showGolden(items.view);
+      expect(fixture.nativeElement.querySelector('.acts')).toBeNull();
+      expect(el('agenda-early_end_propose')).not.toBeNull();
+    });
   });
 
   it('says "Your turn" to the speaker, with an accent fill', () => {

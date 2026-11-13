@@ -35,6 +35,7 @@ import {
   agendaHeadline,
   agendaName,
   agendaSummary,
+  agendaTopicName,
 } from './meeting-agenda-labels';
 import { MeetingAgendaListComponent } from './meeting-agenda-list.component';
 import { MeetingAgendaNowComponent } from './meeting-agenda-now.component';
@@ -316,7 +317,11 @@ export class MeetingAgendaComponent {
     const s = this.step();
     const l = this.labels();
     if (s.kind === 'informal' && s.endedEarly) return l.endedEarly;
-    if (!s.next || s.kind === 'informal' || s.kind === 'ended') return '';
+    if (s.kind === 'informal' || s.kind === 'ended') return '';
+    if (s.nextTopic !== undefined) {
+      return l.nextUp(agendaTopicName(s.nextTopic, l));
+    }
+    if (!s.next) return '';
     return this.nextIsMe() ? l.youAreNext : l.nextUp(this.name(s.next));
   });
   protected readonly masterName = computed(() => {
@@ -339,14 +344,24 @@ export class MeetingAgendaComponent {
         full,
         name: agendaButtonName(short, full, l.lang),
       });
-    const turn = s.kind === 'turn';
+    // A topic takes the turn's actions (backend T1), worded for an item.
+    const topic = s.kind === 'topic';
+    const turn = s.kind === 'turn' || topic;
     if (turn && a.extend_60) add('extend_60', l.extendShort, l.extend);
-    if (turn && a.done) add('done', l.doneShort, l.done);
+    if (turn && a.done) {
+      if (topic) {
+        add('done', l.topicDoneShort ?? l.doneShort, l.topicDone ?? l.done);
+      } else add('done', l.doneShort, l.done);
+    }
     if (turn && a.skip) {
       add(
         'skip',
         l.skipShort,
-        s.speaker === this.me() ? l.skipOwn : l.skip(this.name(s.speaker)),
+        topic
+          ? l.skip(agendaTopicName(s.title, l))
+          : s.speaker === this.me()
+            ? l.skipOwn
+            : l.skip(this.name(s.speaker)),
       );
     }
     if (s.paused && a.resume) add('resume', l.resumeShort, l.resume);

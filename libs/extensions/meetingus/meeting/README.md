@@ -504,10 +504,28 @@ and at ten seconds left.
 
 When the product's plan source fails (`plan_unavailable`, backend decision 16), the read answers `{reason: 'plan_unavailable', class: 'service'}`, or a view with `planUnavailable: true` that keeps the last pinned timeline with every `allowed` flag false; an adjustment is refused with the same reason. `MeetingAgendaClient.unavailable` is true in all of these cases; pass it to `<sneat-meeting-agenda [unavailable]>`, which then says only "The agenda is not available right now." (with the list read-only when a timeline is there) and offers no action. A `stale` adjustment answer carries `staleBecause` (`speaker_changed`, `master_changed`, `paused_changed`, `proposal_changed` or `timeline_changed`): the client adopts its fresh view, never resubmits, and reports the reason in `result().staleBecause` so the host can word it. `adjustment_limit` refusals (a spent budget, or the `master_set` and proposal cooldowns with `retryAfter`) are never retried; `result().retryAfter` gives the wait in seconds.
 
-The wire mirror lives in one file, `meeting-agenda-wire.ts`; a spec parses
-the backend's golden bodies, copied to `src/lib/room/testdata/` (source
-named there), and fails on any key, `allowed` flag or value the mirror
-does not declare. Later work:
+**Agenda items (topics, backend T1/B1).** A product's plan may hold
+timeboxed items besides, or instead of, the turns. They arrive as slots of
+`kind: 'topic'` with a `title` and an optional owner who presents them, and
+the timeline's `next` may be a topic (`{slotId, ownerId, kind: 'topic',
+title}`). While one runs, the agenda shows its title and its countdown
+("Budget · 4:59 left"), the next item ("Next: Hiring"), and in the list each
+item by title with its presenter as a tag. A topic never waits for its
+owner, so it is never "Waiting for …"; `agendaStep` reports it as
+`kind: 'topic'` with `title` and `presenter` (never `speaker`), and a next
+topic as `nextTopic` (then `next` is not set). The server's `allowed` flags
+offer `+60 s`, Skip ("Skip Budget") and done, worded for an item ("Done",
+"Done, go to the next item"). The label sets gained the
+optional `topic`, `topicDoneShort` and `topicDone` (a host's own older set
+falls back to its `agenda`, `doneShort` and `done` words).
+
+The wire mirror lives in one file, `meeting-agenda-wire.ts`. A spec parses
+the backend's goldens, copied byte for byte to `src/lib/room/testdata/` (the
+room's view, adjust and agenda-items bodies, and the core's timelines with
+and without topics; the backend commit is named there), and fails on any
+key, `allowed` flag or value the mirror does not declare, so a backend wire
+change shows up once the goldens are copied again. The mirror covers these
+goldens only: re-copy them after every backend wire change. Later work:
 a UI to reorder the queue (`reorder` is in the wire and in `allowed`, with
 no button yet), and words for a refused or stale press (the client exposes
 `result()`).
@@ -602,6 +620,29 @@ backend's `Disclosure` has `version`, `hash`, `kind` only); a
 `series-except-call` answer state (the backend has `refused_call` beside
 `consented_series`); a `failed` recording state; and the answer's echo of
 `wordingId` / `locale`.
+
+**The host's duty when a "no" or a withdrawal is not stored.** The
+components only emit `(answered)` and `(withdrawn)`; the host sends them
+(`room_consent_answer`). The server always accepts a refusal or a
+withdrawal and never rate-limits one, but when it cannot store it, it
+answers HTTP 503 `{"error": "not_persisted", "held": true | false}` with
+`Retry-After` (backend `roomconsent4meetingus`, "Obligations of the
+recording interlock"). Then the host must:
+
+- send the **same body** again (same `requestId`, choice, `basedOnSeq` and
+  disclosure) after `Retry-After`, and keep doing so until the server
+  answers that it stored it (`recorded` or `replayed`), in the meeting it
+  was made in, also after a reload or a reconnect (keep the pending body
+  where the page can find it again);
+- treat the person as not agreeing meanwhile: show their "no", never
+  "agreed", and never offer to start recording for them;
+- take `held: false` as the serious case: nothing on the server protects
+  the person then, so only the recording interlock and this client stand
+  between them and a recording they refused.
+
+A "yes" is different: it is never resent as it was. A refused yes
+(`stale_disclosure`, `state_changed`) stored nothing, and the person answers
+again on the fresh view.
 
 ### Entry outcomes (`MeetingEntryFlow`, `<sneat-meeting-entry-wait>`)
 

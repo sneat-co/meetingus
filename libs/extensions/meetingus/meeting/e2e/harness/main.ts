@@ -2,12 +2,14 @@
 // library's own components, the fake media adapter and the fixtures (the
 // testing entry's own `@sneat/ext-meeting` import is aliased to the same
 // sources by vite.config.mts).
-// Query: cs=<consent state> lang=en|de|ru ag=turn (the agenda beside the
-// call) present=<n> pnames=<a,b> toolbar=1 dark=1.
+// Query: cs=<consent state> lang=en|de|ru ag=turn|topic (the agenda beside
+// the call: a turn, or the backend's agenda-items golden with a running topic
+// seen by the master) present=<n> pnames=<a,b> toolbar=1 dark=1.
 import '../../styles/meeting-room-theme.css';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import {
+  IMeetingAgendaView,
   IMeetingConsentState,
   IMeetingMediaParticipant,
   IMeetingRoomLabels,
@@ -35,6 +37,7 @@ import {
   consentRequest,
   runningAgenda,
 } from '../../testing/src';
+import itemsGolden from '../../src/lib/room/testdata/agenda-view-items-wire.json';
 
 const q = new URLSearchParams(location.search);
 const LANG = (q.get('lang') ?? 'en') as 'en' | 'de' | 'ru';
@@ -88,8 +91,24 @@ const AL = {
 }[LANG];
 const NAMES =
   LANG === 'ru'
-    ? { A: 'Мария', B: 'Даниил', C: 'Сэм', D: 'Айко', E: 'Томас' }
-    : { A: 'Maria', B: 'Daniel', C: 'Sam', D: 'Aiko', E: 'Tomás' };
+    ? {
+        A: 'Мария',
+        B: 'Даниил',
+        C: 'Сэм',
+        D: 'Айко',
+        E: 'Томас',
+        'c-u1': 'Мария',
+        'c-mentor1': 'Айко',
+      }
+    : {
+        A: 'Maria',
+        B: 'Daniel',
+        C: 'Sam',
+        D: 'Aiko',
+        E: 'Tomás',
+        'c-u1': 'Maria',
+        'c-mentor1': 'Aiko',
+      };
 
 const FACTS = {
   company: 'Petamatic Limited',
@@ -193,20 +212,27 @@ const PEOPLE = [
   ]);
 };
 
+const topicView = (
+  itemsGolden as unknown as {
+    skipApplied: { view: IMeetingAgendaView };
+  }
+).skipApplied.view;
 const agenda =
-  q.get('ag') === 'turn'
-    ? agendaView(
-        runningAgenda(210, {
-          master: 'A',
-          expected: ['A', 'B', 'C', 'D', 'E'].map((id) => ({
-            id,
-            state: 'connected' as const,
-          })),
-        }),
-        { early_end_propose: true },
-        'C',
-      )
-    : undefined;
+  q.get('ag') === 'topic'
+    ? topicView
+    : q.get('ag') === 'turn'
+      ? agendaView(
+          runningAgenda(210, {
+            master: 'A',
+            expected: ['A', 'B', 'C', 'D', 'E'].map((id) => ({
+              id,
+              state: 'connected' as const,
+            })),
+          }),
+          { early_end_propose: true },
+          'C',
+        )
+      : undefined;
 
 @Component({
   selector: 'harness-room',
@@ -286,7 +312,9 @@ class HarnessRoomComponent {
   protected readonly agenda = agenda;
   protected readonly agendaLabels = AL;
   protected readonly agendaNames = NAMES;
-  protected readonly agendaNow = new Date(agendaAt(210));
+  protected readonly agendaNow = new Date(
+    q.get('ag') === 'topic' ? topicView.timeline.serverNow : agendaAt(210),
+  );
   protected readonly inCall = signal(false);
   protected readonly changing = signal(q.get('cs') === 'change');
   protected readonly deferred = signal(false);

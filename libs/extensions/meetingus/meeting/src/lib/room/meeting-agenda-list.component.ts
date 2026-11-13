@@ -12,6 +12,7 @@ import {
   IMeetingAgendaLabels,
   agendaName,
   agendaRowNote,
+  agendaTopicName,
 } from './meeting-agenda-labels';
 
 /** The phases of the agenda as a compact list; internal to `<sneat-meeting-agenda>`. */
@@ -30,6 +31,10 @@ import {
           <span class="mark" aria-hidden="true"></span>
           <span class="who">
             {{ r.name }}
+            @if (r.by) {
+              <!-- Who presents a topic. -->
+              <span class="tag">{{ r.by }}</span>
+            }
             @if (r.late) {
               <span class="tag">{{ labels().rowLate }}</span>
             }
@@ -71,7 +76,13 @@ export class MeetingAgendaListComponent {
           ? l.opening
           : s.kind === 'closing'
             ? l.closing
-            : agendaName(s.ownerId, this.names(), me, l);
+            : s.kind === 'topic'
+              ? agendaTopicName(s.title, l)
+              : agendaName(s.ownerId, this.names(), me, l);
+      const by =
+        s.kind === 'topic' && s.ownerId
+          ? agendaName(s.ownerId, this.names(), me, l)
+          : '';
       const ended = r.state === 'dropped' || r.state === 'cut';
       const planned = Math.max(0, s.plannedMs);
       const secs = Math.round(planned / 1000);
@@ -87,6 +98,7 @@ export class MeetingAgendaListComponent {
         key: `${s.id}-${s.attempt}`,
         state: r.state,
         name,
+        by,
         me: s.kind === 'turn' && !!me && s.ownerId === me,
         late: s.late && s.kind === 'turn',
         soon,

@@ -21,6 +21,8 @@ import {
 } from './meeting-agenda-timeline';
 import { MEETING_CONTROL_LABEL_BUDGET } from './meeting-room-view';
 import { agendaVoteAnnouncement } from './meeting-agenda-vote.component';
+import itemsGolden from './testdata/agenda-view-items-wire.json';
+import { IMeetingAgendaView } from './meeting-agenda-wire';
 
 const L = MEETING_AGENDA_LABELS_EN;
 const names = { A: 'Maria', B: 'Daniel', C: 'Aiko', D: 'Priya' };
@@ -55,6 +57,7 @@ describe('agenda labels', () => {
         set.skipShort,
         set.pauseShort,
         set.resumeShort,
+        set.topicDoneShort ?? '',
       ]) {
         expect(Array.from(w).length, `${set.lang} "${w}"`).toBeLessThanOrEqual(
           MEETING_CONTROL_LABEL_BUDGET,
@@ -187,6 +190,29 @@ describe('agendaHeadline and agendaSummary', () => {
     expect(k('informal')).toBe('Open discussion');
     expect(k('extension')).toBe('Extra time');
     expect(k('ended')).toBe('The session has ended');
+  });
+
+  it('names a running topic by its title, with its time left (backend T1)', () => {
+    const v = (itemsGolden as unknown as { view: IMeetingAgendaView }).view;
+    const step = agendaStep(v.timeline, Date.parse(v.timeline.serverNow));
+    expect(agendaHeadline(text(step))).toBe('Budget');
+    expect(agendaSummary(text(step))).toBe('Budget · 4:59 left');
+    expect(agendaSummary(text({ ...step, paused: true }))).toBe(
+      'Paused · 4:59 left',
+    );
+    // An untitled topic still has a name, in every language.
+    expect(agendaHeadline(text({ ...step, title: '' }))).toBe('Agenda item');
+    for (const l of [MEETING_AGENDA_LABELS_DE, MEETING_AGENDA_LABELS_RU]) {
+      expect(agendaHeadline({ step: { ...step, title: '' }, labels: l })).toBe(
+        l.topic,
+      );
+    }
+    // A host's older label set without the topic words falls back to its own heading.
+    const older: IMeetingAgendaLabels = { ...L };
+    delete older.topic;
+    expect(
+      agendaHeadline({ step: { ...step, title: '' }, labels: older }),
+    ).toBe('Agenda');
   });
 });
 
