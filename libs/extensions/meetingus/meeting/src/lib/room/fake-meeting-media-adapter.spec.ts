@@ -131,4 +131,80 @@ describe('FakeMeetingMediaAdapter', () => {
     a.restoreConnection();
     a.holdJoin();
   });
+
+  it('draws a placeholder preview, touching no camera, and clears it on abort', async () => {
+    const a = new FakeMeetingMediaAdapter();
+    const box = document.createElement('div');
+    const ac = new AbortController();
+    await a.preview(box, ac.signal);
+    expect(a.previewActive).toBe(true);
+    expect(box.children.length).toBe(1);
+    expect(box.firstElementChild?.className).toBe('sneat-meeting-media-root');
+    ac.abort();
+    expect(a.previewActive).toBe(false);
+    expect(box.children.length).toBe(0);
+    a.failNextPreviewWith('permission-denied-camera');
+    await expect(a.preview(box, new AbortController().signal)).rejects.toEqual({
+      reason: 'permission-denied-camera',
+    });
+    a.destroy();
+    await expect(
+      a.preview(box, new AbortController().signal),
+    ).rejects.toThrow();
+    expect(a.previewCount).toBe(2);
+  });
+
+  it('holds a preview until released or aborted, and can keep its camera for the join', async () => {
+    const a = new FakeMeetingMediaAdapter();
+    const box = document.createElement('div');
+    const release = a.holdNextPreview();
+    const first = new AbortController();
+    const shown = a.preview(box, first.signal);
+    await Promise.resolve();
+    expect(box.children.length).toBe(0);
+    release();
+    await shown;
+    expect(a.previewActive).toBe(true);
+    first.abort('join');
+    expect(a.previewAbortReasons).toEqual(['join']);
+    expect(a.previewActive).toBe(false);
+
+    a.keepPreviewForJoin = true;
+    const second = new AbortController();
+    await a.preview(box, second.signal);
+    second.abort('join');
+    expect(a.previewHeldForJoin).toBe(true);
+    expect(a.previewActive).toBe(true);
+    await a.join(request());
+    expect(a.joinReusedPreview).toBe(true);
+    expect(a.previewActive).toBe(false);
+
+    a.holdNextPreview();
+    const third = new AbortController();
+    const waiting = a.preview(box, third.signal);
+    third.abort();
+    await waiting;
+    expect(box.children.length).toBe(0);
+  });
+
+  it('lets go of a camera kept for join when no join follows in that task', async () => {
+    const a = new FakeMeetingMediaAdapter();
+    a.keepPreviewForJoin = true;
+    const box = document.createElement('div');
+    const ac = new AbortController();
+    await a.preview(box, ac.signal);
+    ac.abort('join');
+    expect(a.previewHeldForJoin).toBe(true);
+    await new Promise((r) => setTimeout(r));
+    expect(a.previewHeldForJoin).toBe(false);
+    expect(a.previewActive).toBe(false);
+    expect(a.previewKeptWithoutJoin).toBe(1);
+  });
+
+  it('reports the connection quality it is told', () => {
+    const a = new FakeMeetingMediaAdapter();
+    expect(a.connectionQuality()).toBeUndefined();
+    a.setConnectionQuality('poor');
+    expect(a.connectionQuality()).toBe('poor');
+  });
 });

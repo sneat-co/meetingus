@@ -1,18 +1,39 @@
 :host {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   min-width: 0;
 }
 ul {
+  position: relative;
   display: flex;
+  flex: 0 1 auto;
   gap: 8px;
+  min-width: 0;
   margin: 0;
   padding: 6px;
   list-style: none;
   overflow-x: auto;
   scroll-snap-type: x proximity;
-  justify-content: safe center;
+  scroll-padding-inline: 6px;
   scrollbar-width: none;
-  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  --smr-fs: #000;
+  --smr-fe: #000;
+  mask-image: linear-gradient(
+    to right,
+    var(--smr-fs),
+    #000 32px,
+    #000 calc(100% - 32px),
+    var(--smr-fe)
+  );
+}
+/* Fade only the edge there is more to scroll to. */
+.fade-start {
+  --smr-fs: transparent;
+}
+.fade-end {
+  --smr-fe: transparent;
 }
 li {
   flex: none;
@@ -39,6 +60,12 @@ button {
 button[aria-pressed='true'] {
   border-color: currentColor;
 }
+.more {
+  flex: none;
+  min-width: 48px;
+  padding: 0 12px;
+  font-weight: 700;
+}
 .name {
   min-width: 0;
   overflow: hidden;
@@ -63,20 +90,54 @@ button[aria-pressed='true'] {
     0 0 0 2px transparent,
     0 0 0 4px var(--smr-accent, Highlight);
 }
+:host(.ring) .speaking .initials {
+  animation: smr-ring 1.4s ease-in-out infinite alternate;
+}
+/* Breathes out from the resting ring above. */
+@keyframes smr-ring {
+  to {
+    box-shadow:
+      0 0 0 2px transparent,
+      0 0 0 6px
+        color-mix(in srgb, var(--smr-accent, Highlight) 45%, transparent);
+  }
+}
 .icon {
   flex: none;
   width: 16px;
   height: 16px;
   fill: none;
-  stroke: var(--smr-danger-fg, currentColor);
+  /* Muted or camera off is normal in a call: neutral, not alarm red. */
+  stroke: currentColor;
   stroke-width: 1.8;
+  opacity: 0.6;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 .pin {
-  stroke: currentColor;
+  opacity: 1;
 }
 button:focus-visible {
   outline: 3px solid currentColor;
   outline-offset: 2px;
+}
+:host([data-layout='list']) {
+  display: block;
+}
+:host([data-layout='list']) ul {
+  flex-direction: column;
+  padding: 0;
+  overflow: visible;
+  mask-image: none;
+}
+:host([data-layout='list']) button {
+  width: 100%;
+  max-width: none;
+  border-color: transparent;
+  background: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :host(.ring) .speaking .initials {
+    animation: none;
+  }
 }

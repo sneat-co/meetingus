@@ -102,7 +102,115 @@ export interface IMeetingRoomLabels {
   authorityUnavailable: string;
   entryRefused: string;
   otherFailure: string;
+  /*
+   * Added after the first release, so optional: a set that leaves one out
+   * gets the English word (and `withMeetingLabels` warns in dev mode).
+   */
+  /** Pre-join: start the camera preview. */
+  checkCamera?: string;
+  /** Pre-join: stop the camera preview. */
+  hidePreview?: string;
+  /** Shown while the adapter reports a poor connection. */
+  poorConnection?: string;
+  /** Name of the "+N" chip that opens the full list of people. */
+  showEveryone?: (count: number) => string;
+  close?: string;
+  /** Pre-join, while the camera starts for the preview. */
+  waitingForCamera?: string;
+  /** Pre-join, when the preview showed the camera is blocked or missing. */
+  joinWithoutCamera?: string;
+  /** Pre-join: the camera check found no camera; look again. */
+  checkCameraAgain?: string;
+  /** Pre-join: the camera check gave up waiting for the camera. */
+  previewTimeout?: string;
+  /*
+   * Short words for the control row on phones (a room under 600 px wide),
+   * where four buttons share the width: at most
+   * `MEETING_CONTROL_LABEL_BUDGET` characters each, or they wrap. Left out,
+   * the full word shows there too. The full action phrase (`mute`, `unmute`…)
+   * stays the button's name and tooltip, and shows on wider screens. A noun
+   * ("Mikrofon") is fine where the action cannot fit: the slashed icon and
+   * the filled "off" style carry the state. See `MEETING_ROOM_SHORT_LABELS_DE`
+   * and `_RU`.
+   */
+  muteShort?: string;
+  unmuteShort?: string;
+  stopVideoShort?: string;
+  startVideoShort?: string;
+  settingsShort?: string;
+  exitShort?: string;
 }
+
+/** The words of the control row that have a short form for phones. */
+export type IMeetingRoomShortLabels = Pick<
+  IMeetingRoomLabels,
+  | 'muteShort'
+  | 'unmuteShort'
+  | 'stopVideoShort'
+  | 'startVideoShort'
+  | 'settingsShort'
+  | 'exitShort'
+>;
+
+/**
+ * Characters a control label may have on a phone: four buttons share about
+ * 360 px at 12 px bold. English needs no short forms ("Start video" is the
+ * longest and fits); most other languages do.
+ */
+export const MEETING_CONTROL_LABEL_BUDGET = 9;
+
+/** Recommended short control words for German (nouns; the icon shows the state). */
+export const MEETING_ROOM_SHORT_LABELS_DE: Required<IMeetingRoomShortLabels> = {
+  muteShort: 'Mikrofon',
+  unmuteShort: 'Mikrofon',
+  stopVideoShort: 'Kamera',
+  startVideoShort: 'Kamera',
+  settingsShort: 'Geräte',
+  exitShort: 'Verlassen',
+};
+
+/** Recommended short control words for Russian (nouns; the icon shows the state). */
+export const MEETING_ROOM_SHORT_LABELS_RU: Required<IMeetingRoomShortLabels> = {
+  muteShort: 'Микрофон',
+  unmuteShort: 'Микрофон',
+  stopVideoShort: 'Камера',
+  startVideoShort: 'Камера',
+  settingsShort: 'Настройки',
+  exitShort: 'Выйти',
+};
+
+/** Each short control word and the full word it falls back to. */
+const SHORT_KEYS = [
+  ['muteShort', 'mute'],
+  ['unmuteShort', 'unmute'],
+  ['stopVideoShort', 'stopVideo'],
+  ['startVideoShort', 'startVideo'],
+  ['settingsShort', 'settings'],
+  ['exitShort', 'exit'],
+] as const;
+
+/**
+ * The control words a phone would show that are over its budget, as
+ * `key: "word" (n)` (the full word's key when no short word is given); empty
+ * when all fit. The English words are measured to fit and never listed. The
+ * room warns about them in dev mode.
+ */
+export function meetingControlLabelProblems(
+  l: Partial<IMeetingRoomLabels>,
+): string[] {
+  return SHORT_KEYS.flatMap(([short, full]) => {
+    const key = l[short] ? short : full;
+    const word = l[key];
+    if (!word || (key === full && word === MEETING_ROOM_LABELS_EN[full])) {
+      return [];
+    }
+    const n = Array.from(word).length;
+    return n > MEETING_CONTROL_LABEL_BUDGET ? [`${key}: "${word}" (${n})`] : [];
+  });
+}
+
+/** The optional words, as the surface uses them. */
+export type IMeetingRoomLabelsResolved = Required<IMeetingRoomLabels>;
 
 const listEn = (items: string[]) =>
   new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(
@@ -181,7 +289,52 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   authorityUnavailable: 'We could not check your entry right now.',
   entryRefused: "You can't enter right now.",
   otherFailure: 'Something went wrong.',
+  checkCamera: 'Check camera',
+  hidePreview: 'Hide preview',
+  poorConnection: 'Your connection is unstable',
+  showEveryone: (n) => `Show all ${n} people`,
+  close: 'Close',
+  waitingForCamera: 'Waiting for the camera…',
+  joinWithoutCamera: 'Join without camera',
+  checkCameraAgain: 'Check camera again',
+  previewTimeout: 'The camera did not start.',
 };
+
+/**
+ * A label set with every optional word filled in: from English, except the
+ * short control words, which fall back to the set's own full words.
+ */
+export function resolveMeetingLabels(
+  l: IMeetingRoomLabels,
+): IMeetingRoomLabelsResolved {
+  return {
+    ...(MEETING_ROOM_LABELS_EN as IMeetingRoomLabelsResolved),
+    ...l,
+    muteShort: l.muteShort || l.mute,
+    unmuteShort: l.unmuteShort || l.unmute,
+    stopVideoShort: l.stopVideoShort || l.stopVideo,
+    startVideoShort: l.startVideoShort || l.startVideo,
+    settingsShort: l.settingsShort || l.settings,
+    exitShort: l.exitShort || l.exit,
+  };
+}
+
+/**
+ * The small touches of the room, each on by default and each removable:
+ * `speakingRing` (a gentle ring around whoever speaks), `layoutTransition`
+ * (people slide into place when someone joins or leaves), `joiningPeople`
+ * (who is there, under "Joining…"), `connectionHint` ("Your connection is
+ * unstable", only when the adapter says so) and `recordingPulse` (the
+ * recording pill pulses once when recording starts). Every motion also stops
+ * under `prefers-reduced-motion`.
+ */
+export interface IMeetingRoomDelight {
+  speakingRing?: boolean;
+  layoutTransition?: boolean;
+  joiningPeople?: boolean;
+  connectionHint?: boolean;
+  recordingPulse?: boolean;
+}
 
 declare const ngDevMode: boolean | object | undefined;
 
@@ -266,7 +419,11 @@ export interface IMeetingActions {
   /** Countdown beside a button that is not yet enabled (not announced). */
   hint?: string;
   cancel: boolean;
-  /** "Back to session" is offered (failed, refused and left states). */
+  /**
+   * "Back to session" is offered as a further, secondary button. When it is
+   * the only way on (refused, or a failure that cannot be retried), it is the
+   * `primary` action instead.
+   */
   back: boolean;
 }
 
@@ -288,6 +445,8 @@ export interface IMeetingStatusInput {
   showBack?: boolean;
   /** A host-provided adapter would not confirm it left. */
   leaveUnconfirmed?: boolean;
+  /** The adapter reports a poor connection (and the hint is wanted). */
+  connectionPoor?: boolean;
   labels: IMeetingRoomLabels;
 }
 
@@ -341,6 +500,12 @@ export function meetingStatus(input: IMeetingStatusInput): IMeetingStatus {
     case 'reconnecting':
       return { text: l.reconnecting, tone: 'busy' };
     case 'joined': {
+      if (input.connectionPoor) {
+        return {
+          text: resolveMeetingLabels(l).poorConnection,
+          tone: 'problem',
+        };
+      }
       const n = input.joinedCount ?? 1;
       return {
         text: n > 1 ? l.connected(n) : l.connectedAlone,
@@ -390,7 +555,21 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
   if (input.requesting) {
     return { primary: entry(true), cancel: true, back: false };
   }
-  if (input.refusal) return { cancel: false, back: true };
+  const back: IMeetingAction = {
+    kind: 'back',
+    label: l.backToSession,
+    disabled: false,
+    busy: false,
+  };
+  const offerBack = input.showBack !== false;
+  // With nothing else to do, "Back to session" is the primary action.
+  if (input.refusal) {
+    return {
+      primary: offerBack ? back : undefined,
+      cancel: false,
+      back: false,
+    };
+  }
   const mins = input.opensAt
     ? minutesUntilOpen(input.opensAt, input.now)
     : undefined;
@@ -424,20 +603,18 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
     const audioOk =
       input.allowAudioOnly !== false &&
       (c.reason === 'no-camera' || c.reason === 'permission-denied-camera');
-    if (audioOk && c.reason === 'no-camera') {
+    const [primary, secondary] =
+      audioOk && c.reason === 'no-camera'
+        ? [audio, canRetry ? retry : undefined]
+        : [canRetry ? retry : undefined, audioOk ? audio : undefined];
+    if (!primary) {
       return {
-        primary: audio,
-        secondary: canRetry ? retry : undefined,
+        primary: offerBack ? back : undefined,
         cancel: false,
-        back: true,
+        back: false,
       };
     }
-    return {
-      primary: canRetry ? retry : undefined,
-      secondary: audioOk ? audio : undefined,
-      cancel: false,
-      back: true,
-    };
+    return { primary, secondary, cancel: false, back: offerBack };
   }
   if (c.status === 'left') {
     const rejoin: IMeetingAction = {
@@ -445,20 +622,8 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
       kind: 'rejoin',
       label: l.rejoin,
     };
-    if (input.showBack === false) {
-      return { primary: rejoin, cancel: false, back: false };
-    }
-    return {
-      primary: {
-        kind: 'back',
-        label: l.backToSession,
-        disabled: false,
-        busy: false,
-      },
-      secondary: rejoin,
-      cancel: false,
-      back: false,
-    };
+    if (!offerBack) return { primary: rejoin, cancel: false, back: false };
+    return { primary: back, secondary: rejoin, cancel: false, back: false };
   }
   return { primary: entry(), cancel: false, back: false };
 }

@@ -1,6 +1,10 @@
 import { IMeetingMediaParticipant } from './meeting-media-adapter';
 import {
+  MEETING_CONTROL_LABEL_BUDGET,
   MEETING_ROOM_LABELS_EN as L,
+  MEETING_ROOM_SHORT_LABELS_DE,
+  MEETING_ROOM_SHORT_LABELS_RU,
+  meetingControlLabelProblems,
   defaultRetryable,
   formatMeetingTime,
   meetingActions,
@@ -10,7 +14,9 @@ import {
   meetingRecordingText,
   meetingStatus,
   minutesUntilOpen,
+  resolveMeetingLabels,
   withMeetingLabels,
+  IMeetingRoomLabels,
   IMeetingStatusInput,
 } from './meeting-room-view';
 
@@ -207,6 +213,104 @@ describe('meetingActions', () => {
     expect(noBack.secondary).toBeUndefined();
   });
 
+  it('says the connection is unstable only while the adapter reports it', () => {
+    const joined = { status: 'joined' } as const;
+    expect(
+      meetingStatus(base({ connection: joined, connectionPoor: true })),
+    ).toEqual({ text: 'Your connection is unstable', tone: 'problem' });
+    expect(
+      meetingStatus(
+        base({ connection: joined, joinedCount: 3, connectionPoor: false }),
+      ).text,
+    ).toBe('Connected · 3 people here');
+    expect(
+      meetingStatus(
+        base({ connection: { status: 'reconnecting' }, connectionPoor: true }),
+      ).text,
+    ).toBe('Connection lost. Reconnecting…');
+  });
+
+  it('fills words added later from English, keeping the ones given', () => {
+    // A set written before these words existed.
+    const added = ['checkCamera', 'close', 'showEveryone'];
+    const older = Object.fromEntries(
+      Object.entries(L).filter(([k]) => !added.includes(k)),
+    ) as unknown as IMeetingRoomLabels;
+    expect(older.checkCamera).toBeUndefined();
+    const r = resolveMeetingLabels({ ...older, close: 'Schließen' });
+    expect(r.checkCamera).toBe('Check camera');
+    expect(r.close).toBe('Schließen');
+    expect(r.showEveryone(12)).toBe('Show all 12 people');
+  });
+
+  it("falls back to the set's own full control words when it has no short ones", () => {
+    const de = withMeetingLabels(L, { lang: 'de', mute: 'Stummschalten' });
+    const r = resolveMeetingLabels(de);
+    expect(r.muteShort).toBe('Stummschalten');
+    expect(r.exitShort).toBe('Exit');
+    expect(
+      resolveMeetingLabels({ ...de, ...MEETING_ROOM_SHORT_LABELS_DE })
+        .muteShort,
+    ).toBe('Mikrofon');
+  });
+
+  it('ships German and Russian short control words that fit the phone budget', () => {
+    expect(MEETING_CONTROL_LABEL_BUDGET).toBe(9);
+    expect(meetingControlLabelProblems(MEETING_ROOM_SHORT_LABELS_DE)).toEqual(
+      [],
+    );
+    expect(meetingControlLabelProblems(MEETING_ROOM_SHORT_LABELS_RU)).toEqual(
+      [],
+    );
+    expect(Object.keys(MEETING_ROOM_SHORT_LABELS_DE).sort()).toEqual(
+      Object.keys(MEETING_ROOM_SHORT_LABELS_RU).sort(),
+    );
+  });
+
+  it('flags every short control word over the budget, counting characters not bytes', () => {
+    expect(
+      meetingControlLabelProblems({
+        muteShort: 'Stummschalten',
+        unmuteShort: 'Включить',
+        settingsShort: 'Настройки',
+        exitShort: 'Einstellung',
+      }),
+    ).toEqual([
+      'muteShort: "Stummschalten" (13)',
+      'exitShort: "Einstellung" (11)',
+    ]);
+    // English has no short forms and needs none: its words fit.
+    expect(meetingControlLabelProblems(L)).toEqual([]);
+  });
+
+  it('flags the full words a phone falls back to when a set gives no short words', () => {
+    // The German set of round 1: no short words, long phrases.
+    expect(
+      meetingControlLabelProblems({
+        ...L,
+        lang: 'de',
+        mute: 'Stummschalten',
+        unmute: 'Stummschaltung aufheben',
+        stopVideo: 'Kamera aus',
+        startVideo: 'Kamera an',
+        settings: 'Geräte',
+        exit: 'Verlassen',
+      }),
+    ).toEqual([
+      'mute: "Stummschalten" (13)',
+      'unmute: "Stummschaltung aufheben" (23)',
+      'stopVideo: "Kamera aus" (10)',
+    ]);
+    // A short word given replaces its long full word in the check.
+    expect(
+      meetingControlLabelProblems({
+        ...L,
+        unmute: 'Stummschaltung aufheben',
+        unmuteShort: 'Mikrofon',
+      }),
+    ).toEqual([]);
+  });
+
   it('says it could not confirm the leave when the adapter would not let go', () => {
     const s = meetingStatus(
       base({ connection: { status: 'left' }, leaveUnconfirmed: true }),
@@ -227,10 +331,21 @@ describe('meetingActions', () => {
     expect(a.hint).toBe('in 15 min');
   });
 
-  it('refuses without a button but with a way back', () => {
+  it('refuses with "Back to session" as the one, primary, action', () => {
     expect(meetingActions(base({ refusal: 'No' }))).toEqual({
+      primary: {
+        kind: 'back',
+        label: 'Back to session',
+        disabled: false,
+        busy: false,
+      },
       cancel: false,
-      back: true,
+      back: false,
+    });
+    expect(meetingActions(base({ refusal: 'No', showBack: false }))).toEqual({
+      primary: undefined,
+      cancel: false,
+      back: false,
     });
   });
 
@@ -248,8 +363,10 @@ describe('meetingActions', () => {
     expect(fail('permission-denied-camera').primary?.kind).toBe('retry');
     expect(fail('permission-denied-camera').secondary?.kind).toBe('audio-only');
     expect(fail('network').secondary).toBeUndefined();
-    expect(fail('room-closed').primary).toBeUndefined();
-    expect(fail('network', { retryable: false }).primary).toBeUndefined();
+    // Nothing to retry: the way back becomes the primary action.
+    expect(fail('room-closed').primary?.kind).toBe('back');
+    expect(fail('room-closed').back).toBe(false);
+    expect(fail('network', { retryable: false }).primary?.kind).toBe('back');
     expect(fail('room-closed', { retryable: true }).primary?.kind).toBe(
       'retry',
     );
