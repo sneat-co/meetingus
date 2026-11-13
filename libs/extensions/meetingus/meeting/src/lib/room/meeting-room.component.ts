@@ -93,6 +93,11 @@ export const MEETING_REJOIN_WITHIN_MS = 180000;
 const REJOIN_BACKOFF_MS = [2000, 4000, 8000, 15000];
 /** The heartbeat of an awake page while the call is alive (see `rejoin`). */
 const ALIVE_BEAT_MS = 5000;
+/**
+ * A heartbeat older than this reads as a frozen page. Wide enough for
+ * Chrome's intensive throttling of a hidden tab (timers about once a minute).
+ */
+const ALIVE_STALE_MS = 70000;
 
 /** In-call failures that mean the network took the call, not that it ended. */
 const LOST_TO_NETWORK: readonly MeetingMediaFailureReason[] = [
@@ -648,6 +653,8 @@ export class MeetingRoomComponent {
    */
   private readonly chosenMic = signal<boolean | undefined>(undefined);
   private readonly chosenCamera = signal<boolean | undefined>(undefined);
+  /** The provider's own microphone and camera as last seen in the call. */
+  private seenInCall: { mic: boolean; camera: boolean } | undefined;
   private rejoinAbort: AbortController | undefined;
   /** Wall-clock time the call was last seen alive (joined or reconnecting) by an awake page. */
   private aliveAt = 0;
@@ -915,17 +922,26 @@ export class MeetingRoomComponent {
       (mode === 'always' || !this.adapter().drawsParticipantNames)
     );
   });
-  /** While the call comes back: as the person had them (or set them meanwhile). */
-  protected readonly micOn = computed(() =>
-    this.rejoining()
-      ? (this.heldMic() ?? this.startMicOn())
-      : this.adapter().micOn(),
-  );
-  protected readonly cameraOn = computed(() =>
-    this.rejoining()
-      ? (this.heldCamera() ?? this.startCameraOn())
-      : this.adapter().cameraOn(),
-  );
+  /**
+   * While an entry is on its way (the call coming back, or a pressed Join,
+   * Try again or Rejoin being asked for or joining): what it starts with.
+   * In the call: the adapter's own state.
+   */
+  private readonly shownMedia = computed(() => {
+    const a = this.adapter();
+    if (this.rejoining()) {
+      return this.entryMedia({
+        mic: this.startMicOn(),
+        camera: this.startCameraOn(),
+      });
+    }
+    if (this.requesting() || a.connection().status === 'joining') {
+      return this.entryMedia();
+    }
+    return { mic: a.micOn(), camera: a.cameraOn() };
+  });
+  protected readonly micOn = computed(() => this.shownMedia().mic);
+  protected readonly cameraOn = computed(() => this.shownMedia().camera);
   protected readonly devices = computed(() => this.adapter().devices());
 
   constructor() {
@@ -961,12 +977,25 @@ export class MeetingRoomComponent {
     effect(() => {
       const a = this.adapter();
       const status = a.connection().status;
-      if (status !== 'joined' && status !== 'reconnecting') return;
+      if (status !== 'joined' && status !== 'reconnecting') {
+        this.seenInCall = undefined;
+        return;
+      }
       const mic = a.micOn();
       const camera = a.cameraOn();
       // Seen alive now (the heartbeat keeps this fresh while it stays so).
       this.aliveAt = Date.now();
       untracked(() => {
+        // A provider that draws its own controls: a change in the call is
+        // the person's press there, recorded like the room's own toggles.
+        const seen = this.seenInCall;
+        if (a.drawsOwnControls && seen) {
+          this.choose({
+            mic: mic !== seen.mic ? mic : undefined,
+            camera: camera !== seen.camera ? camera : undefined,
+          });
+        }
+        this.seenInCall = { mic, camera };
         this.heldMic.set(mic);
         this.heldCamera.set(camera);
       });
@@ -1255,7 +1284,7 @@ export class MeetingRoomComponent {
     // saw it moments ago (its heartbeat is recent); a page waking from a
     // freeze (a closed lid) has the freeze counted.
     const now = Date.now();
-    if (!this.aliveAt || now - this.aliveAt <= 2 * ALIVE_BEAT_MS) {
+    if (!this.aliveAt || now - this.aliveAt <= ALIVE_STALE_MS) {
       this.aliveAt = now;
     }
     const deadline = this.aliveAt + this.rejoinWithinMs();
@@ -1589,6 +1618,9 @@ export class MeetingRoomComponent {
       // The person's own press: a later loss may be brought back again.
       this.rejoinStopped.set(false);
       this.lostCall.set(false);
+      // "Join without camera" is their video-off choice, for every later
+      // entry, until they press Start video.
+      if (audioOnly) this.choose({ camera: false });
     }
     const gen = ++this.entrySeq;
     this.entryOwner = gen;
@@ -1669,10 +1701,7 @@ export class MeetingRoomComponent {
         this.joinStarted = true;
         let joinError = false;
         // Read now: a change made while this entry waited for it counts.
-        const { mic: micOn, camera: cameraOn } = this.entryMedia(
-          audioOnly,
-          rejoin,
-        );
+        const { mic: micOn, camera: cameraOn } = this.entryMedia(rejoin);
         // `'join'` only when `join` is called next, in this same task, with
         // the camera on: the adapter may hand its camera to the call.
         this.stopPreview(cameraOn ? 'join' : undefined);
@@ -1715,7 +1744,7 @@ export class MeetingRoomComponent {
         }
         if (!joinError) {
           // Mute or camera pressed while the adapter was joining: apply it.
-          const now = this.entryMedia(audioOnly, rejoin);
+          const now = this.entryMedia(rejoin);
           if (now.mic !== micOn) adapter.setMicOn(now.mic);
           if (now.camera !== cameraOn) adapter.setCameraOn(now.camera);
         }
@@ -1831,31 +1860,45 @@ export class MeetingRoomComponent {
    * call before), then, for an automatic rejoin, the call as it was, then
    * the host's defaults. "Join without camera" starts without the camera.
    */
-  private entryMedia(
-    audioOnly: boolean,
-    rejoin?: IRejoinTry,
-  ): { mic: boolean; camera: boolean } {
+  private entryMedia(rejoin?: {
+    readonly mic: boolean;
+    readonly camera: boolean;
+  }): { mic: boolean; camera: boolean } {
     const mic =
       this.chosenMic() ??
       (rejoin ? (this.heldMic() ?? rejoin.mic) : this.startMicOn());
     const camera =
-      !audioOnly &&
-      (this.chosenCamera() ??
-        (rejoin ? (this.heldCamera() ?? rejoin.camera) : this.startCameraOn()));
+      this.chosenCamera() ??
+      (rejoin ? (this.heldCamera() ?? rejoin.camera) : this.startCameraOn());
     return { mic, camera };
+  }
+
+  /**
+   * The one recorder of the person's microphone and camera choice, which
+   * `entryMedia` reads. Every control that sets them goes through it: the
+   * in-call Mute and Stop video (and their Unmute / Start video), "Join
+   * without camera", and a provider's own controls (`drawsOwnControls`).
+   */
+  private choose(media: { mic?: boolean; camera?: boolean }): void {
+    if (media.mic !== undefined) {
+      this.chosenMic.set(media.mic);
+      if (this.rejoining()) this.heldMic.set(media.mic);
+    }
+    if (media.camera !== undefined) {
+      this.chosenCamera.set(media.camera);
+      if (this.rejoining()) this.heldCamera.set(media.camera);
+    }
   }
 
   protected toggleMic(): void {
     const on = !this.micOn();
-    this.chosenMic.set(on);
-    if (this.rejoining()) this.heldMic.set(on);
+    this.choose({ mic: on });
     this.adapter().setMicOn(on);
   }
 
   protected toggleCamera(): void {
     const on = !this.cameraOn();
-    this.chosenCamera.set(on);
-    if (this.rejoining()) this.heldCamera.set(on);
+    this.choose({ camera: on });
     this.adapter().setCameraOn(on);
   }
 

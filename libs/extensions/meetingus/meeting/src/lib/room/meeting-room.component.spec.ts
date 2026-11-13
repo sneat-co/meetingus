@@ -1669,6 +1669,19 @@ describe('MeetingRoomComponent', () => {
       expect(buttons()).toEqual(['retry:Rejoin', 'back:Back to session']);
     });
 
+    it('a hidden tab whose timers run once a minute keeps the whole 3 min (coordinator re-review m2)', async () => {
+      await inCall();
+      await tick(6000);
+      // Chrome's intensive throttling: the heartbeat is a minute old.
+      vi.setSystemTime(Date.now() + 60000);
+      goOffline();
+      adapter.failConnection('offline');
+      await tick(MEETING_REJOIN_WITHIN_MS - 10000);
+      expect(state()).toBe('reconnecting');
+      await tick(11000);
+      expect(state()).toBe('failed');
+    });
+
     it('at the limit shows the offline ending at once, even while the cut-off join is still leaving (coordinator m4)', async () => {
       await inCall();
       adapter.joinGate = new Promise<void>(() => undefined);
@@ -1816,6 +1829,194 @@ describe('MeetingRoomComponent', () => {
         await tick(MEETING_REJOIN_WITHIN_MS);
         expect(sends.length).toBe(asked);
         expect(host.entryCalls).toBe(2);
+      });
+
+      describe('every control that sets the microphone or camera is recorded as the person’s choice (coordinator M1b, privacy)', () => {
+        const lastJoin = () => adapter.joinRequests.at(-1);
+        const joinWithoutCamera = async (
+          why: 'permission-denied-camera' | 'no-camera' | 'timeout',
+        ) => {
+          adapter.failNextPreviewWith(why);
+          await press('preview-toggle');
+          await tick();
+          await press('audio-only');
+          expect(state()).toBe('joined');
+          expect(lastJoin()).toMatchObject({ startCameraOn: false });
+        };
+        const tooManyDevices = () =>
+          flowWith([
+            admitted,
+            { outcome: 'refused', reason: 'too_many_devices', class: 'policy' },
+          ]);
+
+        it('Join without camera, then Try again after too_many_devices: the camera stays off', async () => {
+          tooManyDevices();
+          await joinWithoutCamera('permission-denied-camera');
+          adapter.failConnection('network');
+          await tick();
+          expect(buttons()).toEqual([
+            'back:Back to session',
+            'retry:Try again',
+          ]);
+          await press('entry');
+          expect(state()).toBe('joined');
+          expect(lastJoin()).toMatchObject({ startCameraOn: false });
+        });
+
+        it('Join without camera, then Rejoin after the limit: the camera stays off', async () => {
+          await joinWithoutCamera('permission-denied-camera');
+          goOffline();
+          adapter.failConnection('offline');
+          await tick(MEETING_REJOIN_WITHIN_MS);
+          expect(buttons()).toEqual(['retry:Rejoin', 'back:Back to session']);
+          goOnline();
+          await press('entry');
+          expect(state()).toBe('joined');
+          expect(lastJoin()).toMatchObject({ startCameraOn: false });
+        });
+
+        // The room's controls that decide the microphone or camera (README,
+        // "Microphone and camera"): each one goes through the one recorder.
+        const CONTROLS: readonly {
+          readonly name: string;
+          readonly enter: () => Promise<void>;
+          readonly act: () => Promise<void> | void;
+          readonly expected: { startMicOn?: false; startCameraOn?: false };
+        }[] = [
+          {
+            name: 'in-call Mute',
+            enter: () => press('entry'),
+            act: () => press('mic-toggle'),
+            expected: { startMicOn: false },
+          },
+          {
+            name: 'in-call Stop video',
+            enter: () => press('entry'),
+            act: () => press('camera-toggle'),
+            expected: { startCameraOn: false },
+          },
+          {
+            name: 'Join without camera, after the camera was denied',
+            enter: () => joinWithoutCamera('permission-denied-camera'),
+            act: () => undefined,
+            expected: { startCameraOn: false },
+          },
+          {
+            name: 'Join without camera, no camera found',
+            enter: () => joinWithoutCamera('no-camera'),
+            act: () => undefined,
+            expected: { startCameraOn: false },
+          },
+          {
+            name: 'Join without camera, the camera did not start in time',
+            enter: () => joinWithoutCamera('timeout'),
+            act: () => undefined,
+            expected: { startCameraOn: false },
+          },
+          {
+            name: 'the provider’s own Mute (drawsOwnControls)',
+            enter: async () => {
+              adapter.drawsOwnControls = true;
+              await press('entry');
+            },
+            act: async () => {
+              adapter.setMicOn(false);
+              await tick();
+            },
+            expected: { startMicOn: false },
+          },
+          {
+            name: 'the provider’s own Stop video (drawsOwnControls)',
+            enter: async () => {
+              adapter.drawsOwnControls = true;
+              await press('entry');
+            },
+            act: async () => {
+              adapter.setCameraOn(false);
+              await tick();
+            },
+            expected: { startCameraOn: false },
+          },
+        ];
+        const ENDINGS: readonly {
+          readonly name: string;
+          readonly end: () => Promise<void>;
+        }[] = [
+          {
+            name: 'Try again after too_many_devices',
+            end: async () => {
+              adapter.failConnection('network');
+              await tick();
+              expect(buttons()).toContain('retry:Try again');
+              await press('entry');
+            },
+          },
+          {
+            name: 'Try again after a second expired entry',
+            end: async () => {
+              host.entryResult = () =>
+                Promise.reject({ reason: 'entry-expired' });
+              adapter.failConnection('network');
+              await tick();
+              expect(state()).toBe('failed');
+              host.entryResult = async () => ({
+                credential: `${SECRET}3`,
+                roomRef: 'room-1',
+              });
+              await press('entry');
+            },
+          },
+          {
+            name: 'Rejoin after the limit',
+            end: async () => {
+              goOffline();
+              adapter.failConnection('offline');
+              await tick(MEETING_REJOIN_WITHIN_MS);
+              goOnline();
+              await press('entry');
+            },
+          },
+          {
+            name: 'the automatic rejoin',
+            end: async () => {
+              adapter.failConnection('network');
+              await tick();
+            },
+          },
+        ];
+        for (const control of CONTROLS) {
+          for (const ending of ENDINGS) {
+            it(`${control.name}, then ${ending.name}`, async () => {
+              if (ending.name.includes('too_many_devices')) tooManyDevices();
+              await control.enter();
+              await control.act();
+              await ending.end();
+              expect(state()).toBe('joined');
+              expect(adapter.joinRequests.length).toBeGreaterThan(1);
+              expect(lastJoin()).toMatchObject(control.expected);
+            });
+          }
+        }
+
+        it('while a pressed Try again joins, the buttons show what the entry starts with, not the ended call (coordinator m1)', async () => {
+          tooManyDevices();
+          await press('entry');
+          adapter.failConnection('network');
+          // Daily's afterCall() leaves its tracks off once the call is gone.
+          adapter.setMicOn(false);
+          adapter.setCameraOn(false);
+          await tick();
+          expect(buttons()).toContain('retry:Try again');
+          adapter.joinGate = new Promise<void>(() => undefined);
+          await press('entry');
+          expect(adapter.connection().status).toBe('joining');
+          expect(lastJoin()).toMatchObject({
+            startMicOn: true,
+            startCameraOn: true,
+          });
+          expect(words('mic-toggle')).toBe('Mute');
+          expect(words('camera-toggle')).toBe('Stop video');
+        });
       });
 
       describe('the person’s mute and video-off are kept for every later entry (coordinator M1, privacy)', () => {

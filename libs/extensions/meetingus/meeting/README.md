@@ -201,7 +201,24 @@ it before, by default). Privacy rule, for every entry of a room instance:
 once the person has muted or stopped their video, any later entry
 (automatic rejoin, Try again, Rejoin, Join) starts muted / video off,
 whatever ended the call before (a refusal, the entry flow giving up, an
-expired entry, the limit, their own Exit), until they change it themselves. It waits for the browser to be
+expired entry, the limit, their own Exit), until they change it themselves.
+Every control that sets the microphone or camera goes through one recorder
+that each entry reads:
+
+| Control                                                                                         | Recorded as                                            |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| In-call Mute / Unmute                                                                           | the microphone choice                                  |
+| In-call Stop video / Start video                                                                | the camera choice                                      |
+| "Join without camera" (offered after the camera check is denied, finds no camera, or times out) | camera off                                             |
+| A provider's own controls (`drawsOwnControls`)                                                  | a change of its microphone or camera while in the call |
+
+The room has no microphone or camera switch before the first entry: the
+host's `startMicOn` / `startCameraOn` apply until a choice is made. A
+browser that denies the camera or microphone does not record a choice (it
+is not the person's): the next entry asks again, and the browser decides.
+While an entry is on its way, the buttons show what it will start with.
+
+It waits for the browser to be
 online, then enters again through `requestEntry`, exactly as a press would
 (a fresh entry, never the old credential; `entryTimeoutMs`, the silent
 retry of an expired entry and a host's `MeetingEntryFlow` with its
@@ -214,7 +231,8 @@ words are shown, nothing more is asked), Exit (the person's own Exit:
 `exited` `user`) and the room going away. Removals, ends and displacements are never brought back. After
 `rejoinWithinMs` (default `MEETING_REJOIN_WITHIN_MS`, 3 min, wall-clock
 time since the page last saw the call alive, so a closed lid or a frozen
-tab counts; a hard bound: a try still asking or joining then is left, and
+tab counts, while a hidden tab whose timers Chrome slows to once a minute
+keeps the whole window; a hard bound: a try still asking or joining then is left, and
 its late result dropped; within it the server still decides every entry) it
 shows, at once, the offline ending ("You are
 offline. Reconnect to the internet.", or the network one) with Rejoin and
