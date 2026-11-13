@@ -45,7 +45,6 @@ export type DailyCallPort = Pick<
   | 'join'
   | 'destroy'
   | 'participants'
-  | 'participantCounts'
   | 'setLocalAudio'
   | 'setLocalVideo'
   | 'startCamera'
@@ -55,7 +54,10 @@ export type DailyCallPort = Pick<
   | 'getInputDevices'
   | 'on'
   | 'off'
->;
+> &
+  // Optional: a host's own port (a fake, an older daily-js) may leave it
+  // out; the roster count check then logs nothing.
+  Partial<Pick<DailyCall, 'participantCounts'>>;
 
 /** The part of the daily-js default export this adapter uses. */
 export interface DailyApi {

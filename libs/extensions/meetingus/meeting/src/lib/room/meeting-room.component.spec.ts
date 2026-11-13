@@ -1657,6 +1657,34 @@ describe('MeetingRoomComponent', () => {
       expect(adapter.joinRequests.at(-1)).toMatchObject({ startMicOn: false });
     });
 
+    it('counts a frozen tab against the limit: a call lost while the lid was closed for 10 min is not re-entered (coordinator m3)', async () => {
+      await inCall();
+      await tick(6000);
+      // The lid closes: no timer runs, the wall clock moves on.
+      vi.setSystemTime(Date.now() + 10 * 60000);
+      adapter.failConnection('network');
+      await tick();
+      expect(host.entryCalls).toBe(1);
+      expect(state()).toBe('failed');
+      expect(buttons()).toEqual(['retry:Rejoin', 'back:Back to session']);
+    });
+
+    it('at the limit shows the offline ending at once, even while the cut-off join is still leaving (coordinator m4)', async () => {
+      await inCall();
+      adapter.joinGate = new Promise<void>(() => undefined);
+      adapter.failConnection('network');
+      await tick();
+      expect(adapter.connection().status).toBe('joining');
+      // A leave that takes its time (Daily allows up to 5 s).
+      vi.spyOn(adapter, 'leave').mockImplementation(
+        () => new Promise<void>(() => undefined),
+      );
+      await tick(MEETING_REJOIN_WITHIN_MS);
+      expect(adapter.connection().status).toBe('joining');
+      expect(state()).toBe('failed');
+      expect(buttons()).toEqual(['retry:Rejoin', 'back:Back to session']);
+    });
+
     describe('with the entry flow (room_enter)', () => {
       let sends: string[];
       let inFlight: number;
@@ -1788,6 +1816,116 @@ describe('MeetingRoomComponent', () => {
         await tick(MEETING_REJOIN_WITHIN_MS);
         expect(sends.length).toBe(asked);
         expect(host.entryCalls).toBe(2);
+      });
+
+      describe('the person’s mute and video-off are kept for every later entry (coordinator M1, privacy)', () => {
+        const muteBoth = async () => {
+          await press('mic-toggle');
+          await press('camera-toggle');
+          expect(adapter.micOn()).toBe(false);
+          expect(adapter.cameraOn()).toBe(false);
+        };
+        const lastJoin = () => adapter.joinRequests.at(-1);
+
+        it('Try again after too_many_devices on the way back', async () => {
+          flowWith([
+            admitted,
+            { outcome: 'refused', reason: 'too_many_devices', class: 'policy' },
+          ]);
+          await inCall();
+          await muteBoth();
+          adapter.failConnection('network');
+          await tick();
+          expect(buttons()).toEqual([
+            'back:Back to session',
+            'retry:Try again',
+          ]);
+          await press('entry');
+          expect(state()).toBe('joined');
+          expect(lastJoin()).toMatchObject({
+            startMicOn: false,
+            startCameraOn: false,
+          });
+        });
+
+        it('Try again after the entry flow gave up', async () => {
+          const waits: IMeetingRoomEnterResponse[] = Array.from(
+            { length: 60 },
+            () => ({
+              outcome: 'refused',
+              reason: 'checking_devices',
+              class: 'retry',
+              retryAfter: 5,
+            }),
+          );
+          flowWith([admitted, ...waits]);
+          await inCall();
+          await muteBoth();
+          adapter.failConnection('network');
+          for (let i = 0; i < 30; i++) await tick(6000);
+          expect(spoken()).toBe("We couldn't check your entry.");
+          // The server admits again.
+          host.entryResult = async () => ({
+            credential: `${SECRET}3`,
+            roomRef: 'room-1',
+          });
+          await press('entry');
+          expect(state()).toBe('joined');
+          expect(lastJoin()).toMatchObject({
+            startMicOn: false,
+            startCameraOn: false,
+          });
+        });
+
+        it('Try again after a second expired entry', async () => {
+          await inCall();
+          await muteBoth();
+          host.entryResult = () => Promise.reject({ reason: 'entry-expired' });
+          adapter.failConnection('network');
+          await tick();
+          expect(state()).toBe('failed');
+          host.entryResult = async () => ({
+            credential: `${SECRET}3`,
+            roomRef: 'room-1',
+          });
+          await press('entry');
+          expect(state()).toBe('joined');
+          expect(lastJoin()).toMatchObject({
+            startMicOn: false,
+            startCameraOn: false,
+          });
+        });
+
+        it('Rejoin after the room gave up at the limit', async () => {
+          await inCall();
+          await muteBoth();
+          goOffline();
+          adapter.failConnection('offline');
+          await tick(MEETING_REJOIN_WITHIN_MS);
+          expect(buttons()).toEqual(['retry:Rejoin', 'back:Back to session']);
+          goOnline();
+          await press('entry');
+          expect(state()).toBe('joined');
+          expect(lastJoin()).toMatchObject({
+            startMicOn: false,
+            startCameraOn: false,
+          });
+        });
+
+        it('but a change the person made back is theirs: unmuted again, it starts unmuted', async () => {
+          flowWith([
+            admitted,
+            { outcome: 'refused', reason: 'too_many_devices', class: 'policy' },
+          ]);
+          await inCall();
+          await press('mic-toggle');
+          await press('mic-toggle');
+          expect(adapter.micOn()).toBe(true);
+          adapter.failConnection('network');
+          await tick();
+          await press('entry');
+          expect(lastJoin()).toMatchObject({ startMicOn: true });
+        });
       });
     });
   });

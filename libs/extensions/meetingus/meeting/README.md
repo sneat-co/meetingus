@@ -197,7 +197,11 @@ during the provider's own reconnecting) and "Connection lost.
 Reconnecting…" otherwise, over the stage, and keeps Mute, Stop video,
 Settings and Exit: what the person sets meanwhile, also while a try waits
 for its entry or is joining, is what the call comes back with (as they had
-it before, by default). It waits for the browser to be
+it before, by default). Privacy rule, for every entry of a room instance:
+once the person has muted or stopped their video, any later entry
+(automatic rejoin, Try again, Rejoin, Join) starts muted / video off,
+whatever ended the call before (a refusal, the entry flow giving up, an
+expired entry, the limit, their own Exit), until they change it themselves. It waits for the browser to be
 online, then enters again through `requestEntry`, exactly as a press would
 (a fresh entry, never the old credential; `entryTimeoutMs`, the silent
 retry of an expired entry and a host's `MeetingEntryFlow` with its
@@ -208,9 +212,11 @@ the session closed, the entry flow giving up) is shown as that refusal and
 ends it; so does a host refusal given meanwhile through `[refusal]` (its
 words are shown, nothing more is asked), Exit (the person's own Exit:
 `exited` `user`) and the room going away. Removals, ends and displacements are never brought back. After
-`rejoinWithinMs` (default `MEETING_REJOIN_WITHIN_MS`, 3 min; a hard bound:
-a try still asking or joining then is left, and its late result dropped) it
-shows the offline ending ("You are
+`rejoinWithinMs` (default `MEETING_REJOIN_WITHIN_MS`, 3 min, wall-clock
+time since the page last saw the call alive, so a closed lid or a frozen
+tab counts; a hard bound: a try still asking or joining then is left, and
+its late result dropped; within it the server still decides every entry) it
+shows, at once, the offline ending ("You are
 offline. Reconnect to the internet.", or the network one) with Rejoin and
 Back to session. Nothing is told to the host while it tries: no `failed`,
 no `exited`, and no second `entered` when it gets back in; giving up tells
@@ -364,9 +370,10 @@ frozen with the laptop lid closed can miss a `participant-left`. The
 adapter redraws from the snapshot on every Daily event, whenever a
 `network-connection` comes back (`connected`), when the page is shown again
 (`visibilitychange`), when the browser is back online, and checks it every
-`DAILY_ROSTER_CHECK_MS` (5 s) while in the call, redrawing only when someone
+5 s while in the call, redrawing only when someone
 came or went (an in-memory read; nothing is sent). When Daily's own list and
-its server count (`participantCounts().present`) disagree for 10 s, it logs
+its server count (`participantCounts().present`, optional in
+`DailyCallPort`) disagree for 10 s, it logs
 that once per call (`roster`): a person kept in Daily's own snapshot cannot
 be told apart from a real one here, so it is a diagnostic, not a removal.
 A join Daily refuses is logged (`join refused`) with Daily's error type and
