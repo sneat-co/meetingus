@@ -2565,6 +2565,36 @@ describe('MeetingRoomComponent', () => {
       fixture.detectChanges();
       expect(pill()?.classList.contains('pulse')).toBe(false);
     });
+
+    it('peeks on Mute when hovered with a mouse, unless the peek is turned off', async () => {
+      const had = window.matchMedia;
+      window.matchMedia = ((m: string) =>
+        ({
+          matches: m === '(hover: hover) and (pointer: fine)',
+          media: m,
+        }) as MediaQueryList) as never;
+      try {
+        await enter();
+        const mic = () => q('[data-testid="mic-toggle"]') as HTMLElement;
+        const hover = () => {
+          const e = new Event('pointerenter');
+          Object.defineProperty(e, 'pointerType', { value: 'mouse' });
+          mic().dispatchEvent(e);
+          fixture.detectChanges();
+        };
+        hover();
+        expect(mic().classList.contains('peek')).toBe(true);
+        mic().querySelector('.flip')?.dispatchEvent(new Event('animationend'));
+        fixture.detectChanges();
+        expect(mic().classList.contains('peek')).toBe(false);
+        host.delight.set({ controlPeek: false });
+        fixture.detectChanges();
+        hover();
+        expect(mic().classList.contains('peek')).toBe(false);
+      } finally {
+        window.matchMedia = had;
+      }
+    });
   });
   describe('control labels that fit', () => {
     const de = () =>

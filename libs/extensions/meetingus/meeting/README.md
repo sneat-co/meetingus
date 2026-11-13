@@ -267,9 +267,12 @@ Small touches (`[delight]`, each on unless set to `false`): `speakingRing`
 place in the strip as someone joins or leaves), `joiningPeople` (who is
 there, under "Joining…"), `connectionHint` ("Your connection is unstable" in
 the status line, only while the adapter reports `connectionQuality` as
-`poor`) and `recordingPulse` (the recording pill pulses once when recording
-starts). All motion stops under `prefers-reduced-motion`, and none of them
-moves the layout.
+`poor`), `recordingPulse` (the recording pill pulses once when recording
+starts) and `controlPeek` (on mouse hover or keyboard focus, Mute and Stop
+video flip once, about 0.6 s, to show the icon of what a press would do,
+then settle on the true icon; never on touch, never on a disabled or busy
+button, and a press mid-flip ends it on the new state). All motion stops
+under `prefers-reduced-motion`, and none of them moves the layout.
 
 Labels: the words added in this version (`checkCamera`, `hidePreview`,
 `poorConnection`, `showEveryone`, `close`, `waitingForCamera`,

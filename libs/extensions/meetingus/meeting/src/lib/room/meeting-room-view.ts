@@ -399,9 +399,11 @@ export function resolveMeetingLabels(
  * `speakingRing` (a gentle ring around whoever speaks), `layoutTransition`
  * (people slide into place when someone joins or leaves), `joiningPeople`
  * (who is there, under "Joining…"), `connectionHint` ("Your connection is
- * unstable", only when the adapter says so) and `recordingPulse` (the
- * recording pill pulses once when recording starts). Every motion also stops
- * under `prefers-reduced-motion`.
+ * unstable", only when the adapter says so), `recordingPulse` (the
+ * recording pill pulses once when recording starts) and `controlPeek` (on
+ * hover or keyboard focus, Mute and Stop video flip once to show what a press
+ * would do, then settle on the true icon; never on touch). Every motion also
+ * stops under `prefers-reduced-motion`.
  */
 export interface IMeetingRoomDelight {
   speakingRing?: boolean;
@@ -409,6 +411,7 @@ export interface IMeetingRoomDelight {
   joiningPeople?: boolean;
   connectionHint?: boolean;
   recordingPulse?: boolean;
+  controlPeek?: boolean;
 }
 
 declare const ngDevMode: boolean | object | undefined;

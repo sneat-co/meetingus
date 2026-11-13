@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   Injector,
   afterNextRender,
@@ -18,6 +19,16 @@ import { IMeetingRoomLabelsResolved } from './meeting-room-view';
 import { MeetingRoomSettingsComponent } from './meeting-room-settings.component';
 
 let nextId = 0;
+
+/** The icon of the other state, for the peek of Mute and Stop video. */
+const PEEK: Record<string, string> = {
+  '#smr-mic': '#smr-mic-off',
+  '#smr-mic-off': '#smr-mic',
+  '#smr-cam': '#smr-cam-off',
+  '#smr-cam-off': '#smr-cam',
+};
+/** Longer than the flip (0.6 s): the end when animationend never comes. */
+const PEEK_MS = 700;
 
 /**
  * The one row of Mute, Stop video, Settings and Exit, and the device panel
@@ -45,11 +56,23 @@ let nextId = 0;
         [attr.aria-expanded]="c.kind === 'settings' ? settingsOpen() : null"
         [attr.aria-controls]="c.kind === 'settings' ? panelId : null"
         [disabled]="c.kind === 'exit' && exiting()"
+        [class.peek]="peeking(c)"
+        (pointerenter)="startPeek($event, c)"
+        (focus)="startPeek($event, c)"
         (click)="press(c.kind)"
       >
-        <svg aria-hidden="true" focusable="false">
-          <use [attr.href]="c.icon" />
-        </svg>
+        <!-- The true icon in front; the peek turns it to the other state's
+             icon on its back, and on round to the front again. -->
+        <span class="flip" (animationend)="endPeek()">
+          <svg aria-hidden="true" focusable="false">
+            <use [attr.href]="c.icon" />
+          </svg>
+          @if (peekIcon(c); as back) {
+            <svg class="back" aria-hidden="true" focusable="false">
+              <use [attr.href]="back" />
+            </svg>
+          }
+        </span>
         <!-- One cell: the other state's words, unseen, keep the width. -->
         <span class="labels">
           <span class="label full">{{ c.full }}</span>
@@ -90,6 +113,8 @@ export class MeetingRoomControlsComponent {
   });
   readonly ownControls = input(false);
   readonly exiting = input(false);
+  /** The hover/focus peek of Mute and Stop video (`delight.controlPeek`). */
+  readonly peek = input(true);
   readonly micToggle = output<void>();
   readonly cameraToggle = output<void>();
   readonly exit = output<void>();
@@ -107,6 +132,71 @@ export class MeetingRoomControlsComponent {
   });
 
   private readonly injector = inject(Injector);
+
+  /**
+   * The peek under way: which button, and the true icon it started from. A
+   * state that changes mid-peek changes the icon, which ends the peek at
+   * once on the new true state.
+   */
+  private readonly peekOf = signal<{ kind: string; icon: string } | undefined>(
+    undefined,
+  );
+  private peekTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.peekTimer));
+  }
+
+  protected peekIcon(c: { icon: string }): string | undefined {
+    return PEEK[c.icon];
+  }
+
+  protected peeking(c: { kind: string; icon: string }): boolean {
+    const p = this.peekOf();
+    return this.peek() && p?.kind === c.kind && p.icon === c.icon;
+  }
+
+  /**
+   * Once per hover (a mouse or a pen that can hover, never touch) or
+   * keyboard focus; never disabled, busy, turned off or under reduced motion.
+   */
+  protected startPeek(event: Event, c: { kind: string; icon: string }): void {
+    const b = event.currentTarget as HTMLButtonElement;
+    const media = (q: string) =>
+      typeof matchMedia === 'function' && matchMedia(q).matches;
+    const shown =
+      event.type === 'focus'
+        ? this.focusShown(b)
+        : (event as PointerEvent).pointerType !== 'touch' &&
+          media('(hover: hover) and (pointer: fine)');
+    if (
+      !PEEK[c.icon] ||
+      !this.peek() ||
+      !shown ||
+      b.disabled ||
+      b.getAttribute('aria-busy') === 'true' ||
+      media('(prefers-reduced-motion: reduce)') ||
+      this.peeking(c)
+    ) {
+      return;
+    }
+    this.peekOf.set({ kind: c.kind, icon: c.icon });
+    clearTimeout(this.peekTimer);
+    this.peekTimer = setTimeout(() => this.endPeek(), PEEK_MS);
+  }
+
+  protected endPeek(): void {
+    clearTimeout(this.peekTimer);
+    this.peekOf.set(undefined);
+  }
+
+  private focusShown(b: HTMLElement): boolean {
+    try {
+      return b.matches(':focus-visible');
+    } catch {
+      return false;
+    }
+  }
 
   /**
    * The buttons of the row. On phones the short word shows (when the set has
