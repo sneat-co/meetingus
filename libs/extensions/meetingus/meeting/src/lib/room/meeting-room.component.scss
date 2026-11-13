@@ -176,6 +176,10 @@ p {
   margin: -44px -16px 4px;
   background: #000;
 }
+/* A self-check shows the whole picture (framing), never a crop. */
+:host ::ng-deep .feed video {
+  object-fit: contain !important;
+}
 .line {
   min-height: 22px;
 }

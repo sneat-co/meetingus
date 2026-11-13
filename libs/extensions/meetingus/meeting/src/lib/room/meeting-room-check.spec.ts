@@ -267,6 +267,47 @@ describe('MeetingRoomComponent setup check', () => {
     );
   });
 
+  it('All set says what the call starts with when a switch is off', async () => {
+    await open();
+    adapter.setMicLevel(0.3);
+    await settle();
+    await click('check-mic-switch');
+    expect(t('all-set')).toBe(
+      'All set. Your camera and mic work. You’ll join muted.',
+    );
+    await click('check-camera-switch');
+    expect(t('all-set')).toBe(
+      'All set. Your camera and mic work. You’ll join muted, with your camera off.',
+    );
+    await click('check-mic-switch');
+    expect(t('all-set')).toBe(
+      'All set. Your camera and mic work. You’ll join with your camera off.',
+    );
+    await click('check-camera-switch');
+    expect(t('all-set')).toBe('All set. Your camera and mic work.');
+  });
+
+  it('during the countdown Start check is the primary button; once open, Join is', async () => {
+    host.opensAt.set(new Date('2027-03-24T18:50:00Z'));
+    await settle();
+    expect(q<HTMLButtonElement>('[data-testid="entry"]')?.disabled).toBe(true);
+    const primary = () =>
+      Array.from(el.querySelectorAll('button.primary'), (b) =>
+        b.getAttribute('data-testid'),
+      ).filter(
+        (id) =>
+          id !== 'entry' ||
+          !q<HTMLButtonElement>('[data-testid="entry"]')?.disabled,
+      );
+    expect(primary()).toEqual(['preview-toggle']);
+    host.now.set(new Date('2027-03-24T18:51:00Z'));
+    await settle();
+    expect(primary()).toEqual(['entry']);
+    expect(
+      q('[data-testid="preview-toggle"]')?.classList.contains('primary'),
+    ).toBe(false);
+  });
+
   it('works during the countdown, before the room opens', async () => {
     host.opensAt.set(new Date('2027-03-24T18:50:00Z'));
     await settle();
@@ -297,6 +338,12 @@ describe('MeetingRoomComponent setup check', () => {
     adapter.failNextPreviewWith('no-camera');
     await open();
     expect(t('preview-toggle')).toBe('Check camera again');
+  });
+
+  it('never caps the picture’s height (that crops it): the box narrows instead (geometry: prejoin-check.e2e.ts)', async () => {
+    await open();
+    const box = q('[data-testid="preview"]')?.parentElement;
+    expect(box?.style.maxHeight).toBe('');
   });
 
   it('off (setupCheck false): the plain "Check camera", camera only', async () => {

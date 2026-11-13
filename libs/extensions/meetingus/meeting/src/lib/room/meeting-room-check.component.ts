@@ -60,6 +60,7 @@ export const MEETING_CHECK_QUIET_MS = 8000;
           <button
             type="button"
             class="toggle"
+            [class.primary]="primary()"
             data-testid="preview-toggle"
             aria-expanded="false"
             [attr.aria-describedby]="titleId"
@@ -206,12 +207,13 @@ export const MEETING_CHECK_QUIET_MS = 8000;
         <p
           sneatMeetingRoomCheckDone
           data-testid="all-set"
-          [text]="allSet() ? labels().checkAllSet : ''"
+          [text]="allSetText()"
         ></p>
         @if (!busy()) {
           <button
             type="button"
             class="toggle"
+            [class.primary]="primary()"
             data-testid="preview-toggle"
             aria-expanded="true"
             (click)="toggle.emit()"
@@ -243,6 +245,8 @@ export class MeetingRoomCheckComponent {
   /** An entry is on its way: the check stays, without its toggle. */
   readonly busy = input(false);
   readonly toggleLabel = input('');
+  /** Nothing to join yet (the countdown): the check is the main thing to do. */
+  readonly primary = input(false);
   /** What joining with the camera off means, in the call's own words. */
   readonly cameraOffNote = input('');
 
@@ -266,6 +270,20 @@ export class MeetingRoomCheckComponent {
   protected readonly levelScale = computed(
     () => `scaleX(${this.shownLevel() / 100})`,
   );
+  /** All set, and what the call starts with when a switch is off. */
+  protected readonly allSetText = computed(() => {
+    if (!this.allSet()) return '';
+    const l = this.labels();
+    const off =
+      !this.mic() && !this.camera()
+        ? l.checkJoinBothOff
+        : !this.mic()
+          ? l.checkJoinMuted
+          : !this.camera()
+            ? l.checkJoinCameraOff
+            : '';
+    return off ? `${l.checkAllSet} ${off}` : l.checkAllSet;
+  });
   protected readonly allSet = computed(
     () =>
       this.open() &&

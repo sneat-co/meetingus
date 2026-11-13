@@ -3,7 +3,8 @@
 // silhouette and whose microphone level is scripted. No device is touched.
 // Query: opens=<minutes> (the room opens that many minutes from now: the
 // check during the countdown), lang=en|de|ru, check=0 (setupCheck off),
-// one=1 (one device of each kind).
+// one=1 (one device of each kind), theme=light (a light stage, as the
+// CommittedMe host sets it: the Sunrise dawn gradient).
 // From the page: `__speak(ms)` makes the level move like a voice for that
 // long; `__level(x)` sets it (0 to 1).
 import '../../styles/meeting-room-theme.css';
@@ -24,6 +25,24 @@ const LANG = (q.get('lang') ?? 'en') as 'en' | 'de' | 'ru';
 document.documentElement.lang = LANG;
 document.body.style.cssText =
   'margin:0;font-family:system-ui,sans-serif;background:#fff;color:#111';
+
+if (q.get('theme') === 'light') {
+  const style = document.createElement('style');
+  style.textContent = `
+    sneat-meeting-room {
+      --sneat-meeting-room-stage: linear-gradient(130deg, #ffe1b5 0%, #ffc1a6 32%, #f7a9c9 66%, #cfc0ff 100%);
+      --sneat-meeting-room-stage-color: #2a1240;
+      --sneat-meeting-room-accent: #c4005a;
+      --sneat-meeting-room-accent-contrast: #fff;
+      --sneat-meeting-room-ok: #4a23b8;
+    }
+    sneat-meeting-room .main .stage {
+      --smr-surface: rgb(255 255 255 / 0.62);
+      --smr-line: rgb(42 18 64 / 0.16);
+      --smr-panel: #fff;
+    }`;
+  document.head.append(style);
+}
 
 const fake = new FakeMeetingMediaAdapter();
 fake.localDisplayName = 'Sam Hughes';

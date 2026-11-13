@@ -26,7 +26,12 @@
   width: 44px;
   height: 26px;
   border-radius: 13px;
-  background: rgb(255 255 255 / 0.22);
+  /* From the stage's own text colour: works on a dark and a light stage. */
+  background: color-mix(
+    in srgb,
+    var(--smr-text, currentColor) 26%,
+    transparent
+  );
   transition: background 0.2s;
 }
 .knob {

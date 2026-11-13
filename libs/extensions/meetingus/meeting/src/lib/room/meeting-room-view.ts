@@ -160,6 +160,8 @@ export interface IMeetingRoomLabels {
   checkJoinMuted?: string;
   /** Under the camera switch when it is off. */
   checkJoinCameraOff?: string;
+  /** After All set when both switches are off. */
+  checkJoinBothOff?: string;
   playTestSound?: string;
   playingTestSound?: string;
   /** Under the test sound once it has played. */
@@ -260,6 +262,7 @@ export type IMeetingRoomCheckLabels = Pick<
   | 'checkMicQuiet'
   | 'checkJoinMuted'
   | 'checkJoinCameraOff'
+  | 'checkJoinBothOff'
   | 'playTestSound'
   | 'playingTestSound'
   | 'testSoundHint'
@@ -283,6 +286,8 @@ export const MEETING_ROOM_CHECK_LABELS_DE: Required<IMeetingRoomCheckLabels> = {
   checkMicQuiet: 'Noch kein Ton. Sag etwas oder wähle ein anderes Mikrofon.',
   checkJoinMuted: 'Du trittst stummgeschaltet bei.',
   checkJoinCameraOff: 'Du trittst mit ausgeschalteter Kamera bei.',
+  checkJoinBothOff:
+    'Du trittst stummgeschaltet und mit ausgeschalteter Kamera bei.',
   playTestSound: 'Testton abspielen',
   playingTestSound: 'Wird abgespielt…',
   testSoundHint: 'Nichts gehört? Mach lauter oder wähle andere Lautsprecher.',
@@ -307,6 +312,7 @@ export const MEETING_ROOM_CHECK_LABELS_RU: Required<IMeetingRoomCheckLabels> = {
     'Звука пока нет. Скажите что-нибудь или выберите другой микрофон.',
   checkJoinMuted: 'Вы войдёте с выключенным микрофоном.',
   checkJoinCameraOff: 'Вы войдёте с выключенной камерой.',
+  checkJoinBothOff: 'Вы войдёте с выключенными микрофоном и камерой.',
   playTestSound: 'Тестовый звук',
   playingTestSound: 'Играет…',
   testSoundHint: 'Не слышно? Сделайте громче или выберите другие динамики.',
@@ -467,6 +473,7 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   checkMicQuiet: 'No sound yet. Say something, or pick another microphone.',
   checkJoinMuted: 'You’ll join muted.',
   checkJoinCameraOff: 'You’ll join with your camera off.',
+  checkJoinBothOff: 'You’ll join muted, with your camera off.',
   playTestSound: 'Play test sound',
   playingTestSound: 'Playing…',
   testSoundHint: 'Didn’t hear it? Turn the volume up or pick other speakers.',

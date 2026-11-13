@@ -88,7 +88,10 @@ corners.
 of Exit and the recording pill; must reach 4.5:1 on `-danger`), `-danger-text`,
 `-stage`, `-stage-color`, `-off` and `-off-contrast` (the filled "off" state of
 Mute and Stop video), `-panel` (the opaque Settings panel and list of people),
-`-radius`, `-gap`; each falls back to Ionic's variable. Ionic's dark palette
+`-radius`, `-gap`, and `-ok` (the setup check's "Working" and "All set",
+and the level bar's end; default a soft green `#5ee3a1` meant for the dark
+stage: a host with a light stage sets its own, e.g. a deep violet); each
+falls back to Ionic's variable (`-ok` to its default). Ionic's dark palette
 is used as it is; the room's own dark defaults follow `color-scheme` where the
 browser has `light-dark()` (Safari 17.5+), and `data-theme="dark"` /
 `class="dark"` / `class="ion-palette-dark"` in every browser (Safari 16 too).
@@ -334,14 +337,25 @@ its toggle) while the entry is asked for. Motion: the picture fades in, the
 rows rise in one after another, the level bar follows the voice, the tick
 draws; all of it stops under `prefers-reduced-motion`. The check's
 success colour is `--sneat-meeting-room-ok` (default a soft green for the
-dark stage). For video-required groups (sneat-apps#3572) the note under the
+dark stage). Its tracks, switches and pickers take their tints from the
+stage's own tokens (`--smr-text`, `--smr-surface`, `--smr-line`), so a host
+with a light stage (a gradient in `--sneat-meeting-room-stage`, dark
+`--sneat-meeting-room-stage-color`, and light `--smr-surface` /
+`--smr-line` / `--smr-panel` on `.stage`) gets a readable check too. During
+the countdown before `opensAt`, "Start check" is the primary button (there
+is nothing to join yet); once the room opens, Join is. "All set" says what
+the call starts with when a switch is off ("All set. Your camera and mic
+work. You'll join muted, with your camera off."; label `checkJoinBothOff`).
+The picture is never cropped: the check shows the camera's whole frame
+(`object-fit: contain`), narrower rather than shorter when the window is
+low. For video-required groups (sneat-apps#3572) the note under the
 camera switch is the seam where the call's own camera-off words go.
 
 Labels of the check (optional, English by default; German and Russian
 shipped as `MEETING_ROOM_CHECK_LABELS_DE` and `_RU`): `checkSetupTitle`,
 `checkSetupWhy`, `checkSetupFact`, `checkSetup`, `hideCheck`,
 `checkWorking`, `checkMicSay`, `checkMicQuiet`, `checkJoinMuted`,
-`checkJoinCameraOff`, `playTestSound`, `playingTestSound`, `testSoundHint`,
+`checkJoinCameraOff`, `checkJoinBothOff`, `playTestSound`, `playingTestSound`, `testSoundHint`,
 `checkAllSet`, `micLevel`, `switchOn`, `switchOff`.
 
 Microphone and camera at entry: both on by default (`startMicOn`,

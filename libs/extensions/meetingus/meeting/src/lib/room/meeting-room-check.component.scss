@@ -152,7 +152,11 @@ li {
   margin-top: 8px;
   overflow: hidden;
   border-radius: 4px;
-  background: rgb(255 255 255 / 0.16);
+  background: color-mix(
+    in srgb,
+    var(--smr-text, currentColor) 16%,
+    transparent
+  );
 }
 .fill {
   display: block;
@@ -174,7 +178,7 @@ li {
   background: none;
   box-shadow: none;
   text-align: start;
-  --smr-panel: rgb(255 255 255 / 0.06);
+  --smr-panel: var(--smr-surface);
 }
 .foot {
   display: flex;
@@ -225,4 +229,10 @@ li {
 }
 .pick ::ng-deep select {
   min-height: 40px;
+}
+.toggle.primary {
+  min-width: 160px;
+  border-color: var(--smr-accent, Highlight);
+  background: var(--smr-accent, Highlight);
+  color: var(--smr-accent-text, HighlightText);
 }

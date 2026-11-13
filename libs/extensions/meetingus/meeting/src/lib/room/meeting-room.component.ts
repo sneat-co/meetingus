@@ -310,11 +310,13 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
           @if (view() === 'invite') {
             <div class="overlay" data-testid="invite">
               @if (previewOn()) {
-                <!-- With the setup check under it, the picture keeps Join
-                     on the screen: no taller than a third of the window. -->
+                <!-- With the setup check under it, the whole picture, no
+                     taller than a third of the window (Join stays on the
+                     screen): narrower rather than cropped. -->
                 <div
                   class="preview"
-                  [style.max-height]="checkShown() ? 'max(160px, 32dvh)' : null"
+                  [style.width]="checkShown() ? previewWidth : null"
+                  [style.align-self]="checkShown() ? 'center' : null"
                 >
                   <div #preview class="feed" data-testid="preview"></div>
                   @if (checkShown() && !checkMedia().camera) {
@@ -378,6 +380,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
                   [devices]="devices()"
                   [busy]="requesting()"
                   [toggleLabel]="checkToggleLabel()"
+                  [primary]="actions().primary?.kind === 'opens-later'"
                   [cameraOffNote]="cameraOffNote()"
                   (toggle)="togglePreview()"
                   (micChange)="choose({ mic: $event })"
@@ -1012,6 +1015,8 @@ export class MeetingRoomComponent {
       this.setupCheck() && !!this.adapter().preview && this.view() === 'invite',
   );
   /** What the next entry starts with, as the check's switches show it. */
+  protected readonly previewWidth =
+    'min(calc(100% + 32px), calc(max(160px, 32dvh) * 16 / 9))';
   protected readonly checkMedia = computed(() => this.entryMedia());
   protected readonly micLevel = computed(() => this.adapter().micLevel?.());
   protected readonly checkToggleLabel = computed(() => {
