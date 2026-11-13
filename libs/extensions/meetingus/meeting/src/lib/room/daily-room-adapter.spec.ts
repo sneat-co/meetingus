@@ -919,6 +919,105 @@ describe('DailyRoomAdapter', () => {
       expect(a.connection().status).toBe('joined');
     });
 
+    describe('the roster follows Daily, not the events that reached us', () => {
+      // Real device, Safari, 2026-11-13: a peer left while the lid was
+      // closed and stayed in the list 11+ minutes after the reconnect.
+      const three = async () => {
+        daily.waiting = [
+          { session_id: 'r1', user_id: 'r1', user_name: 'Maria' },
+          { session_id: 'r2', user_id: 'r2', user_name: 'Daniel' },
+        ];
+        const a = make();
+        await joined(a);
+        expect(a.participants().length).toBe(3);
+        return a;
+      };
+      const tiles = () => container.querySelectorAll('.sneat-daily-tile');
+
+      it('rebuilds it from participants() when signalling reconnects, so a missed participant-left leaves no ghost', async () => {
+        const a = await three();
+        const c = daily.call;
+        c.network('signaling', 'interrupted');
+        c.dropRemoteSilently('r2');
+        c.network('signaling', 'connected');
+        expect(a.connection().status).toBe('joined');
+        expect(a.participants().map((p) => p.alias)).toEqual([
+          'AbCdEfGhIjKlMnOpQrStUvWxYz012345-1',
+          'r1',
+        ]);
+        expect(tiles().length).toBe(2);
+      });
+
+      it('rebuilds it when the media connection comes back too', async () => {
+        const a = await three();
+        daily.call.network('sfu', 'interrupted');
+        daily.call.dropRemoteSilently('r1');
+        daily.call.network('sfu', 'connected');
+        expect(a.participants().map((p) => p.alias)).not.toContain('r1');
+        expect(tiles().length).toBe(2);
+      });
+
+      it('rebuilds it when the page is shown again and when the browser is back online', async () => {
+        const a = await three();
+        daily.call.dropRemoteSilently('r2');
+        document.dispatchEvent(new Event('visibilitychange'));
+        expect(a.participants().length).toBe(2);
+        daily.call.dropRemoteSilently('r1');
+        window.dispatchEvent(new Event('online'));
+        expect(a.participants().length).toBe(1);
+        expect(tiles().length).toBe(1);
+      });
+
+      it('checks it every 5 s while joined, redrawing only when someone came or went', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const a = await three();
+        const drawn = tiles()[1];
+        vi.advanceTimersByTime(5000);
+        // Nothing changed: the same tile elements, no new list.
+        const list = a.participants();
+        vi.advanceTimersByTime(5000);
+        expect(a.participants()).toBe(list);
+        expect(tiles()[1]).toBe(drawn);
+        daily.call.dropRemoteSilently('r2');
+        // No event at all: only the check finds it, within one period.
+        expect(a.participants().length).toBe(3);
+        vi.advanceTimersByTime(5000);
+        expect(a.participants().length).toBe(2);
+        expect(tiles().length).toBe(2);
+      });
+
+      it('stops checking when the call ends: no reads of a released call object', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const a = await three();
+        const call = daily.call;
+        call.dailyError('ejected');
+        await vi.advanceTimersByTimeAsync(10);
+        const reads = daily.participantsReads;
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('online'));
+        await vi.advanceTimersByTimeAsync(20000);
+        expect(daily.participantsReads).toBe(reads);
+        expect(a.participants()).toEqual([]);
+        expect(logs()).not.toContain('destroy()');
+      });
+
+      it("logs once, redacted, when Daily's own list and its server count disagree for 10 s (a ghost in Daily itself)", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        await three();
+        daily.presentOverride = 2;
+        vi.advanceTimersByTime(5000);
+        expect(logs()).not.toContain('roster');
+        vi.advanceTimersByTime(15000);
+        const roster = logged.filter((l) =>
+          l.message?.includes('DailyRoomAdapter: roster'),
+        );
+        expect(roster.length).toBe(1);
+        expect(String(roster[0].error)).toContain(
+          'participants() lists 3, participantCounts().present is 2',
+        );
+      });
+    });
+
     it('reports a poor connection only once it has lasted', async () => {
       const a = make({ poorConnectionAfterMs: 4000 });
       await joined(a);

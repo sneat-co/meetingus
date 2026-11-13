@@ -159,7 +159,8 @@ sneat-meeting-room-badges {
   padding: 44px 16px 24px;
   text-align: center;
 }
-:host([data-state='joining']) .overlay {
+:host([data-state='joining']) .overlay,
+.overlay.over-stage {
   position: absolute;
   inset: 0;
   background: rgb(0 0 0 / 0.45);

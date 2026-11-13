@@ -93,13 +93,21 @@ export const DAILY_ERRORS = {
     msg: 'Meeting is full',
     errorMsg: 'Meeting is full',
   },
-  /** Signalling gone for good after about 22 s of trying to reconnect. */
+  /**
+   * Signalling gone for good after about 22 s of trying to reconnect (a real
+   * device, Wi-Fi off 20 s, 2026-11-13: "signaling connection failed (on
+   * reconnect)", ~11.5 s after `reconnecting`).
+   */
   connectionLost: {
     type: 'connection-error',
     msg: 'signaling connection failed',
     errorMsg: 'signaling connection failed',
+    details: { on: 'reconnect' },
   },
-} as const;
+} as const satisfies Record<
+  string,
+  { type: string; msg: string; errorMsg: string; details?: object }
+>;
 
 export type DailyErrorName = keyof typeof DAILY_ERRORS;
 
@@ -108,6 +116,7 @@ export const DAILY_METHODS_USED = new Set([
   'join',
   'destroy',
   'participants',
+  'participantCounts',
   'setLocalAudio',
   'setLocalVideo',
   'startCamera',
@@ -174,8 +183,18 @@ export class FakeDailyCall {
     return this;
   }
 
+  /** Daily's server-side counts; `present` counts everyone, you included. */
+  participantCounts(): { present: number; hidden: number } {
+    this.alive();
+    return {
+      present: this.daily.presentOverride ?? this.remotes.size + 1,
+      hidden: 0,
+    };
+  }
+
   participants(): Record<string, DailyParticipant> {
     this.alive();
+    this.daily.participantsReads++;
     const out: Record<string, DailyParticipant> = {
       local: this.localParticipant(),
     };
@@ -372,6 +391,15 @@ export class FakeDailyCall {
     this.emit('participant-left', { participant: this.remoteParticipant(r) });
   }
 
+  /**
+   * Daily's own snapshot (`participants()`) drops the person, but no
+   * `participant-left` reaches this page: what a tab frozen while the laptop
+   * lid was closed (or a signalling reconnect) misses.
+   */
+  dropRemoteSilently(sessionId: string): void {
+    this.remotes.delete(sessionId);
+  }
+
   speak(sessionId: string): void {
     this.emit('active-speaker-change', {
       activeSpeaker: { peerId: sessionId },
@@ -398,17 +426,26 @@ export class FakeDailyCall {
    * A fatal error: the call ends, tracks stop. Only `error` is sent (real
    * Daily sends no `left-meeting` after it); `errorMsg` defaults to `msg`.
    */
-  fatal(type: string, msg = `fatal ${type}`, errorMsg = msg): void {
+  fatal(
+    type: string,
+    msg = `fatal ${type}`,
+    errorMsg = msg,
+    details?: object,
+  ): void {
     this.meetingState = 'error';
     this.local.video?.stop();
     this.local.audio?.stop();
-    this.emit('error', { errorMsg, error: { type, msg } });
+    this.emit('error', {
+      errorMsg,
+      error: details ? { type, msg, details } : { type, msg },
+    });
   }
 
   /** One of the fatal errors real Daily sent, word for word. */
   dailyError(name: DailyErrorName): void {
-    const e = DAILY_ERRORS[name];
-    this.fatal(e.type, e.msg, e.errorMsg);
+    const e: { type: string; msg: string; errorMsg: string; details?: object } =
+      DAILY_ERRORS[name];
+    this.fatal(e.type, e.msg, e.errorMsg, e.details);
   }
 
   cameraError(media: ('video' | 'audio')[], type?: string): void {
@@ -584,6 +621,10 @@ export class FakeDaily implements DailyApi {
   tokenUserName = '';
   /** People already in the room when the local user joins. */
   waiting: IRemote[] = [];
+  /** `participantCounts().present` as Daily's server says it; left out, the snapshot's. */
+  presentOverride: number | undefined;
+  /** How often any call object's `participants()` was read. */
+  participantsReads = 0;
   deviceList = [
     {
       deviceId: 'cam-1',

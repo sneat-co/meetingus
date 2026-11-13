@@ -79,12 +79,69 @@ export interface IMeetingExit {
 /** How long the room waits for `explainEnding` before it says what it knows. */
 export const MEETING_EXPLAIN_ENDING_TIMEOUT_MS = 4000;
 
+/**
+ * How long the room keeps bringing a person back by itself after the
+ * network took a joined call (`rejoinWithinMs`): 3 min. Long enough for a
+ * Wi-Fi drop, a lift or a tunnel, and above the entry's own bounds (the
+ * server's device check frees a departed slot within about 45 s); past it,
+ * the person has most likely walked away and the offline ending offers
+ * Rejoin.
+ */
+export const MEETING_REJOIN_WITHIN_MS = 180000;
+
+/** Waits between tries while online, ±20 %: the network is back but the way in is not. */
+const REJOIN_BACKOFF_MS = [2000, 4000, 8000, 15000];
+/** The heartbeat of an awake page while the call is alive (see `rejoin`). */
+const ALIVE_BEAT_MS = 5000;
+/**
+ * A heartbeat older than this reads as a frozen page. Wide enough for
+ * Chrome's intensive throttling of a hidden tab (timers about once a minute).
+ */
+const ALIVE_STALE_MS = 70000;
+
+/** In-call failures that mean the network took the call, not that it ended. */
+const LOST_TO_NETWORK: readonly MeetingMediaFailureReason[] = [
+  'network',
+  'offline',
+  // Daily checks a token only at join, so in a call it is its own reconnect
+  // being refused with the old one: a fresh entry is the cure.
+  'entry-expired',
+];
+
+/** Failures of one try at coming back that a later try can get past. */
+const TRANSIENT: readonly MeetingMediaFailureReason[] = [
+  'network',
+  'offline',
+  'timeout',
+];
+
+const RECONNECTING: MeetingConnectionState = { status: 'reconnecting' };
+
 /** What the host's entry call returns for the person who pressed Start or Join. */
 export interface IMeetingRoomEntry {
   /** Short-lived; handed to the adapter and forgotten. */
   readonly credential: string;
   readonly roomUrl?: string;
   readonly roomRef?: string;
+  /**
+   * When the credential was issued (or received), if the host knows. Only
+   * for diagnostics: the adapter may log the credential's age with a
+   * refused join. `MeetingEntryFlow` sets it.
+   */
+  readonly issuedAt?: number | Date | string;
+}
+
+/** One try at bringing a lost call back, made by the room itself. */
+interface IRejoinTry {
+  readonly signal: AbortSignal;
+  readonly mic: boolean;
+  readonly camera: boolean;
+}
+
+function toEpochMs(t: number | Date | string | undefined): number | undefined {
+  if (t === undefined) return undefined;
+  const ms = typeof t === 'number' ? t : new Date(t).getTime();
+  return Number.isFinite(ms) ? ms : undefined;
 }
 
 const KNOWN_REASONS: readonly MeetingMediaFailureReason[] = [
@@ -298,6 +355,12 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
                 <p class="note" data-testid="joining-who">{{ joiningWho() }}</p>
               }
             </div>
+          } @else if (rejoining()) {
+            <!-- The network took the call: the room brings it back. -->
+            <div class="overlay over-stage" data-testid="rejoining">
+              <sneat-meeting-spinner [big]="true" />
+              <p aria-hidden="true">{{ status().text }}</p>
+            </div>
           }
           @if (rosterOpen() && view() === 'call') {
             <sneat-meeting-room-roster
@@ -329,7 +392,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
             [attr.data-tone]="status().tone"
             data-testid="status"
           >
-            @if (connection().status !== 'joining') {
+            @if (connection().status !== 'joining' && !rejoining()) {
               @if (status().tone === 'busy') {
                 <sneat-meeting-spinner />
               } @else if (status().tone === 'problem') {
@@ -452,7 +515,10 @@ export class MeetingRoomComponent {
   /** Time locale; default: the label set's language. */
   readonly locale = input<string | undefined>(undefined);
   readonly hourCycle = input<'h12' | 'h23' | undefined>(undefined);
-  /** The host's own words when this person may not enter. */
+  /**
+   * The host's own words when this person may not enter. Shown instead of a
+   * failure's words, and it stops bringing a lost call back.
+   */
   readonly refusal = input<string | undefined>(undefined);
   /** A host line such as "Waiting for Daniel…". */
   readonly statusNote = input<string | undefined>(undefined);
@@ -490,6 +556,21 @@ export class MeetingRoomComponent {
   readonly explainEnding = input<
     ((signal: AbortSignal) => Promise<MeetingEndingExplanation>) | undefined
   >(undefined);
+  /**
+   * How long the room keeps bringing the person back by itself when the
+   * network takes a joined call (the adapter fails it as `network`,
+   * `offline`, or `entry-expired` on its own reconnect): it says
+   * "You're offline. Reconnecting…" (or "Connection lost. Reconnecting…"),
+   * waits for the browser to be online, and enters again through
+   * `requestEntry` (a fresh entry, never the old credential), one try at a
+   * time, backing off between tries. A refusal on the way back (too many
+   * devices, the session closed, the entry flow's own limits) is shown as
+   * it is and ends it; so do Exit and the room going away. Past this time it
+   * shows the offline ending with Rejoin. No `failed` or `exited` is told
+   * while it tries, and none when it gets back in. 0: show the ending at
+   * once. Default `MEETING_REJOIN_WITHIN_MS` (3 min).
+   */
+  readonly rejoinWithinMs = input(MEETING_REJOIN_WITHIN_MS);
 
   /** The person is in the room. */
   readonly entered = output<void>();
@@ -550,10 +631,43 @@ export class MeetingRoomComponent {
   protected readonly rosterId = `smr-roster-${nextId++}`;
   /** The room's distance from the top of the page, when the host sets none. */
   protected readonly autoOffset = signal(0);
+  /** The browser says it is offline. */
+  private readonly browserOffline = signal(false);
+  /** A joined call is on (from `entered` until `exited`). */
+  private readonly callJoined = signal(false);
+  /** The room is bringing a call the network took back by itself. */
+  private readonly rejoinRunning = signal(false);
+  /** No more coming back by itself, until the person enters again. */
+  private readonly rejoinStopped = signal(false);
+  /** The room gave up bringing the call back: Try again says Rejoin. */
+  private readonly lostCall = signal(false);
+  /** Microphone and camera as the person had them in the call. */
+  private readonly heldMic = signal<boolean | undefined>(undefined);
+  private readonly heldCamera = signal<boolean | undefined>(undefined);
+  /**
+   * The person's own last microphone and camera choice in this room (their
+   * presses of Mute / Stop video). Privacy invariant: every later entry of
+   * this room (an automatic rejoin, Try again, Rejoin, Join) starts with
+   * it, whatever ended the call before; only their own later press changes
+   * it. See `entryMedia`.
+   */
+  private readonly chosenMic = signal<boolean | undefined>(undefined);
+  private readonly chosenCamera = signal<boolean | undefined>(undefined);
+  /** The provider's own microphone and camera as last seen in the call. */
+  private seenInCall: { mic: boolean; camera: boolean } | undefined;
+  private rejoinAbort: AbortController | undefined;
+  /** Wall-clock time the call was last seen alive (joined or reconnecting) by an awake page. */
+  private aliveAt = 0;
+  /** The leave of a try the limit cut off: the next join waits for it. */
+  private rejoinLeave: Promise<void> | undefined;
+  /** Aborted when the room goes. */
+  private readonly life = new AbortController();
   private destroyed = false;
   private joinStarted = false;
   private cancelled_ = false;
-  private timedOut = false;
+  /** Numbers each entry; `entryOwner` is the one whose state the room shows (0: none). */
+  private entrySeq = 0;
+  private entryOwner = 0;
   private userExit = false;
   private hasJoined = false;
   private abort: AbortController | undefined;
@@ -583,6 +697,7 @@ export class MeetingRoomComponent {
       return { status: 'idle' };
     }
     if (this.localEnd()) return { status: 'left' };
+    if (this.rejoining()) return RECONNECTING;
     if (
       this.maskExpiry() &&
       a.status === 'failed' &&
@@ -591,7 +706,15 @@ export class MeetingRoomComponent {
       return { status: 'idle' };
     }
     const failure = this.entryError();
-    if (failure && NOT_IN_CALL.includes(a.status) && !this.opensLater()) {
+    // At the rejoin limit a cut-off try may still be leaving its join: the
+    // offline ending shows at once, not "Joining…" until the leave settles.
+    const cutOff =
+      this.lostCall() && a.status === 'joining' && !this.requesting();
+    if (
+      failure &&
+      (NOT_IN_CALL.includes(a.status) || cutOff) &&
+      !this.opensLater()
+    ) {
       return { status: 'failed', ...failure };
     }
     const why = this.explained();
@@ -602,6 +725,28 @@ export class MeetingRoomComponent {
   private readonly inCall = computed(() =>
     IN_CALL.includes(this.connection().status),
   );
+  /** The adapter says the network took the joined call. */
+  private readonly lostToNetwork = computed(() => {
+    const a = this.adapter().connection();
+    return (
+      a.status === 'failed' &&
+      LOST_TO_NETWORK.includes(a.reason) &&
+      this.callJoined() &&
+      !this.rejoinStopped() &&
+      !this.refusal() &&
+      this.rejoinWithinMs() > 0
+    );
+  });
+  /** The call is gone and the room is bringing it back: shown as reconnecting. */
+  protected readonly rejoining = computed(() => {
+    const s = this.adapter().connection().status;
+    return (
+      (this.rejoinRunning() || this.lostToNetwork()) &&
+      s !== 'joined' &&
+      s !== 'reconnecting' &&
+      !this.localEnd()
+    );
+  });
   /** invite: before entry; call: joining or in the room; ended: failed, refused, left. */
   protected readonly view = computed<'invite' | 'call' | 'ended'>(() => {
     const s = this.connection().status;
@@ -631,6 +776,8 @@ export class MeetingRoomComponent {
       this.effects().connectionHint &&
       this.adapter().connectionQuality?.() === 'poor',
     explainingEnding: this.explaining(),
+    offline: this.browserOffline(),
+    lostCall: this.lostCall(),
     labels: this.text(),
   }));
   protected readonly status = computed(() => meetingStatus(this.statusInput()));
@@ -775,8 +922,26 @@ export class MeetingRoomComponent {
       (mode === 'always' || !this.adapter().drawsParticipantNames)
     );
   });
-  protected readonly micOn = computed(() => this.adapter().micOn());
-  protected readonly cameraOn = computed(() => this.adapter().cameraOn());
+  /**
+   * While an entry is on its way (the call coming back, or a pressed Join,
+   * Try again or Rejoin being asked for or joining): what it starts with.
+   * In the call: the adapter's own state.
+   */
+  private readonly shownMedia = computed(() => {
+    const a = this.adapter();
+    if (this.rejoining()) {
+      return this.entryMedia({
+        mic: this.startMicOn(),
+        camera: this.startCameraOn(),
+      });
+    }
+    if (this.requesting() || a.connection().status === 'joining') {
+      return this.entryMedia();
+    }
+    return { mic: a.micOn(), camera: a.cameraOn() };
+  });
+  protected readonly micOn = computed(() => this.shownMedia().mic);
+  protected readonly cameraOn = computed(() => this.shownMedia().camera);
   protected readonly devices = computed(() => this.adapter().devices());
 
   constructor() {
@@ -791,6 +956,8 @@ export class MeetingRoomComponent {
 
     destroyRef.onDestroy(() => {
       this.destroyed = true;
+      this.life.abort();
+      this.rejoinAbort?.abort('destroy');
       this.abort?.abort();
       this.explainAbort?.abort();
       this.stopPreview();
@@ -802,6 +969,47 @@ export class MeetingRoomComponent {
       this.inBrowser.set(true);
       if (this.factory && !this.destroyed) this.adapterRef.set(this.factory());
       this.watchOffset(host, destroyRef);
+      this.watchOnline(host, destroyRef);
+    });
+
+    // Remember the microphone and camera as they are in the call: a call
+    // brought back by the room starts as the person left it.
+    effect(() => {
+      const a = this.adapter();
+      const status = a.connection().status;
+      if (status !== 'joined' && status !== 'reconnecting') {
+        this.seenInCall = undefined;
+        return;
+      }
+      const mic = a.micOn();
+      const camera = a.cameraOn();
+      // Seen alive now (the heartbeat keeps this fresh while it stays so).
+      this.aliveAt = Date.now();
+      untracked(() => {
+        // A provider that draws its own controls: a change in the call is
+        // the person's press there, recorded like the room's own toggles.
+        const seen = this.seenInCall;
+        if (a.drawsOwnControls && seen) {
+          this.choose({
+            mic: mic !== seen.mic ? mic : undefined,
+            camera: camera !== seen.camera ? camera : undefined,
+          });
+        }
+        this.seenInCall = { mic, camera };
+        this.heldMic.set(mic);
+        this.heldCamera.set(camera);
+      });
+    });
+
+    // The network took the call: bring it back (one loop at a time).
+    effect(() => {
+      if (this.lostToNetwork() && !this.rejoinRunning()) {
+        untracked(() => void this.rejoin());
+      }
+    });
+    // The host refused entry (`[refusal]`): recovery stops, its ending shows.
+    effect(() => {
+      if (this.refusal()) untracked(() => this.rejoinAbort?.abort('refused'));
     });
 
     // Dev mode: say which control words will not fit on a phone (the short
@@ -915,6 +1123,7 @@ export class MeetingRoomComponent {
         before !== 'reconnecting'
       ) {
         this.hasJoined = true;
+        untracked(() => this.callJoined.set(true));
         this.entered.emit();
       }
       if (changed && c.status === 'failed') {
@@ -939,6 +1148,7 @@ export class MeetingRoomComponent {
           return;
         }
         this.hasJoined = false;
+        untracked(() => this.callJoined.set(false));
         const cause: IMeetingExit['cause'] =
           c.status === 'failed'
             ? 'failed'
@@ -1031,6 +1241,237 @@ export class MeetingRoomComponent {
       ro?.disconnect();
       onCall.destroy();
       clearTimeout(frame);
+    });
+  }
+
+  /** Follows `navigator.onLine`, for the words and for coming back. */
+  private watchOnline(host: HTMLElement, destroyRef: DestroyRef): void {
+    const win = host.ownerDocument.defaultView;
+    if (!win) return;
+    const sync = () => this.browserOffline.set(win.navigator.onLine === false);
+    sync();
+    win.addEventListener('online', sync);
+    win.addEventListener('offline', sync);
+    // A heartbeat of the awake page while the call is alive: a frozen tab
+    // (a closed lid) stops it, so the rejoin limit counts the freeze.
+    const beat = win.setInterval(() => {
+      const status = this.adapter().connection().status;
+      if (status === 'joined' || status === 'reconnecting') {
+        this.aliveAt = Date.now();
+      }
+    }, ALIVE_BEAT_MS);
+    destroyRef.onDestroy(() => win.clearInterval(beat));
+    destroyRef.onDestroy(() => {
+      win.removeEventListener('online', sync);
+      win.removeEventListener('offline', sync);
+    });
+  }
+
+  /**
+   * Brings back a joined call the network took: waits for the browser to be
+   * online, then enters again through the host's `requestEntry` (via
+   * `enter`, so its timeout, its silent retry of an expired entry and the
+   * host's own entry flow, with its `checking_devices` waits and limits, all
+   * apply), one try at a time, backing off between tries. A try that is
+   * refused for another reason ends it as that refusal. Bounded by
+   * `rejoinWithinMs`; Exit and the room going away abort it.
+   */
+  private async rejoin(): Promise<void> {
+    const ac = new AbortController();
+    this.rejoinAbort = ac;
+    this.rejoinRunning.set(true);
+    // Wall-clock bound from when the call was last seen alive: an awake page
+    // saw it moments ago (its heartbeat is recent); a page waking from a
+    // freeze (a closed lid) has the freeze counted.
+    const now = Date.now();
+    if (!this.aliveAt || now - this.aliveAt <= ALIVE_STALE_MS) {
+      this.aliveAt = now;
+    }
+    const deadline = this.aliveAt + this.rejoinWithinMs();
+    const limit = setTimeout(
+      () => ac.abort('limit'),
+      Math.max(0, deadline - now),
+    );
+    /** Timers run late after a freeze: the clock decides before each step. */
+    const pastDeadline = () => {
+      if (Date.now() >= deadline) ac.abort('limit');
+      return ac.signal.aborted;
+    };
+    const aborted = this.until(ac.signal, () => () => undefined).catch(
+      () => undefined,
+    );
+    let end: 'joined' | 'refused' | 'limit' | 'stopped' = 'stopped';
+    try {
+      for (let attempt = 0; ; attempt++) {
+        if (pastDeadline()) {
+          end = this.abortEnd(ac.signal);
+          return;
+        }
+        if (attempt > 0) await this.rejoinPause(attempt, ac.signal);
+        await this.whenOnline(ac.signal);
+        if (pastDeadline()) {
+          end = this.abortEnd(ac.signal);
+          return;
+        }
+        // The limit is hard: a try still asking or joining at the limit is
+        // not waited for (the limit leaves an adapter still joining).
+        await Promise.race([
+          this.enter(false, {
+            signal: ac.signal,
+            mic: this.startMicOn(),
+            camera: this.startCameraOn(),
+          }),
+          aborted,
+        ]);
+        await this.joinSettled(ac.signal);
+        if (this.destroyed) return;
+        const a = this.adapter().connection();
+        if (a.status === 'joined' || a.status === 'reconnecting') {
+          end = 'joined';
+          return;
+        }
+        if (ac.signal.aborted) {
+          end = this.abortEnd(ac.signal);
+          return;
+        }
+        const failure =
+          this.entryError() ?? (a.status === 'failed' ? a : undefined);
+        if (!failure || !TRANSIENT.includes(failure.reason)) {
+          end = 'refused';
+          return;
+        }
+      }
+    } catch (e) {
+      // Aborted while waiting for the network or between tries.
+      if (!ac.signal.aborted) console.error('meeting room: rejoin failed', e);
+      end = this.abortEnd(ac.signal);
+    } finally {
+      clearTimeout(limit);
+      if (this.rejoinAbort === ac) this.rejoinAbort = undefined;
+      if (!this.destroyed) this.rejoinEnded(end);
+    }
+  }
+
+  /** How an aborted recovery ends: at the limit, on a host refusal, or stopped. */
+  private abortEnd(signal: AbortSignal): 'refused' | 'limit' | 'stopped' {
+    if (signal.reason === 'limit') return 'limit';
+    return signal.reason === 'refused' ? 'refused' : 'stopped';
+  }
+
+  private rejoinEnded(end: 'joined' | 'refused' | 'limit' | 'stopped'): void {
+    if (end !== 'joined') {
+      this.rejoinStopped.set(true);
+      this.cutOffTry(end === 'limit' || end === 'refused');
+    }
+    if (end === 'limit') {
+      this.lostCall.set(true);
+      this.entryError.set({
+        reason: this.browserOffline() ? 'offline' : 'network',
+        retryable: true,
+      });
+    }
+    this.rejoinRunning.set(false);
+  }
+
+  /**
+   * Lets go of a recovery try that may still be in flight: its late result
+   * and its clean-up no longer touch the room (`entryOwner`), and with
+   * `leave` an adapter still joining is left (a Rejoin press waits for it).
+   */
+  private cutOffTry(leave: boolean): void {
+    const adapter = this.adapterRef();
+    if (leave && adapter?.connection().status === 'joining') {
+      this.rejoinLeave = adapter.leave().catch(() => undefined);
+    }
+    this.entryOwner = 0;
+    this.joinStarted = false;
+    this.abort = undefined;
+    this.requesting.set(false);
+    this.maskExpiry.set(false);
+  }
+
+  /** Stops bringing the call back (Exit). */
+  private stopRejoin(): void {
+    this.rejoinStopped.set(true);
+    this.rejoinAbort?.abort('stopped');
+  }
+
+  /** Resolves once the browser is online; rejects when `signal` aborts. */
+  private whenOnline(signal: AbortSignal): Promise<void> {
+    const win = this.media().nativeElement.ownerDocument.defaultView;
+    if (!win || win.navigator.onLine !== false) return Promise.resolve();
+    return this.until(signal, (done) => {
+      win.addEventListener('online', done);
+      return () => win.removeEventListener('online', done);
+    });
+  }
+
+  /** The wait before try `attempt` (1, 2…), cut short when the browser comes online. */
+  private rejoinPause(attempt: number, signal: AbortSignal): Promise<void> {
+    const win = this.media().nativeElement.ownerDocument.defaultView;
+    const base =
+      REJOIN_BACKOFF_MS[Math.min(attempt, REJOIN_BACKOFF_MS.length) - 1];
+    const ms = Math.round(base * (0.8 + 0.4 * Math.random()));
+    return this.until(signal, (done) => {
+      const timer = setTimeout(done, ms);
+      win?.addEventListener('online', done);
+      return () => {
+        clearTimeout(timer);
+        win?.removeEventListener('online', done);
+      };
+    });
+  }
+
+  /** Resolves once the adapter is past `joining` (or `signal` aborts, or the room goes). */
+  private joinSettled(signal: AbortSignal): Promise<void> {
+    if (signal.aborted || this.adapter().connection().status !== 'joining') {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', done);
+        this.life.signal.removeEventListener('abort', done);
+        // Never from inside the effect's own run.
+        queueMicrotask(() => ref.destroy());
+        resolve();
+      };
+      const ref = effect(
+        () => {
+          if (this.adapter().connection().status !== 'joining') {
+            untracked(done);
+          }
+        },
+        { injector: this.injector },
+      );
+      signal.addEventListener('abort', done, { once: true });
+      this.life.signal.addEventListener('abort', done, { once: true });
+    });
+  }
+
+  /**
+   * A wait that `start` ends by calling `done` (and cleans up after with
+   * what it returns); rejects when `signal` aborts.
+   */
+  private until(
+    signal: AbortSignal,
+    start: (done: () => void) => () => void,
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      if (signal.aborted) return reject(abortError());
+      let stop: () => void = () => undefined;
+      const onAbort = () => {
+        stop();
+        reject(abortError());
+      };
+      stop = start(() => {
+        stop();
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      });
+      signal.addEventListener('abort', onAbort, { once: true });
     });
   }
 
@@ -1166,9 +1607,25 @@ export class MeetingRoomComponent {
     );
   }
 
-  protected async enter(audioOnly: boolean): Promise<void> {
+  protected async enter(
+    audioOnly: boolean,
+    rejoin?: IRejoinTry,
+  ): Promise<void> {
     const adapter = this.adapterRef();
     if (this.requesting() || this.destroyed || !adapter) return;
+    if (rejoin?.signal.aborted) return;
+    if (!rejoin) {
+      // The person's own press: a later loss may be brought back again.
+      this.rejoinStopped.set(false);
+      this.lostCall.set(false);
+      // "Join without camera" is their video-off choice, for every later
+      // entry, until they press Start video.
+      if (audioOnly) this.choose({ camera: false });
+    }
+    const gen = ++this.entrySeq;
+    this.entryOwner = gen;
+    /** This entry still owns the room's state (not cut off, not replaced). */
+    const mine = () => this.entryOwner === gen;
     // The self-view stays up while the entry is asked for; it is let go
     // just before `join` (or on any way out before it).
     this.previewError.set(undefined);
@@ -1185,13 +1642,15 @@ export class MeetingRoomComponent {
     this.maskExpiry.set(true);
     this.userExit = false;
     this.cancelled_ = false;
-    this.timedOut = false;
+    let timedOut = false;
     const ac = new AbortController();
     this.abort = ac;
     const timer = setTimeout(() => {
-      this.timedOut = true;
+      timedOut = true;
       ac.abort();
     }, this.entryTimeoutMs());
+    const stopped = () => ac.abort();
+    rejoin?.signal.addEventListener('abort', stopped, { once: true });
     try {
       // A press may silently retry once when the entry had already expired.
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -1200,41 +1659,94 @@ export class MeetingRoomComponent {
         try {
           entry = await abortable(this.requestEntry()(ac.signal), ac.signal);
         } catch (e) {
-          if (this.destroyed || this.cancelled_) return;
-          const failure = this.timedOut
+          if (
+            this.destroyed ||
+            this.cancelled_ ||
+            rejoin?.signal.aborted ||
+            !mine()
+          ) {
+            return;
+          }
+          const failure = timedOut
             ? ({ reason: 'timeout' } as IMeetingFailure)
             : failureFromRejection(e);
           if (attempt === 0 && failure.reason === 'entry-expired') continue;
           this.entryError.set(failure);
           return;
         }
-        if (this.destroyed || this.cancelled_ || this.refusal()) return;
+        if (
+          this.destroyed ||
+          this.cancelled_ ||
+          this.refusal() ||
+          rejoin?.signal.aborted ||
+          !mine()
+        ) {
+          return;
+        }
+        // A try the room cut off: whatever it left behind goes first.
+        if (this.rejoinLeave) {
+          await this.rejoinLeave;
+          this.rejoinLeave = undefined;
+          if (
+            this.destroyed ||
+            this.cancelled_ ||
+            this.refusal() ||
+            rejoin?.signal.aborted ||
+            ac.signal.aborted ||
+            !mine()
+          ) {
+            return;
+          }
+        }
         this.joinStarted = true;
         let joinError = false;
-        const cameraOn = !audioOnly && this.startCameraOn();
+        // Read now: a change made while this entry waited for it counts.
+        const { mic: micOn, camera: cameraOn } = this.entryMedia(rejoin);
         // `'join'` only when `join` is called next, in this same task, with
         // the camera on: the adapter may hand its camera to the call.
         this.stopPreview(cameraOn ? 'join' : undefined);
         this.previewError.set(undefined);
         try {
           // The credential goes straight to the adapter, held in no field.
+          const issuedAt = toEpochMs(entry.issuedAt);
           await adapter.join({
             credential: entry.credential,
             roomUrl: entry.roomUrl,
             roomRef: entry.roomRef,
+            ...(issuedAt === undefined ? {} : { credentialIssuedAt: issuedAt }),
             startCameraOn: cameraOn,
-            startMicOn: this.startMicOn(),
+            startMicOn: micOn,
             container: this.media().nativeElement,
           });
         } catch {
           joinError = true;
         } finally {
-          this.joinStarted = false;
+          if (mine()) this.joinStarted = false;
         }
         if (this.destroyed) {
-          this.teardown = this.release();
-          await this.teardown;
+          // A try cut off before the room went away was released with it.
+          if (mine()) {
+            this.teardown = this.release();
+            await this.teardown;
+          }
           return;
+        }
+        if (rejoin?.signal.aborted || !mine()) {
+          // Cut off (the limit, a refusal, Exit) or replaced: a late join must
+          // not stay, unless a newer entry owns the room (its call now).
+          if (
+            (mine() || this.entryOwner === 0) &&
+            IN_CALL.includes(adapter.connection().status)
+          ) {
+            await adapter.leave().catch(() => undefined);
+          }
+          return;
+        }
+        if (!joinError) {
+          // Mute or camera pressed while the adapter was joining: apply it.
+          const now = this.entryMedia(rejoin);
+          if (now.mic !== micOn) adapter.setMicOn(now.mic);
+          if (now.camera !== cameraOn) adapter.setCameraOn(now.camera);
         }
         if (joinError) {
           // Whatever the adapter managed to start must not keep running.
@@ -1257,12 +1769,17 @@ export class MeetingRoomComponent {
       }
     } finally {
       clearTimeout(timer);
-      // Refused, timed out, failed, cancelled or destroyed before `join`:
-      // the adapter lets go of the preview camera (no reason given).
-      this.stopPreview();
-      this.abort = undefined;
-      this.maskExpiry.set(false);
-      if (!this.destroyed) this.requesting.set(false);
+      rejoin?.signal.removeEventListener('abort', stopped);
+      // A try the room cut off may end after a newer entry began: the
+      // room's state is the newer one's.
+      if (mine()) {
+        // Refused, timed out, failed, cancelled or destroyed before `join`:
+        // the adapter lets go of the preview camera (no reason given).
+        this.stopPreview();
+        this.abort = undefined;
+        this.maskExpiry.set(false);
+        if (!this.destroyed) this.requesting.set(false);
+      }
     }
   }
 
@@ -1293,6 +1810,28 @@ export class MeetingRoomComponent {
   protected async exit(): Promise<void> {
     const adapter = this.adapterRef();
     if (this.exiting() || !adapter) return;
+    if (this.rejoining()) {
+      // The person gives up waiting for the call to come back: that is
+      // their Exit. Nothing is asked or joined after this.
+      this.userExit = true;
+      this.stopRejoin();
+      this.localEnd.set(true);
+      this.exiting.set(true);
+      try {
+        await adapter.leave();
+      } catch {
+        // A try may have started media: tear down here, as a plain Exit does.
+        if (this.ownsAdapter) {
+          adapter.destroy();
+          this.adapterRef.set(this.factory?.());
+        } else {
+          this.leaveUnconfirmed.set(true);
+        }
+      } finally {
+        this.exiting.set(false);
+      }
+      return;
+    }
     // Still joining: the person never got in, so this is a cancel.
     const joining = !this.hasJoined;
     this.exiting.set(true);
@@ -1315,12 +1854,52 @@ export class MeetingRoomComponent {
     if (joining) this.cancelled.emit({ stage: 'joining' });
   }
 
+  /**
+   * The microphone and camera an entry starts with: the person's own last
+   * choice in this room first (the privacy invariant, whatever ended the
+   * call before), then, for an automatic rejoin, the call as it was, then
+   * the host's defaults. "Join without camera" starts without the camera.
+   */
+  private entryMedia(rejoin?: {
+    readonly mic: boolean;
+    readonly camera: boolean;
+  }): { mic: boolean; camera: boolean } {
+    const mic =
+      this.chosenMic() ??
+      (rejoin ? (this.heldMic() ?? rejoin.mic) : this.startMicOn());
+    const camera =
+      this.chosenCamera() ??
+      (rejoin ? (this.heldCamera() ?? rejoin.camera) : this.startCameraOn());
+    return { mic, camera };
+  }
+
+  /**
+   * The one recorder of the person's microphone and camera choice, which
+   * `entryMedia` reads. Every control that sets them goes through it: the
+   * in-call Mute and Stop video (and their Unmute / Start video), "Join
+   * without camera", and a provider's own controls (`drawsOwnControls`).
+   */
+  private choose(media: { mic?: boolean; camera?: boolean }): void {
+    if (media.mic !== undefined) {
+      this.chosenMic.set(media.mic);
+      if (this.rejoining()) this.heldMic.set(media.mic);
+    }
+    if (media.camera !== undefined) {
+      this.chosenCamera.set(media.camera);
+      if (this.rejoining()) this.heldCamera.set(media.camera);
+    }
+  }
+
   protected toggleMic(): void {
-    this.adapter().setMicOn(!this.adapter().micOn());
+    const on = !this.micOn();
+    this.choose({ mic: on });
+    this.adapter().setMicOn(on);
   }
 
   protected toggleCamera(): void {
-    this.adapter().setCameraOn(!this.adapter().cameraOn());
+    const on = !this.cameraOn();
+    this.choose({ camera: on });
+    this.adapter().setCameraOn(on);
   }
 
   protected pin(alias: string): void {

@@ -10,8 +10,13 @@
 // `retry` s each, default 1) before admitting, or refuses `too_many_devices`
 // (with `devices` as the host's limit, if given). `checkms` sets the flow's
 // `maxDeviceCheckMs` (default 90 s).
+// rejoin=<ms>: the room's `rejoinWithinMs` (how long it brings a call the
+// network took back by itself; default 3 min).
 // From the page: `__join()` presses Join; `__end(name)` sends one of
-// `DAILY_ERRORS` (displaced, ejected, roomDeleted, ...) to the call;
+// `DAILY_ERRORS` (displaced, ejected, roomDeleted, connectionLost, ...) to
+// the call; `__interrupt()` says signalling was interrupted (Daily's own
+// reconnecting); `__checks(n)` makes the next n `room_enter` answers
+// `checking_devices` (a departed device slot not yet freed);
 // `__nextJoin(name, times)` makes the next joins fail with one.
 import '../../styles/meeting-room-theme.css';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
@@ -22,6 +27,7 @@ import {
   IMeetingRoomEntry,
   MEETING_ENTRY_LABELS_EN,
   MEETING_MEDIA_ADAPTER_FACTORY,
+  MEETING_REJOIN_WITHIN_MS,
   MEETING_ROOM_LABELS_EN,
   MeetingEndingExplanation,
   MeetingEntryFlow,
@@ -100,10 +106,11 @@ const explain = q.get('explain') as MeetingEndingExplanation | 'hang' | null;
 const enter = q.get('enter');
 
 /** A fake `room_enter`: the server's answers, word for word (sneat-work PR 83). */
+let checks = Number(q.get('checks') ?? 1);
+
 function fakeRoomEnter(): (body: {
   requestID: string;
 }) => Promise<IMeetingRoomEnterResponse> {
-  let checks = Number(q.get('checks') ?? 1);
   const retryAfter = Number(q.get('retry') ?? 1);
   let n = 0;
   return async (body) => {
@@ -136,6 +143,8 @@ function fakeRoomEnter(): (body: {
 const w = window as unknown as {
   __join: () => void;
   __end: (name: DailyErrorName) => void;
+  __interrupt: () => void;
+  __checks: (n: number) => void;
   __nextJoin: (name: DailyErrorName, times?: number) => void;
   __events: string[];
 };
@@ -143,6 +152,8 @@ w.__events = [];
 w.__join = () =>
   document.querySelector<HTMLElement>('[data-testid="entry"]')?.click();
 w.__end = (name) => daily.call.dailyError(name);
+w.__interrupt = () => daily.call.network('signaling', 'interrupted');
+w.__checks = (n) => (checks = n);
 // The next `times` call objects' joins fail with `name` (the room retries
 // an expired entry once, silently, with a fresh one).
 let failing: { name: DailyErrorName; left: number } | undefined;
@@ -177,6 +188,7 @@ w.__nextJoin = (name, times = 1) => (failing = { name, left: times });
         [presentCount]="2"
         [presentNames]="['Maria', 'Daniel']"
         [explainEnding]="explainEnding"
+        [rejoinWithinMs]="rejoinWithinMs"
         (entered)="w.__events.push('entered')"
         (exited)="w.__events.push('exited:' + $event.cause)"
         (failed)="w.__events.push('failed:' + $event.reason)"
@@ -196,6 +208,9 @@ class EndingsComponent {
   protected readonly labels = MEETING_ROOM_LABELS_EN;
   protected readonly w = w;
   protected readonly entryLabels = MEETING_ENTRY_LABELS_EN;
+  protected readonly rejoinWithinMs = q.has('rejoin')
+    ? Number(q.get('rejoin'))
+    : MEETING_REJOIN_WITHIN_MS;
   protected readonly flow = enter
     ? new MeetingEntryFlow({
         send: fakeRoomEnter(),

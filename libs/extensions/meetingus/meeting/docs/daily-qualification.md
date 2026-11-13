@@ -215,10 +215,52 @@ the host (`explainEnding`). The fake (`src/lib/room/fake-daily.test.ts`,
 `e2e/harness/endings.html` shows each ending through the real room and
 adapter (`e2e/daily-endings.e2e.ts`).
 
+### Real devices, 2026-11-13
+
+Chrome 157 and Safari on one Mac, real camera and microphone, a real Daily
+room. The basics passed. Found, and what changed:
+
+1. A peer who left while the lid was closed stayed in Safari's list 11+
+   minutes (3 shown, Daily presence and Chrome said 2): the roster was not
+   rebuilt after the reconnect. The adapter now redraws from
+   `participants()` on every reconnect, on `visibilitychange`, on `online`
+   and every 5 s, and logs once when `participants()` and
+   `participantCounts().present` disagree for 10 s. Not yet known: whether
+   Safari's daily-js snapshot itself kept the ghost (then only that log
+   shows it). Re-test below.
+2. Wi-Fi off 20 s: `reconnecting`, then about 11.5 s later `connection-error`
+   "signaling connection failed (on reconnect)", and the room ended as
+   offline. The room now brings the call back by itself (README, "When the
+   network takes the call").
+3. Chrome, lid closed: the page reloaded. Most likely Vite's dev client,
+   which reloads the page once its websocket comes back; the harness now
+   serves without it (`server.ws: false`). Not established.
+4. Once, Safari: `not-allowed` at join with a 30 s old token. Unexplained;
+   a refused join now logs Daily's type and the entry's age.
+
+Re-test on real devices (two browsers, two people):
+
+- Ghost: A and B in; close A's lid; B leaves; wait 1 min; open A. Within
+  5 s of A being back, A shows 2. If not, copy A's log: a `roster` line
+  means Daily's own snapshot kept B.
+- Wi-Fi off 20 s, then on (each browser): "You're offline. Reconnecting…"
+  over the stage, then back in the call without a press; the other person
+  sees one tile for you (not two). Note how long until back in, and
+  whether "Checking your other devices…" waits happened (log: room_enter).
+- Wi-Fi off 4 min: after 3 min the offline ending with Rejoin; Rejoin gets
+  in once the network is back.
+- Mute, then Wi-Fi off 20 s: back in muted.
+- Exit while "Reconnecting…": the left state; no rejoin when Wi-Fi returns.
+- Lid closed 1 min on the qualification page (no dev websocket now): no
+  reload; note whether Daily reconnects by itself or the room re-enters.
+- Any `not-allowed`: copy the `join refused` line (type and entry age).
+
 ### Not yet tested
 
 - Q4: an expired token across a real network loss (Playwright's
-  `setOffline` cut signalling; it is not a true network loss).
+  `setOffline` cut signalling; it is not a true network loss). The room now
+  treats `exp-token` in the call as the network's doing and re-enters with a
+  fresh entry; still to be seen from real Daily.
 - Q5 step 3: a ban while the person is offline; whether a ban outlives the
   call session.
 - Q7: camera-off join, blocked or missing camera or microphone, a device in

@@ -146,6 +146,11 @@ export interface IMeetingRoomLabels {
   rejoinHere?: string;
   /** Under the `rejoinHere` button: the other connection is left alone. */
   rejoinHereNote?: string;
+  /**
+   * In the call while the browser is offline: the room reconnects by itself
+   * once the network is back (`reconnecting` is said when it is online).
+   */
+  offlineReconnecting?: string;
   /*
    * Short words for the control row on phones (a room under 600 px wide),
    * where four buttons share the width: at most
@@ -201,6 +206,26 @@ export const MEETING_ROOM_SHORT_LABELS_RU: Required<IMeetingRoomShortLabels> = {
   settingsShort: 'Настройки',
   exitShort: 'Выйти',
 };
+
+/** The words of a call that is coming back after the network went away. */
+export type IMeetingRoomReconnectLabels = Pick<
+  IMeetingRoomLabels,
+  'reconnecting' | 'offlineReconnecting'
+>;
+
+/** Recommended German words for a call coming back (`du`, as the entry words). */
+export const MEETING_ROOM_RECONNECT_LABELS_DE: Required<IMeetingRoomReconnectLabels> =
+  {
+    reconnecting: 'Verbindung unterbrochen. Wird wiederhergestellt…',
+    offlineReconnecting: 'Du bist offline. Verbindung wird wiederhergestellt…',
+  };
+
+/** Recommended Russian words for a call coming back (`вы`, as the entry words). */
+export const MEETING_ROOM_RECONNECT_LABELS_RU: Required<IMeetingRoomReconnectLabels> =
+  {
+    reconnecting: 'Связь прервалась. Переподключаемся…',
+    offlineReconnecting: 'Вы не в сети. Переподключаемся…',
+  };
 
 /** Each short control word and the full word it falls back to. */
 const SHORT_KEYS = [
@@ -327,7 +352,27 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   openedElsewhere: 'This call was opened in another window or device.',
   rejoinHere: 'Rejoin here',
   rejoinHereNote: 'Your other connection stays connected.',
+  offlineReconnecting: "You're offline. Reconnecting…",
 };
+
+/**
+ * The offline words while reconnecting. A set with its own `reconnecting`
+ * words but no offline words of its own (none, or the English ones it was
+ * spread over) keeps its `reconnecting` words: never English inside another
+ * language. An English set gets the English offline words.
+ */
+function offlineReconnecting(l: IMeetingRoomLabels): string {
+  const en = MEETING_ROOM_LABELS_EN;
+  // A set with its own `reconnecting` words whose offline words are missing
+  // or only the English ones (a translation spread over the English set).
+  if (
+    l.reconnecting !== en.reconnecting &&
+    (!l.offlineReconnecting || l.offlineReconnecting === en.offlineReconnecting)
+  ) {
+    return l.reconnecting;
+  }
+  return l.offlineReconnecting || en.offlineReconnecting || l.reconnecting;
+}
 
 /**
  * A label set with every optional word filled in: from English, except the
@@ -488,6 +533,13 @@ export interface IMeetingStatusInput {
   connectionPoor?: boolean;
   /** The host is being asked why the call ended (`explainEnding`). */
   explainingEnding?: boolean;
+  /** The browser says it is offline (`navigator.onLine`). */
+  offline?: boolean;
+  /**
+   * A joined call was lost to the network and the room stopped trying to
+   * bring the person back: its Try again says Rejoin.
+   */
+  lostCall?: boolean;
   labels: IMeetingRoomLabels;
 }
 
@@ -535,11 +587,17 @@ export function meetingStatus(input: IMeetingStatusInput): IMeetingStatus {
   const c = input.connection;
   switch (c.status) {
     case 'failed':
+      // The host's refusal is the reason once it is given (for example the
+      // session closed while the room was bringing a lost call back).
+      if (input.refusal) return { text: input.refusal, tone: 'problem' };
       return { text: meetingFailureText(c, l), tone: 'problem' };
     case 'joining':
       return { text: l.joining, tone: 'busy' };
     case 'reconnecting':
-      return { text: l.reconnecting, tone: 'busy' };
+      return {
+        text: input.offline ? offlineReconnecting(l) : l.reconnecting,
+        tone: 'busy',
+      };
     case 'joined': {
       if (input.connectionPoor) {
         return {
@@ -647,7 +705,7 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
   if (c.status === 'failed') {
     const retry: IMeetingAction = {
       kind: 'retry',
-      label: l.tryAgain,
+      label: input.lostCall ? l.rejoin : l.tryAgain,
       disabled: false,
       busy: false,
     };

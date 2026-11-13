@@ -42,12 +42,15 @@ class HostComponent {
   >(undefined);
   readonly events: string[] = [];
   entries = 0;
+  /** When the server minted the entry, when the host knows it. */
+  issuedAt: number | undefined;
   /** A fresh credential per entry, as the server mints them. */
   readonly requestEntry = async (): Promise<IMeetingRoomEntry> => {
     this.entries++;
     return {
       credential: this.entries === 1 ? TOKEN : `${TOKEN}${this.entries}`,
       roomUrl: ROOM,
+      ...(this.issuedAt ? { issuedAt: this.issuedAt } : {}),
     };
   };
 }
@@ -279,6 +282,91 @@ describe('MeetingRoomComponent with DailyRoomAdapter', () => {
     expect(notice()).toBe('The call has ended.');
     expect(buttons()).toEqual(['back:Back to session']);
     expect(host.events).toEqual(['entered', 'exited:ended']);
+  });
+
+  describe('the network goes away mid-call (real device, Wi-Fi off 20 s)', () => {
+    let online = true;
+    beforeEach(() => {
+      online = true;
+      vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online);
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it('Daily gives up ("signaling connection failed", on reconnect): not an ending; offline, it waits, then re-enters with a fresh entry by itself', async () => {
+      await click('entry');
+      const first = daily.call;
+      online = false;
+      window.dispatchEvent(new Event('offline'));
+      first.network('signaling', 'interrupted');
+      await settle();
+      expect(state()).toBe('reconnecting');
+      first.dailyError('connectionLost');
+      await settle();
+      expect(state()).toBe('reconnecting');
+      expect(q('rejoining')?.textContent?.trim()).toBe(
+        "You're offline. Reconnecting…",
+      );
+      expect(daily.liveCalls()).toBe(0);
+      expect(daily.capturing()).toBe(false);
+      expect(host.entries).toBe(1);
+      expect(host.events).toEqual(['entered']);
+      online = true;
+      window.dispatchEvent(new Event('online'));
+      await settle();
+      expect(state()).toBe('joined');
+      expect(host.entries).toBe(2);
+      expect(daily.calls.length).toBe(2);
+      // Never the old credential.
+      expect(daily.call.joinOptions?.token).toBe(`${TOKEN}2`);
+      expect(host.events).toEqual(['entered']);
+      expect(logged.join('\n')).not.toContain(TOKEN);
+    });
+
+    it('Daily refuses its own reconnect with the expired token: a fresh entry, by itself', async () => {
+      await click('entry');
+      daily.call.network('signaling', 'interrupted');
+      daily.call.dailyError('tokenExpired');
+      await settle();
+      expect(state()).toBe('joined');
+      expect(host.entries).toBe(2);
+      expect(daily.call.joinOptions?.token).toBe(`${TOKEN}2`);
+      expect(host.events).toEqual(['entered']);
+    });
+
+    it('a removal while away is still a removal: no rejoin', async () => {
+      await click('entry');
+      daily.call.network('signaling', 'interrupted');
+      daily.call.dailyError('ejected');
+      await settle();
+      expect(state()).toBe('left');
+      expect(host.entries).toBe(1);
+    });
+  });
+
+  it('a ghost left while the page slept goes from the people strip once signalling reconnects', async () => {
+    daily.waiting = [
+      { session_id: 'r1', user_id: 'r1', user_name: 'Maria' },
+      { session_id: 'r2', user_id: 'r2', user_name: 'Daniel' },
+    ];
+    await click('entry');
+    expect(el.querySelectorAll('sneat-meeting-room-people li').length).toBe(3);
+    daily.call.network('signaling', 'interrupted');
+    daily.call.dropRemoteSilently('r2');
+    daily.call.network('signaling', 'connected');
+    await settle();
+    expect(el.querySelectorAll('sneat-meeting-room-people li').length).toBe(2);
+    expect(el.textContent).not.toContain('Daniel');
+  });
+
+  it("logs a refused join with the entry's age and Daily's type, never the token", async () => {
+    const now = Date.now();
+    host.issuedAt = now - 30000;
+    daily.nextJoin = { fatal: 'not-allowed', msg: 'not allowed' };
+    await click('entry');
+    const refused = logged.filter((l) => l.includes('join refused'));
+    expect(refused.length).toBe(1);
+    expect(refused[0]).toMatch(/\[not-allowed\] entry age 3\d\.\d s/);
+    expect(logged.join('\n')).not.toContain(TOKEN);
   });
 
   it('a full room at join: "This call is full." with Try again', async () => {

@@ -151,6 +151,12 @@ export interface IMeetingJoinRequest {
    * log. An adapter must treat it the same way.
    */
   readonly credential: string;
+  /**
+   * When the credential was issued (epoch ms), when the host said
+   * (`IMeetingRoomEntry.issuedAt`). For diagnostics only: an adapter may log
+   * the credential's age with a refused join, never the credential.
+   */
+  readonly credentialIssuedAt?: number;
   /** Where the room is: a URL, or a provider-specific reference. */
   readonly roomUrl?: string;
   readonly roomRef?: string;

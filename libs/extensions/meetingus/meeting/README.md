@@ -56,7 +56,7 @@ providers: [
 ```html
 <sneat-meeting-room
   [labels]="labels"                <!-- a COMPLETE label set: MEETING_ROOM_LABELS_EN, or your own language -->
-  [requestEntry]="requestEntry"    <!-- (signal) => Promise<{ credential, roomUrl?, roomRef? }>; reject with { reason, message?, retryable?, backFirst? } -->
+  [requestEntry]="requestEntry"    <!-- (signal) => Promise<{ credential, roomUrl?, roomRef?, issuedAt? }>; reject with { reason, message?, retryable?, backFirst? } -->
   [presentCount]="count"           <!-- Start only when known to be 0; unknown shows Join and no count -->
   [presentNames]="['Maria', 'Daniel']"
   [opensAt]="opensAt" [recording]="{ state: 'recording' }" testLabel="TEST"
@@ -189,6 +189,58 @@ without it, every normal end the server closes with an eject reads
 "You're no longer in the call.". A full call says "This call is full." with
 Try again.
 
+When the network takes the call: an adapter that fails a joined call as
+`network`, `offline`, or `entry-expired` (Daily refusing its own reconnect
+with the old token) does not end it. The room stays in the call's layout,
+says "You're offline. Reconnecting…" while the browser is offline (also
+during the provider's own reconnecting) and "Connection lost.
+Reconnecting…" otherwise, over the stage, and keeps Mute, Stop video,
+Settings and Exit: what the person sets meanwhile, also while a try waits
+for its entry or is joining, is what the call comes back with (as they had
+it before, by default). Privacy rule, for every entry of a room instance:
+once the person has muted or stopped their video, any later entry
+(automatic rejoin, Try again, Rejoin, Join) starts muted / video off,
+whatever ended the call before (a refusal, the entry flow giving up, an
+expired entry, the limit, their own Exit), until they change it themselves.
+Every control that sets the microphone or camera goes through one recorder
+that each entry reads:
+
+| Control                                                                                         | Recorded as                                            |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| In-call Mute / Unmute                                                                           | the microphone choice                                  |
+| In-call Stop video / Start video                                                                | the camera choice                                      |
+| "Join without camera" (offered after the camera check is denied, finds no camera, or times out) | camera off                                             |
+| A provider's own controls (`drawsOwnControls`)                                                  | a change of its microphone or camera while in the call |
+
+The room has no microphone or camera switch before the first entry: the
+host's `startMicOn` / `startCameraOn` apply until a choice is made. A
+browser that denies the camera or microphone does not record a choice (it
+is not the person's): the next entry asks again, and the browser decides.
+While an entry is on its way, the buttons show what it will start with.
+
+It waits for the browser to be
+online, then enters again through `requestEntry`, exactly as a press would
+(a fresh entry, never the old credential; `entryTimeoutMs`, the silent
+retry of an expired entry and a host's `MeetingEntryFlow` with its
+`checking_devices` waits and limits all apply), one try at a time; while
+online it tries at once, then after 2, 4, 8 and 15 s (±20 %), cut short when
+the browser comes back online. A refusal on the way back (too many devices,
+the session closed, the entry flow giving up) is shown as that refusal and
+ends it; so does a host refusal given meanwhile through `[refusal]` (its
+words are shown, nothing more is asked), Exit (the person's own Exit:
+`exited` `user`) and the room going away. Removals, ends and displacements are never brought back. After
+`rejoinWithinMs` (default `MEETING_REJOIN_WITHIN_MS`, 3 min, wall-clock
+time since the page last saw the call alive, so a closed lid or a frozen
+tab counts, while a hidden tab whose timers Chrome slows to once a minute
+keeps the whole window; a hard bound: a try still asking or joining then is left, and
+its late result dropped; within it the server still decides every entry) it
+shows, at once, the offline ending ("You are
+offline. Reconnect to the internet.", or the network one) with Rejoin and
+Back to session. Nothing is told to the host while it tries: no `failed`,
+no `exited`, and no second `entered` when it gets back in; giving up tells
+`failed` and `exited` (`failed`) once. `[rejoinWithinMs]="0"` keeps the
+old behaviour (the ending at once).
+
 Focus and speech: when the pressed button gives way to the next step, focus
 moves there (the microphone toggle in the call, the notice after a failure,
 the entry button back at the invitation), never away from something the
@@ -208,11 +260,18 @@ Labels: the words added in this version (`checkCamera`, `hidePreview`,
 `poorConnection`, `showEveryone`, `close`, `waitingForCamera`,
 `joinWithoutCamera`, `checkCameraAgain`, `previewTimeout`, the short
 control words, and the endings `callEnded`, `callEndedForYou`,
-`removedFromCall`, `openedElsewhere`, `rejoinHere` and
-`rejoinHereNote`) are optional in
+`removedFromCall`, `openedElsewhere`, `rejoinHere`, `rejoinHereNote` and
+`offlineReconnecting`) are optional in
 `IMeetingRoomLabels`; a set without them gets the English words (the short
-control words fall back to the set's own full words), and `withMeetingLabels`
-warns about them in dev mode.
+control words fall back to the set's own full words, and a non-English set
+without `offlineReconnecting` keeps its own `reconnecting` words), and `withMeetingLabels`
+warns about them in dev mode. German and Russian words for a call coming
+back are shipped as `MEETING_ROOM_RECONNECT_LABELS_DE` and `_RU`
+(`reconnecting` and `offlineReconnecting`):
+
+```ts
+labels = { ...myGermanLabels, ...MEETING_ROOM_RECONNECT_LABELS_DE };
+```
 
 Camera check: "Check camera" shows the adapter's preview as the picture of
 the invitation (full width, 16:9), with "Waiting for the camera…" until it
@@ -235,6 +294,11 @@ in. The room itself has no switches before joining; a host that offers
 "join muted" or "join without camera" binds those two inputs to its own
 controls (in `roomPrejoin`). "Join without camera" turns only the camera
 off, and Mute and Stop video work from the first second of the call.
+
+`IMeetingRoomEntry.issuedAt` (epoch ms, a `Date` or ISO string; optional)
+is when the credential was issued or received; the room passes it to the
+adapter as `credentialIssuedAt`, for diagnostics only (`MeetingEntryFlow`
+sets it to when the admission arrived).
 
 Adapter rules: do not touch `window`, devices or the network before `join`
 (the room creates a factory adapter only in the browser, after its first
@@ -318,6 +382,21 @@ its own), `namesOnTiles` (default `true`), `poorConnectionAfterMs` (default
 only, no query: anything else fails as `provider-unavailable` without
 touching daily-js), `load` (tests).
 
+The people on screen are always Daily's own snapshot (`participants()`),
+never a tally of the join and leave events that reached the page: a tab
+frozen with the laptop lid closed can miss a `participant-left`. The
+adapter redraws from the snapshot on every Daily event, whenever a
+`network-connection` comes back (`connected`), when the page is shown again
+(`visibilitychange`), when the browser is back online, and checks it every
+5 s while in the call, redrawing only when someone
+came or went (an in-memory read; nothing is sent). When Daily's own list and
+its server count (`participantCounts().present`, optional in
+`DailyCallPort`) disagree for 10 s, it logs
+that once per call (`roster`): a person kept in Daily's own snapshot cannot
+be told apart from a real one here, so it is a diagnostic, not a removal.
+A join Daily refuses is logged (`join refused`) with Daily's error type and
+the entry's age (`credentialIssuedAt`, else "unknown"), never the token.
+
 How Daily's outcomes show in the room:
 
 | Daily                                                                        | Room                                                                        |
@@ -331,6 +410,8 @@ How Daily's outcomes show in the room:
 | `meeting-full`                                                               | `room-full`                                                                 |
 | `not-allowed`                                                                | `entry-refused` (retryable)                                                 |
 | `connection-error`, join rejected                                            | `offline` when the browser is offline, else `network`                       |
+| `connection-error` in the call ("signaling connection failed", on reconnect) | `offline` / `network`: the room brings the call back (`rejoinWithinMs`)     |
+| `exp-token` in the call (Daily's reconnect refused with the old token)       | `entry-expired`: the room brings the call back with a fresh entry           |
 | `undefined-mediadevices`, `supportedBrowser().supported === false`           | `provider-unavailable` (not retryable, with `messages.unsupportedBrowser`)  |
 | `end-of-life` (Daily retired this daily-js version: upgrade it)              | `provider-unavailable` (not retryable, the room's own words)                |
 | camera / microphone permission denied                                        | `permission-denied-camera` / `permission-denied-microphone`                 |
@@ -703,6 +784,19 @@ what the room shows:
   session. See its details." when the host has none.
 
 The credential goes straight to the room and is never part of `state()`.
+The entry it returns carries `issuedAt`, when the admission arrived.
+
+When the room brings back a call the network took (`rejoinWithinMs`), each
+try is one `request`: the flow's own waits run inside it (an immediate
+rejoin often gets `checking_devices`, because the departed device slot
+looks connected for up to about 45 s), the room waits for it to finish
+before deciding, and the flow's limits end it as the flow's refusal, never
+as another loop. Two bounds apply: a try that times out (`entryTimeoutMs`,
+the flow's `entryTimeoutMs` of 210 s by default) counts as a passing network
+problem and the room tries again with a fresh flow request, so the room's
+`rejoinWithinMs` (180 s by default) is what ends a recovery stuck in
+`checking_devices`; it then shows the offline or network ending with
+Rejoin, not the flow's own "gave up" words.
 
 `hourCycle` (`'h12' | 'h23'`) on the room, the consent prompt, the agenda
 and the entry flow's `time` is the viewer's own clock, when they chose one

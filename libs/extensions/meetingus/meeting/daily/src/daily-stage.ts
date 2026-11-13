@@ -111,6 +111,11 @@ export class DailyStage {
     });
   }
 
+  /** The session ids drawn now. */
+  drawn(): ReadonlySet<string> {
+    return new Set(this.tiles.keys());
+  }
+
   /** Plays remote voices on this output (where the browser allows). */
   setSink(id: string | undefined): void {
     this.sinkId = id;

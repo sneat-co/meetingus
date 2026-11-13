@@ -54,7 +54,10 @@ export type DailyCallPort = Pick<
   | 'getInputDevices'
   | 'on'
   | 'off'
->;
+> &
+  // Optional: a host's own port (a fake, an older daily-js) may leave it
+  // out; the roster count check then logs nothing.
+  Partial<Pick<DailyCall, 'participantCounts'>>;
 
 /** The part of the daily-js default export this adapter uses. */
 export interface DailyApi {
@@ -112,9 +115,25 @@ interface ISession {
   finish?: Promise<void>;
   /** Bumped per device refresh: only the latest answer is shown. */
   deviceAsk: number;
+  /** When the credential was issued (epoch ms), for a refused join's log. */
+  issuedAt?: number;
+  /** Roster checks in a row where Daily's list and its count disagreed. */
+  ghostChecks: number;
+  ghostLogged: boolean;
 }
 
 const RELEASE_TIMEOUT_MS = 5000;
+
+/**
+ * How often the roster is checked against Daily's own snapshot while in the
+ * call: an event that never reached the page (a tab frozen with the lid
+ * closed) must not leave a person on screen. The check reads an in-memory
+ * object and redraws only when someone came or went.
+ */
+export const DAILY_ROSTER_CHECK_MS = 5000;
+
+/** Checks in a row (10 s) before a list/count disagreement is logged. */
+const GHOST_CHECKS = 2;
 
 /**
  * daily-js allows one call object per page. Every adapter creates its next
@@ -259,7 +278,9 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     s.mode = 'call';
     s.wanted = { video: request.startCameraOn, audio: request.startMicOn };
     s.credential = request.credential;
+    s.issuedAt = request.credentialIssuedAt;
     this.session = s;
+    this.watchRoster(s, request.container.ownerDocument);
     request.container.replaceChildren(s.stage.root);
     const options: DailyCallOptions = {
       url,
@@ -274,6 +295,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     } catch (e) {
       if (!s.closed) {
         this.log('join', e, s);
+        this.logRefusal(s, dailyErrorType(e) ?? 'rejected');
         this.endSession(s, { status: 'failed', ...joinRejectionFailure() });
       }
     }
@@ -532,6 +554,8 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       joinedOnce: false,
       closed: false,
       deviceAsk: 0,
+      ghostChecks: 0,
+      ghostLogged: false,
       stage: new DailyStage(doc, {
         names: this.options.namesOnTiles ?? true,
         onPlayFailed: (kind, e) => this.log(`play ${kind}`, e, s),
@@ -581,6 +605,9 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       if (e.event === 'interrupted') s.down.add(key);
       else if (e.event === 'connected') s.down.delete(key);
       this.syncReconnecting(s);
+      // Back from an interruption: whatever happened meanwhile is in
+      // Daily's snapshot, not in the events that reached us.
+      if (e.event === 'connected') refresh();
     });
     this.on(s, 'network-quality-change', (e) => {
       if (s === this.session) this.onQuality(e.networkState);
@@ -606,6 +633,9 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     });
     this.on(s, 'error', (e) => {
       this.log('error', e, s);
+      if (s.mode === 'call' && !s.joinedOnce) {
+        this.logRefusal(s, e.error?.type);
+      }
       // Daily's message is the one field that tells a displaced device from
       // the other ejects ("Duplicate user_id" vs "Meeting has ended").
       const next = fatalState(
@@ -630,6 +660,89 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
         this.endSession(s, { status: 'left', cause: 'ended' });
       }
     });
+  }
+
+  /**
+   * Keeps the roster true to Daily's snapshot (`participants()`), whatever
+   * events were missed: on the page being shown again, on the browser
+   * coming back online, and every `DAILY_ROSTER_CHECK_MS` while in the call
+   * (plus every reconnect, in `wire`). Stops when the session is released.
+   */
+  private watchRoster(s: ISession, doc: Document): void {
+    const win = doc.defaultView;
+    const now = () => {
+      if (s.joinedOnce) this.refresh(s);
+    };
+    const onVisible = () => {
+      if (doc.visibilityState !== 'hidden') now();
+    };
+    doc.addEventListener('visibilitychange', onVisible);
+    win?.addEventListener('online', now);
+    const timer = setInterval(() => this.checkRoster(s), DAILY_ROSTER_CHECK_MS);
+    s.off.push(() => {
+      clearInterval(timer);
+      doc.removeEventListener('visibilitychange', onVisible);
+      win?.removeEventListener('online', now);
+    });
+  }
+
+  /** The periodic check: redraws only when the snapshot has other people. */
+  private checkRoster(s: ISession): void {
+    if (s.closed || s !== this.session || !s.joinedOnce) return;
+    let all: DailyParticipant[];
+    try {
+      all = Object.values(s.call.participants() ?? {});
+    } catch (e) {
+      this.log('participants', e, s);
+      return;
+    }
+    const ids = new Set(all.map((p) => p.session_id || participantKey(p)));
+    const drawn = s.stage.drawn();
+    if (ids.size !== drawn.size || [...ids].some((id) => !drawn.has(id))) {
+      this.refresh(s);
+    }
+    this.checkCounts(s, all.length);
+  }
+
+  /**
+   * Diagnostics only: Daily's own list against its server count. When they
+   * disagree for `GHOST_CHECKS` checks in a row, log it once per call (a
+   * person kept in Daily's own snapshot cannot be told from a real one here).
+   */
+  private checkCounts(s: ISession, listed: number): void {
+    let present: number | undefined;
+    try {
+      present = s.call.participantCounts?.()?.present;
+    } catch {
+      return;
+    }
+    if (typeof present !== 'number' || present === listed) {
+      s.ghostChecks = 0;
+      return;
+    }
+    if (++s.ghostChecks < GHOST_CHECKS || s.ghostLogged) return;
+    s.ghostLogged = true;
+    this.log('roster', {
+      type: 'mismatch',
+      msg: `participants() lists ${listed}, participantCounts().present is ${present}`,
+    });
+  }
+
+  /**
+   * Diagnostics only: a join Daily refused, with how old the credential was
+   * (when the host said when it was issued) and Daily's error type. Never
+   * the credential.
+   */
+  private logRefusal(s: ISession, type: string | undefined): void {
+    const age =
+      s.issuedAt === undefined
+        ? 'unknown'
+        : `${((Date.now() - s.issuedAt) / 1000).toFixed(1)} s`;
+    this.log(
+      'join refused',
+      { type: type || 'unknown', msg: `entry age ${age}` },
+      s,
+    );
   }
 
   private markJoined(s: ISession): void {
@@ -872,4 +985,12 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       /* a logger must never break the call */
     }
   }
+}
+
+/** Daily's error type on a rejected `join()` (`{error: {type}}` or `{type}`), if any. */
+function dailyErrorType(e: unknown): string | undefined {
+  if (!e || typeof e !== 'object') return undefined;
+  const o = e as { type?: unknown; error?: { type?: unknown } };
+  const t = o.error?.type ?? o.type;
+  return typeof t === 'string' && t ? t : undefined;
 }
