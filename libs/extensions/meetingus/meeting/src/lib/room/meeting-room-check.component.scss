@@ -1,0 +1,228 @@
+:host {
+  --ok: var(--sneat-meeting-room-ok, #5ee3a1);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-self: stretch;
+  width: 100%;
+  max-width: 640px;
+  margin-inline: auto;
+  container: smr-check / inline-size;
+}
+p {
+  margin: 0;
+}
+.invite {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+.title {
+  font-weight: 650;
+  font-size: 1.0625rem;
+}
+.why,
+.fact {
+  text-wrap: balance;
+}
+.why {
+  max-width: 34em;
+  opacity: 0.9;
+}
+.fact,
+.sub {
+  font-size: 0.875rem;
+  opacity: 0.72;
+}
+.toggle,
+.sound {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--smr-line);
+  border-radius: var(--smr-radius, 12px);
+  background: var(--smr-surface);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.toggle:focus-visible,
+.sound:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+.sound:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+.toggle {
+  justify-self: center;
+  align-self: center;
+  margin-top: 6px;
+}
+.rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: start;
+}
+li {
+  display: grid;
+  grid-template:
+    'icon what ctl' auto
+    '. pick pick' auto
+    '. meter meter' auto
+    '. sub sub' auto / 24px 1fr auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--smr-line);
+}
+.pick,
+.sub {
+  margin-top: 8px;
+}
+@container smr-check (min-width: 500px) {
+  li {
+    grid-template:
+      'icon what pick ctl' auto
+      '. meter meter meter' auto
+      '. sub sub sub' auto / 24px 8.5rem 1fr 9.5rem;
+  }
+  .pick {
+    margin-top: 0;
+  }
+  .what {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+.icon {
+  grid-area: icon;
+}
+.what {
+  grid-area: what;
+}
+.switch,
+.sound {
+  grid-area: ctl;
+  justify-self: end;
+}
+.pick {
+  grid-area: pick;
+}
+.meter {
+  grid-area: meter;
+}
+.sub {
+  grid-area: sub;
+}
+.icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.name {
+  font-weight: 600;
+}
+.state {
+  font-size: 0.875rem;
+  opacity: 0.75;
+  transition: color 0.3s;
+}
+.state[data-ok] {
+  color: var(--ok);
+  opacity: 1;
+}
+.meter {
+  height: 8px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.16);
+}
+.fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--smr-accent, #8ab4f8), var(--ok));
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 90ms linear;
+}
+.sound {
+  min-height: 40px;
+  padding: 0 14px;
+}
+.pick {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  text-align: start;
+  --smr-panel: rgb(255 255 255 / 0.06);
+}
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fill,
+  .state {
+    transition: none;
+  }
+}
+.foot .toggle {
+  margin: 0 0 0 auto;
+}
+/* A short window (a laptop with a toolbar, a phone on its side): the
+   invitation keeps to its title, its why and its button. */
+@media (max-height: 520px) {
+  .fact {
+    display: none;
+  }
+  .invite .toggle {
+    margin: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rows > li,
+  .foot {
+    animation: rise 0.36s cubic-bezier(0.2, 0.7, 0.3, 1) backwards;
+  }
+  li:nth-child(2) {
+    animation-delay: 50ms;
+  }
+  li:nth-child(3) {
+    animation-delay: 100ms;
+  }
+  .foot {
+    animation-delay: 150ms;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.pick ::ng-deep select {
+  min-height: 40px;
+}

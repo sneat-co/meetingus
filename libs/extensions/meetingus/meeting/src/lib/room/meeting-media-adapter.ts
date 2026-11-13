@@ -172,6 +172,15 @@ export interface IMeetingJoinRequest {
   readonly container: HTMLElement;
 }
 
+/**
+ * What a `preview` is asked to start. `microphone`: the room's setup check
+ * ("Check camera and mic") also wants the microphone, to show its level
+ * (`micLevel`). Nothing is sent: a preview never joins the call.
+ */
+export interface IMeetingPreviewOptions {
+  readonly microphone?: boolean;
+}
+
 /** How well the call is carried right now; only `poor` is ever shown. */
 export type MeetingConnectionQuality = 'good' | 'poor';
 
@@ -191,6 +200,13 @@ export interface MeetingMediaAdapter {
    * surface then says "Your connection is unstable" in the status line.
    */
   readonly connectionQuality?: Signal<MeetingConnectionQuality | undefined>;
+  /**
+   * Optional: how loud the person's own microphone is, 0 (silence) to 1,
+   * while a preview started with `{ microphone: true }` runs (the setup
+   * check's level bar). `undefined` when nothing is measured. Report it a
+   * few times a second (Daily: its local audio level observer).
+   */
+  readonly micLevel?: Signal<number | undefined>;
 
   /** Resolves once the attempt has started; progress and failure arrive in `connection`. */
   join(request: IMeetingJoinRequest): Promise<void>;
@@ -223,8 +239,17 @@ export interface MeetingMediaAdapter {
    * failed or cancelled, the room going away, a call with the camera off)
    * means let go now. A `preview` that never settles is fine: the room shows
    * "Waiting for the camera…" and aborts it on timeout.
+   *
+   * `options.microphone` (the setup check): start the microphone too, only
+   * to measure it for `micLevel`, and let it go with the camera. A preview
+   * kept for `'join'` hands the microphone to the call as `startMicOn`
+   * says. An adapter without `micLevel` may ignore the option.
    */
-  preview?(container: HTMLElement, signal: AbortSignal): Promise<void>;
+  preview?(
+    container: HTMLElement,
+    signal: AbortSignal,
+    options?: IMeetingPreviewOptions,
+  ): Promise<void>;
 }
 
 /**
