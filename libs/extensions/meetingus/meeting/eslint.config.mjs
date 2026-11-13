@@ -11,6 +11,9 @@ export default [
       '@nx/dependency-checks': [
         'error',
         {
+          // The compiled output imports tslib helpers (importHelpers), which
+          // the source never imports.
+          ignoredDependencies: ['tslib'],
           ignoredFiles: [
             '{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}',
             '{projectRoot}/vite.config.{js,cjs,mjs,ts,cts,mts}',
