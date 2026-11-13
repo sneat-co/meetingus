@@ -1,0 +1,49 @@
+/* The room's viewport rules, apart from its main stylesheet so each keeps
+   under the apps' component style budget. */
+
+/* Browsers without dynamic viewport units (Safari before 15.4): the large
+   viewport, so the cap stays a length. */
+@supports not (height: 100dvh) {
+  :host {
+    --smr-vh: calc(
+      100vh - var(--smr-viewport-offset, var(--smr-auto-offset, 0px))
+    );
+  }
+}
+
+/* fillScreen, on phones (the room under 600 px wide) and on any short
+   screen (a phone in landscape): the call takes the whole screen below the
+   room (less 16 px, or the home indicator's inset when that is more, and
+   what side content peeks); the video takes what the rows below leave, so
+   the controls sit in the lower part, where a thumb reaches. Not while the
+   consent prompt is open under the controls. */
+@mixin fill {
+  :host([data-fill][data-view='call']) .main {
+    min-height: calc(
+      var(--smr-vh) - max(16px, env(safe-area-inset-bottom, 0px)) - var(
+          --smr-peek,
+          0px
+        )
+    );
+    > .stage {
+      flex: 1 1 0;
+      height: auto;
+      min-height: 96px;
+    }
+  }
+  :host([data-fill][data-view='call'])
+    ::ng-deep
+    .main:has(> .consent > :is([data-shows='prompt'], [data-shows='problem'])) {
+    min-height: 0;
+    > .stage {
+      flex: none;
+      height: var(--smr-stage-h);
+    }
+  }
+}
+@container sneat-meeting-room (max-width: 600px) {
+  @include fill;
+}
+@media (max-height: 500px) {
+  @include fill;
+}

@@ -47,7 +47,11 @@ const reducedMotion = () =>
             [title]="tile.name"
             (click)="pin.emit(tile.alias)"
           >
-            <span class="initials" aria-hidden="true">{{ tile.initials }}</span>
+            @if (tile.initials) {
+              <span class="initials" aria-hidden="true">{{
+                tile.initials
+              }}</span>
+            }
             <span class="name">{{ tile.name }}</span>
             @if (!tile.audioOn) {
               <svg class="icon flag" aria-hidden="true" focusable="false">

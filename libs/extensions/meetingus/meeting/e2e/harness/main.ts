@@ -6,9 +6,15 @@
 // the call: a turn, or the backend's agenda-items golden with a running topic
 // seen by the master) present=<n> pnames=<a,b> toolbar=1 dark=1
 // notice=<the consent client's notice, e.g. changed or retrying>.
+// cs=none: no consent question (the plain room, for the room-state shots).
+// walk=<steps>: a scripted walk for a manual look (see walk.ts).
+// fill=1: the host gives the room the whole screen (fillScreen).
+// col=<px>: the room in a column that wide, beside a sidebar (a desktop
+// layout where the room is narrow but the window is not).
 import '../../styles/meeting-room-theme.css';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
+import { walk } from './walk';
 import {
   IMeetingAgendaView,
   IMeetingConsentState,
@@ -260,8 +266,13 @@ const agenda =
         Morning builders · Daily stand-up
       </header>
     }
-    <div style="padding:16px">
+    <div
+      style="padding:16px"
+      [style.width.px]="col"
+      [style.box-sizing]="col ? 'border-box' : null"
+    >
       <sneat-meeting-room
+        [fillScreen]="fill"
         [requestEntry]="entry"
         [presentCount]="present"
         [presentNames]="names"
@@ -273,18 +284,20 @@ const agenda =
         (recordingPressed)="changing.set(true)"
         (entered)="inCall.set(true)"
       >
-        <sneat-meeting-consent
-          roomConsent
-          [state]="consent"
-          [labels]="consentLabels"
-          [inCall]="inCall()"
-          [(changing)]="changing"
-          [(deferred)]="deferred"
-          timeZone="Europe/Dublin"
-          [locale]="locale"
-          [notice]="notice"
-        />
-        @if (consent.mine !== 'needed') {
+        @if (consent) {
+          <sneat-meeting-consent
+            roomConsent
+            [state]="consent"
+            [labels]="consentLabels"
+            [inCall]="inCall()"
+            [(changing)]="changing"
+            [(deferred)]="deferred"
+            timeZone="Europe/Dublin"
+            [locale]="locale"
+            [notice]="notice"
+          />
+        }
+        @if (consent && consent.mine !== 'needed') {
           <sneat-meeting-recording-status
             [state]="consent"
             [labels]="consentLabels"
@@ -307,6 +320,8 @@ const agenda =
 })
 class HarnessRoomComponent {
   protected readonly toolbar = q.get('toolbar') === '1';
+  protected readonly fill = q.get('fill') === '1';
+  protected readonly col = q.has('col') ? Number(q.get('col')) : null;
   protected readonly present = q.has('present')
     ? Number(q.get('present'))
     : undefined;
@@ -315,7 +330,8 @@ class HarnessRoomComponent {
     ...MEETING_ROOM_LABELS_EN,
     ...ROOM[LANG],
   };
-  protected readonly consent = CONSENT[q.get('cs') ?? 'series'];
+  protected readonly consent: IMeetingConsentState | undefined =
+    CONSENT[q.get('cs') ?? 'series'];
   protected readonly consentLabels = CL;
   protected readonly notice = (q.get('notice') ?? undefined) as
     MeetingConsentNotice | undefined;
@@ -330,12 +346,13 @@ class HarnessRoomComponent {
   protected readonly changing = signal(q.get('cs') === 'change');
   protected readonly deferred = signal(false);
   protected readonly recording = () =>
-    meetingConsentRecording(this.consent, CL);
+    this.consent ? meetingConsentRecording(this.consent, CL) : undefined;
   protected readonly action = () =>
-    this.consent.mine && this.consent.mine !== 'needed' ? CL.changeAnswer : '';
+    this.consent?.mine && this.consent.mine !== 'needed' ? CL.changeAnswer : '';
   protected readonly entry = () => Promise.resolve({ credential: 'harness' });
 }
 
 bootstrapApplication(HarnessRoomComponent).catch((e: unknown) =>
   console.error(e),
 );
+void walk(q.get('walk'));
