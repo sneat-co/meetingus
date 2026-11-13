@@ -108,14 +108,23 @@ const STATES: readonly [string, string, Step, Shows][] = [
     join(),
     'prompt',
   ],
-  // A withdrawal being retried while the call records, no prompt open: the
-  // notice alone ("Recording stops as soon as this is saved").
+  // A withdrawal being retried, no prompt open: the notice alone
+  // ("Recording stops as soon as this is saved").
   [
     'withdrawal-retrying',
-    'present=3&cs=recording&ag=turn&notice=retrying',
+    'present=3&cs=recording&ag=turn&notice=retrying_withdrawal',
     join(),
     'notice',
   ],
+  // A yes in force beside a request that cannot be shown: taken back.
+  [
+    'yes-unverified-change',
+    'present=3&cs=yesunverified&ag=turn',
+    then(join(), 'consent-change'),
+    'prompt',
+  ],
+  // Joined while recording: asked, the pill on.
+  ['asked-while-recording', 'present=3&cs=askedrec&ag=turn', join(), 'prompt'],
   // A "no" being retried before anything records: "Recording stays off".
   ['no-retrying', 'present=3&cs=no&ag=turn&notice=retrying', join(), 'notice'],
 ];
@@ -480,7 +489,13 @@ for (const run of RUNS) {
 for (const [name, query, words] of [
   [
     'withdrawal-retrying',
-    'present=3&cs=recording&ag=turn&notice=retrying',
+    'present=3&cs=recording&ag=turn&notice=retrying_withdrawal',
+    'Not saved yet — retrying. Recording stops as soon as this is saved.',
+  ],
+  // A withdrawal never says "stays off", even when nothing records yet.
+  [
+    'withdrawal-retrying-off',
+    'present=3&cs=no&ag=turn&notice=retrying_withdrawal',
     'Not saved yet — retrying. Recording stops as soon as this is saved.',
   ],
   [

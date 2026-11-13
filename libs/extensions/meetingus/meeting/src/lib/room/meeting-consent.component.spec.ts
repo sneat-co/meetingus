@@ -702,14 +702,52 @@ describe('MeetingConsentComponent', () => {
       );
     });
 
-    it('pending: no choice can be pressed, the way out neither', async () => {
+    it('pending: no answer can be pressed, but the way out stays (m5)', async () => {
       host.pending.set(true);
       await render();
       expect(choices().length).toBe(4);
-      expect(choices().every((b) => b.disabled)).toBe(true);
+      expect(
+        choices()
+          .filter((b) => !b.classList.contains('quiet'))
+          .every((b) => b.disabled),
+      ).toBe(true);
+      expect(must('consent-later').hasAttribute('disabled')).toBe(false);
       host.pending.set(false);
       await render();
       expect(choices().some((b) => b.disabled)).toBe(false);
+    });
+
+    it('pending: withdrawing from every call can replace a "no" to one call (m5)', async () => {
+      await set({ mine: 'series', recording: 'recording' });
+      host.changing.set(true);
+      host.pending.set(true);
+      await render();
+      expect(must('consent-withdraw-series').hasAttribute('disabled')).toBe(
+        false,
+      );
+      expect(must('consent-withdraw-call').hasAttribute('disabled')).toBe(true);
+      expect(must('consent-keep').hasAttribute('disabled')).toBe(false);
+    });
+
+    it('a yes in force with a request that cannot be shown can still be taken back (M3)', async () => {
+      await set({
+        mine: 'series',
+        recording: 'recording',
+        request: { ...consentRequest('series'), unverified: true },
+      });
+      // "Change my answer" is there.
+      must('consent-change').click();
+      await render();
+      expect(host.changing()).toBe(true);
+      expect(choices().map((b) => b.dataset['testid'])).toEqual([
+        'consent-withdraw-call',
+        'consent-withdraw-series',
+        'consent-keep',
+      ]);
+      must('consent-withdraw-series').click();
+      await render();
+      expect(host.withdrawals.length).toBe(1);
+      expect(host.withdrawals[0].scope).toEqual({ kind: 'series' });
     });
 
     it('a new notice gives the buttons back after a press', async () => {

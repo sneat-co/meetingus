@@ -443,16 +443,13 @@ describe('what each answer and state says', () => {
       'You took back your agreement to recording.',
     );
     expect(said('needed')).toBe('');
-    // A wording this app cannot show says no answer either.
-    expect(
-      consentMineText(
-        state({
-          mine: 'series',
-          request: consentRequest('series', consentDisclosure('de')),
-        }),
-        L,
-      ),
-    ).toBe('');
+    // A wording this app cannot show: a yes in force still reads (it can be
+    // taken back); a no says nothing.
+    const de = consentRequest('series', consentDisclosure('de'));
+    expect(consentMineText(state({ mine: 'series', request: de }), L)).toBe(
+      'You agreed to the recording of all calls.',
+    );
+    expect(consentMineText(state({ mine: 'no', request: de }), L)).toBe('');
   });
 
   it('refused and unanswered are one neutral state, with no count or name, in every language', () => {
@@ -563,8 +560,9 @@ describe('what the server says that the view model mirrors', () => {
       expect(meetingConsentRecording(state({ request: r }), set)?.spoken).toBe(
         set.requestUnavailable,
       );
+      expect(consentMineText(state({ request: r, mine: 'no' }), set)).toBe('');
       expect(consentMineText(state({ request: r, mine: 'series' }), set)).toBe(
-        '',
+        set.yourAnswerSeries,
       );
     }
   });
@@ -637,5 +635,116 @@ describe('a "no" or a withdrawal still being retried', () => {
     expect(consentNoticeText('not_saved', L, 'recording')).toBe(
       L.noticeNotSaved,
     );
+  });
+});
+
+// Review of #3569.
+describe('fails closed', () => {
+  it('M1: a recording value it does not know keeps the pill and offers no Start', () => {
+    const s = state({
+      mine: 'series',
+      recording: 'paused' as MeetingConsentRecordingState,
+      canControlRecording: true,
+    });
+    expect(meetingConsentRecording(s, L)?.state).toBe('stopping');
+    expect(consentControl(s)).toBe('stopping');
+    expect(consentStatusText(s, L)).toBe(L.stopping);
+  });
+
+  it('M2: the withdrawal notice says recording stops whatever the state says', () => {
+    for (const [, set] of SETS) {
+      for (const r of ['off', 'waiting', undefined] as const) {
+        expect(consentNoticeText('retrying_withdrawal', set, r)).toBe(
+          set.noticeRetryingWithdrawal,
+        );
+      }
+    }
+  });
+
+  it('M3: a yes in force with a request that cannot be shown still reads as an answer that can change', () => {
+    for (const r of [
+      { ...series, unverified: true },
+      { ...series, disclosure: { ...series.disclosure, facts: {} } },
+      {
+        ...series,
+        disclosure: { ...series.disclosure, wordingId: 'another-wording' },
+      },
+    ] as IMeetingConsentRequest[]) {
+      expect(consentProblem(r, L)).toBeDefined();
+      const s = state({ mine: 'series', request: r, recording: 'recording' });
+      expect(consentMineText(s, L)).toBe(L.yourAnswerSeries);
+      const p = consentPrompt(
+        { ...s, request: { ...r, withdrawOnly: true } },
+        true,
+        L,
+        consentText(r),
+      );
+      expect(p?.choices.map((c) => c.id)).toEqual([
+        'withdraw-call',
+        'withdraw-series',
+      ]);
+    }
+    // No yes in force: nothing to take back, the problem line stays.
+    const no = state({
+      mine: 'no-series',
+      request: { ...series, unverified: true },
+    });
+    expect(consentMineText(no, L)).toBe('');
+  });
+
+  it('m2: the German limit says the most there can be, and withdrawing a call says stop', () => {
+    expect(MEETING_CONSENT_LABELS_DE.askLimit).not.toContain('die meisten');
+    expect(MEETING_CONSENT_LABELS_DE.withdrawCall).toMatch(/nicht mehr/);
+    expect(MEETING_CONSENT_LABELS_RU.withdrawCall).toMatch(/больше не/);
+  });
+
+  it('m3: a viewer who has not agreed never reads "Everyone here agreed"', () => {
+    for (const [, set] of SETS) {
+      for (const mine of [
+        'needed',
+        'no-series',
+        'no-call',
+        'withdrawn',
+        'series-except-call',
+        undefined,
+      ] as const) {
+        const s = state({ mine, recording: 'recording' });
+        expect(consentStatusText(s, set)).toBe(set.recordingNeutral);
+      }
+      for (const mine of ['series', 'call'] as const) {
+        expect(
+          consentStatusText(state({ mine, recording: 'recording' }), set),
+        ).toBe(set.recording);
+      }
+    }
+  });
+
+  it('m3: joining mid-recording, the screen reader hears that recording is on, then the request', () => {
+    const s = state({
+      mine: 'needed',
+      request: series,
+      recording: 'recording',
+    });
+    const said = meetingConsentRecording(s, L)?.spoken ?? '';
+    expect(said.startsWith(L.recordingNeutral)).toBe(true);
+    expect(said).toContain(
+      L.promptAnnouncement(L.seriesTitle(consentText(series))),
+    );
+    // Not capturing: the request alone, as before.
+    const waiting = state({
+      mine: 'needed',
+      request: series,
+      recording: 'waiting',
+    });
+    expect(meetingConsentRecording(waiting, L)?.spoken).toBe(
+      L.promptAnnouncement(L.seriesTitle(consentText(series))),
+    );
+  });
+
+  it('m4: an ask that is not allowed has its own words, without "try again"', () => {
+    for (const [, set] of SETS) {
+      expect(consentNoticeText('ask_not_allowed', set)).toBe(set.askNotAllowed);
+    }
+    expect(L.askNotAllowed).not.toMatch(/try again/i);
   });
 });

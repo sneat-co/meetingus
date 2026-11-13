@@ -10,6 +10,7 @@ import {
   MEETING_CONSENT_LABEL_SETS,
   MeetingConsentMine,
   MeetingConsentNotice,
+  consentRecordingState,
   consentLabelsFor,
 } from './meeting-consent';
 import {
@@ -138,6 +139,14 @@ const REDUCTIONS: readonly MeetingConsentWireChoice[] = [
   'withdraw_call',
 ];
 
+/** How much a reduction covers: one call (1) or every call (2). */
+const reach = (c: MeetingConsentWireChoice): number =>
+  c === 'no_series' || c === 'withdraw_series' ? 2 : 1;
+
+/** The notice while a reduction retries: a withdrawal always says recording stops once saved. */
+const retryNotice = (b: IMeetingConsentAnswerRequest): MeetingConsentNotice =>
+  b.choice.startsWith('withdraw_') ? 'retrying_withdrawal' : 'retrying';
+
 /** The view's `mine` values in which a reduction is already in force. */
 const IN_FORCE: Record<string, readonly MeetingConsentWireMine[]> = {
   no_series: ['no_series', 'withdrawn'],
@@ -195,6 +204,12 @@ export interface IMeetingConsentClientOptions {
   idleIntervalMs?: number;
   /** The longest wait after failed reads (default 60 s). */
   maxBackoffMs?: number;
+  /**
+   * After this many failed reads in a row (default 2) the last state stays
+   * on screen with `recording: 'unknown'`: the pill stays, no Start, the
+   * answer and its withdrawal stay. A read that succeeds puts it back.
+   */
+  unknownAfterFailures?: number;
   /** The longest wait between retries of a "no" or a withdrawal (default 30 s). */
   maxRetryMs?: number;
   /** Reads stop while hidden and resume at once on return. Default: the document's; `null`: always visible. */
@@ -436,6 +451,8 @@ export class MeetingConsentClient {
   private adopted = 0;
   private mapped = 0;
   private failures = 0;
+  /** The state on screen is the last one with `recording: 'unknown'` (failed reads, or no view). */
+  private stale = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readCtl: AbortController | undefined;
   private pressCtl: AbortController | undefined;
@@ -497,9 +514,21 @@ export class MeetingConsentClient {
     e: IMeetingConsentAnswer | IMeetingConsentWithdrawal,
   ): Promise<MeetingConsentClientOutcome> {
     if (this.destroyed) return 'aborted';
-    if (this.pendingSig()) return 'busy';
-    const view = this.viewSig();
     const choice = meetingConsentWireChoice(e);
+    if (this.pendingSig()) {
+      // Only a reduction that covers more replaces one still retrying
+      // (a "no" to this call, then a withdrawal from every call).
+      const r = this.reduction;
+      if (
+        !r ||
+        !REDUCTIONS.includes(choice) ||
+        reach(choice) <= reach(r.body.choice)
+      ) {
+        return 'busy';
+      }
+      this.pressCtl?.abort();
+    }
+    const view = this.viewSig();
     const yes = choice.startsWith('yes_');
     const shown = this.stateSig()?.request;
     if (yes) {
@@ -533,11 +562,7 @@ export class MeetingConsentClient {
     try {
       return yes ? await this.sendYes(body, ctl) : await this.sendNo(body, ctl);
     } finally {
-      if (this.pressCtl === ctl) this.pressCtl = undefined;
-      if (!this.destroyed) {
-        this.pendingSig.set(false);
-        this.schedule(this.cadence());
-      }
+      this.release(ctl);
     }
   }
 
@@ -574,7 +599,9 @@ export class MeetingConsentClient {
               ? 'ask_open'
               : res.reason === 'request_limit'
                 ? 'ask_limit'
-                : 'ask_not_sent',
+                : res.reason === 'not_allowed'
+                  ? 'ask_not_allowed'
+                  : 'ask_not_sent',
           );
           return 'refused';
         } catch (e) {
@@ -622,17 +649,23 @@ export class MeetingConsentClient {
     body: IMeetingConsentAnswerRequest,
   ): Promise<MeetingConsentClientOutcome> {
     this.pendingSig.set(true);
-    this.noticeSig.set('retrying');
+    this.noticeSig.set(retryNotice(body));
     const ctl = new AbortController();
     this.pressCtl = ctl;
     try {
       return await this.sendNo(body, ctl, true);
     } finally {
-      if (this.pressCtl === ctl) this.pressCtl = undefined;
-      if (!this.destroyed) {
-        this.pendingSig.set(false);
-        this.schedule(this.cadence());
-      }
+      this.release(ctl);
+    }
+  }
+
+  /** A press is over; a press that replaced it keeps `pending`. */
+  private release(ctl: AbortController): void {
+    if (this.pressCtl !== ctl) return;
+    this.pressCtl = undefined;
+    if (!this.destroyed) {
+      this.pendingSig.set(false);
+      this.schedule(this.cadence());
     }
   }
 
@@ -754,15 +787,18 @@ export class MeetingConsentClient {
     if (!resumed) this.savePending(body);
     let inForce = false;
     const wait = new AbortController();
-    this.reduction = {
+    const reduction = {
       body,
       stop: () => {
         inForce = true;
         wait.abort();
       },
     };
+    this.reduction = reduction;
     this.beaconSent = false;
     const done = (outcome: MeetingConsentClientOutcome) => {
+      // A stronger reduction that replaced this one is not ours to clear.
+      if (this.reduction !== reduction) return outcome;
       this.reduction = undefined;
       if (outcome !== 'aborted') this.clearPending();
       return outcome;
@@ -793,7 +829,7 @@ export class MeetingConsentClient {
           return done('failed');
         }
         // Not stored (or not known to be): the room may record otherwise.
-        this.noticeSig.set('retrying');
+        this.noticeSig.set(retryNotice(body));
         // Reads go on meanwhile (the recording line stays current).
         this.schedule(this.cadence());
         try {
@@ -910,6 +946,9 @@ export class MeetingConsentClient {
       if (this.destroyed || ctl.signal.aborted) return;
       this.failures++;
       this.errorSig.set(transportError(e));
+      if (this.failures >= (this.o.unknownAfterFailures ?? 2)) {
+        this.unknown();
+      }
       this.readCtl = undefined;
       this.schedule(this.backoff(e));
     } finally {
@@ -930,6 +969,11 @@ export class MeetingConsentClient {
       if (seq > this.adopted) {
         this.adopted = seq;
         this.errorSig.set(undefined);
+        const v = this.viewSig();
+        if (this.stale && v) {
+          this.stale = false;
+          await this.map(v);
+        }
       }
       return false;
     }
@@ -948,7 +992,11 @@ export class MeetingConsentClient {
         }
       }
       const cur = this.viewSig();
-      if (cur && body.etag && cur.etag === body.etag) return false;
+      const wasStale = this.stale;
+      this.stale = false;
+      if (!wasStale && cur && body.etag && cur.etag === body.etag) {
+        return false;
+      }
       this.viewSig.set(body);
       const r = this.reduction;
       if (r && this.inForce(r.body)) r.stop();
@@ -957,10 +1005,31 @@ export class MeetingConsentClient {
     }
     if (seq <= this.adopted || !isMeetingConsentReasonView(body)) return false;
     this.adopted = seq;
-    this.viewSig.set(undefined);
-    this.stateSig.set(undefined);
     this.errorSig.set({ reason: body.reason });
+    if (body.reason === 'consent_unavailable' && this.stateSig()) {
+      // The disclosure source is down mid-call: the server still takes a
+      // withdrawal, and capture may be on. Keep the answer, fail closed.
+      this.unknown();
+    } else {
+      // A stranger (not_found): nothing of theirs to show.
+      this.viewSig.set(undefined);
+      this.stateSig.set(undefined);
+      this.stale = false;
+    }
     return false;
+  }
+
+  /**
+   * Fails closed: the last state stays (the answer, its withdrawal) with
+   * `recording: 'unknown'`: the pill stays and nobody is offered Start.
+   */
+  private unknown(): void {
+    const s = this.stateSig();
+    if (!s) return;
+    this.stale = true;
+    this.mapped++;
+    if (s.recording !== 'unknown')
+      this.stateSig.set({ ...s, recording: 'unknown' });
   }
 
   /** The view as the component's state; only the newest mapping lands. */
@@ -975,7 +1044,8 @@ export class MeetingConsentClient {
   private async toState(v: IMeetingConsentView): Promise<IMeetingConsentState> {
     const mine = MINE[v.mine];
     const base: IMeetingConsentState = {
-      recording: v.recording,
+      // Fails closed: a value this app does not know, or none, is `unknown`.
+      recording: consentRecordingState(v.recording),
       canControlRecording: v.canControlRecording,
     };
     if (!mine) return base;

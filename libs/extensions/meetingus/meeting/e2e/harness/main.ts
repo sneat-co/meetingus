@@ -171,6 +171,16 @@ const CONSENT: Record<string, IMeetingConsentState> = {
     mine: 'needed',
     recording: 'waiting',
   },
+  // A yes in force beside a request that cannot be shown: still withdrawable.
+  yesunverified: {
+    request: { ...series, unverified: true },
+    mine: 'series',
+    recording: 'recording',
+  },
+  // Joined while the others record: asked, told recording is on.
+  askedrec: { request: series, mine: 'needed', recording: 'recording' },
+  // The server did not answer (or sent a value this app does not know).
+  unknown: { request: series, mine: 'series', recording: 'unknown' },
 };
 
 const fake = new FakeMeetingMediaAdapter();
