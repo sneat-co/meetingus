@@ -1,3 +1,4 @@
+import { initialsOf, ownInitials } from './meeting-initials';
 import {
   IMeetingFailure,
   IMeetingMediaParticipant,
@@ -887,28 +888,4 @@ export function meetingPeople(input: {
       }),
     };
   });
-}
-
-/**
- * Initials of your own name: none when the host had no name for you (empty,
- * or only the room's word for you, such as "You", which is no initial).
- */
-function ownInitials(name: string, selfLabel: string | undefined): string {
-  const n = name.trim();
-  if (!n || isSelfLabel(n, selfLabel)) return '';
-  return initialsOf(n);
-}
-
-/** `name` is only the room's word for you ("You", "you"), not a name. */
-function isSelfLabel(name: string, selfLabel: string | undefined): boolean {
-  const l = selfLabel?.trim();
-  return !!l && name.trim().toLocaleLowerCase() === l.toLocaleLowerCase();
-}
-
-function initialsOf(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return '?';
-  const first = Array.from(words[0])[0];
-  const last = words.length > 1 ? Array.from(words[words.length - 1])[0] : '';
-  return (first + last).toUpperCase();
 }

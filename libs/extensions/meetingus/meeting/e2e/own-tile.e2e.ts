@@ -58,7 +58,7 @@ test('own tile: only the camera picture is mirrored, never the initials or the n
   await join(page, '?me=Sam%20Hughes');
   expect(await mine(page)).toEqual({
     initials: 'SH',
-    name: 'Sam Hughes',
+    name: 'Sam Hughes (You)',
     videoShown: true,
     videoMirrored: true,
     initialsMirrored: false,
@@ -78,12 +78,16 @@ test('own tile: only the camera picture is mirrored, never the initials or the n
 test('own tile: the people strip shows the same initials as the stage when your name is known, and none when it is not', async ({
   page,
 }) => {
-  await join(page, '?me=Sam%20Hughes');
-  expect(await chip(page)).toEqual({ initials: 'SH', name: 'You' });
-  expect((await mine(page)).initials).toBe('SH');
+  // "Mary Ann Smith": one rule on both, first and last word.
+  await join(page, '?me=Mary%20Ann%20Smith');
+  expect(await chip(page)).toEqual({ initials: 'MS', name: 'You' });
+  expect(await mine(page)).toMatchObject({
+    initials: 'MS',
+    name: 'Mary Ann Smith (You)',
+  });
   // The host's only name for you is "You": no initials on either.
   await join(page, '');
   expect(await chip(page)).toEqual({ initials: null, name: 'You' });
-  expect((await mine(page)).initials).toBe('');
+  expect(await mine(page)).toMatchObject({ initials: '', name: 'You' });
   if (SHOTS) await page.screenshot({ path: `${SHOTS}-no-name.png` });
 });

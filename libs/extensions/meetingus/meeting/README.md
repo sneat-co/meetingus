@@ -102,12 +102,22 @@ ancestor when the host knows what is above it (an Ionic toolbar, a session
 header); left unset, the room measures its own distance from the top of the
 page at the first render, when the call starts, and whenever the window, the
 visual viewport or anything from the room up to its scrolling container
-changes size (a header above it that loads later). On phones (the room under
-600 px wide) the call takes the whole screen below that offset, less a 16 px
-gap (`--smr-gap`) at the bottom: the video grows into what the status line,
-the controls and the people leave, so the controls sit in the lower third
-where a thumb reaches (while the consent prompt is open, or side content
-peeks below, the video stays short as before). On wide screens the stage
+changes size (a header above it that loads later).
+
+Full screen on phones is the host's choice: a host that gives the room the
+whole screen (a session page) sets `fillScreen`
+(`<sneat-meeting-room fillScreen …>`, or `[fillScreen]="true"`). Then, when
+the room is under 600 px wide or the screen is under 500 px tall (a phone in
+landscape), the call takes the whole screen below that offset, less 16 px at
+the bottom or the home indicator's safe-area inset when that is more (set
+`viewport-fit=cover` in the page's viewport meta for the inset to be known):
+the video takes what the status line, the controls and the people leave
+(never under 96 px), so the controls sit in the lower part, where a thumb
+reaches. While the consent prompt is open under the controls, or side
+content peeks below, the video stays short. Without `fillScreen` (the
+default) a room in a sidebar, a modal or a card keeps a bounded stage, 135 %
+of its column's width at most, whatever the window's height. Browsers without
+`dvh` (Safari before 15.4) use `vh`. On wide screens the stage
 is never wider than 16:9 of that height and is centred, and the status line,
 the controls and the people line up with its edges. The status line keeps its
 place while joining, so the controls do not move when the call connects.
@@ -311,9 +321,14 @@ render); `join` after `destroy` rejects; `failed` means media has been
 released; draw one root element with class `sneat-meeting-media-root` that
 fills the container. `selfLabel` in the join request is the room's word for
 the person's own tile (`labels.you`): an adapter that draws names never makes
-initials of it (a host whose only name for you is "You" gives your tile no
-initials, not a "Y"; the room's people strip does the same and takes your
-initials from your real name when the host gives one). `drawsParticipantNames` hides the people strip
+initials of it, nor of the English "You" a host may still hard-code (`isSelfLabel`), so a
+host whose only name for you is "You" gives your tile no initials, not a
+"Y". Your tile's caption still says it is you: "Sam Hughes (You)", or just
+"You". Initials follow one rule everywhere, `initialsOf` (exported): the
+first character of the first and the last word ("Mary Ann Smith" → "MS"),
+whole characters only (an emoji, a flag, a letter with its accents, a
+character outside the Basic Multilingual Plane), so the people strip and an
+adapter's tiles always agree. `drawsParticipantNames` hides the people strip
 (`roster="auto"`); `drawsOwnControls` hides Mute and Stop video. Optional:
 `preview(container, signal)` shows the person their own camera before they
 join, called only after they press "Check camera" (never on its own, so no
@@ -532,6 +547,15 @@ state at 1280×720, 1280×800, 1366×768, 1440×900, 1920×1080, 1280×600,
 1152×648, 1024×576, 960×540, 800×450, 640×360, 390×600 and 390×844 in
 English, German and Russian, light, dark and under a toolbar. From the
 repo root: `pnpm exec playwright test --config=libs/meeting/e2e/playwright.config.ts`.
+CI runs these tests in Chromium only. WebKit runs locally only: add
+`--browser=webkit` after `pnpm exec playwright install webkit`. Playwright's
+WebKit is desktop Safari's engine, not iOS Safari: it does not exercise the
+dynamic toolbars, safe areas or the on-screen keyboard. For those, walk the
+harness by hand on an iPhone: its `walk=` parameter (`e2e/harness/walk.ts`)
+plays the steps for you. `e2e/room-phone.e2e.ts` checks the call with
+`fillScreen` in portrait, in landscape and with the page shortened (an Android
+keyboard that resizes the page), and a narrow room without it.
+`e2e/own-tile.e2e.ts` checks your own tile.
 Beside the video it checks that each choice, the reassurance and the link
 are inside the viewport and unclipped, exactly one hint while the text
 scrolls (none otherwise) with three lines above it, side-by-side answers of

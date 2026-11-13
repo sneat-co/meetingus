@@ -51,6 +51,7 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       [startCameraOn]="startCameraOn()"
       [allowAudioOnly]="allowAudioOnly()"
       [roster]="roster()"
+      [fillScreen]="fill()"
       [showBack]="showBack()"
       [entryTimeoutMs]="timeoutMs()"
       [labels]="labels()"
@@ -86,6 +87,7 @@ class HostComponent {
   readonly allowAudioOnly = signal(true);
   readonly showBack = signal(true);
   readonly roster = signal<'auto' | 'always' | 'never'>('auto');
+  readonly fill = signal(false);
   readonly timeoutMs = signal(20000);
   readonly labels = signal<IMeetingRoomLabels>(MEETING_ROOM_LABELS_EN);
   readonly agenda = signal('Opening');
@@ -884,6 +886,19 @@ describe('MeetingRoomComponent', () => {
       expect(regions.length).toBe(1);
       expect(regions[0].getAttribute('aria-live')).toBe('polite');
       expect(regions[0].textContent).not.toMatch(/\d:\d\d:\d\d/);
+    });
+  });
+
+  describe('fill the screen', () => {
+    it('is off unless the host asks: a room in a sidebar or a modal keeps its container height', () => {
+      const room = q('sneat-meeting-room') as HTMLElement;
+      expect(room.hasAttribute('data-fill')).toBe(false);
+      host.fill.set(true);
+      fixture.detectChanges();
+      expect(room.getAttribute('data-fill')).toBe('');
+      host.fill.set(false);
+      fixture.detectChanges();
+      expect(room.hasAttribute('data-fill')).toBe(false);
     });
   });
 

@@ -7,6 +7,9 @@
 // seen by the master) present=<n> pnames=<a,b> toolbar=1 dark=1.
 // cs=none: no consent question (the plain room, for the room-state shots).
 // walk=<steps>: a scripted walk for a manual look (see walk.ts).
+// fill=1: the host gives the room the whole screen (fillScreen).
+// col=<px>: the room in a column that wide, beside a sidebar (a desktop
+// layout where the room is narrow but the window is not).
 import '../../styles/meeting-room-theme.css';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
@@ -255,8 +258,13 @@ const agenda =
         Morning builders · Daily stand-up
       </header>
     }
-    <div style="padding:16px">
+    <div
+      style="padding:16px"
+      [style.width.px]="col"
+      [style.box-sizing]="col ? 'border-box' : null"
+    >
       <sneat-meeting-room
+        [fillScreen]="fill"
         [requestEntry]="entry"
         [presentCount]="present"
         [presentNames]="names"
@@ -303,6 +311,8 @@ const agenda =
 })
 class HarnessRoomComponent {
   protected readonly toolbar = q.get('toolbar') === '1';
+  protected readonly fill = q.get('fill') === '1';
+  protected readonly col = q.has('col') ? Number(q.get('col')) : null;
   protected readonly present = q.has('present')
     ? Number(q.get('present'))
     : undefined;

@@ -1,4 +1,9 @@
-import { MEETING_MEDIA_ROOT_CLASS } from '@sneat/ext-meeting';
+import {
+  MEETING_MEDIA_ROOT_CLASS,
+  initialsOf,
+  isSelfLabel,
+  ownInitials,
+} from '@sneat/ext-meeting';
 
 /** One connection as the stage draws it. */
 export interface IDailyTile {
@@ -31,18 +36,6 @@ const isAutoplayBlock = (e: unknown): boolean =>
 
 const streamOf = (track: MediaStreamTrack): MediaStream | undefined =>
   typeof MediaStream === 'function' ? new MediaStream([track]) : undefined;
-
-const initials = (name: string) =>
-  name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() ?? '')
-    .join('');
-
-const isSelfLabel = (name: string, label: string | undefined) =>
-  !!label?.trim() &&
-  name.trim().toLocaleLowerCase() === label.trim().toLocaleLowerCase();
 
 /** Columns for n tiles: 1, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4 … */
 export function stageColumns(n: number): number {
@@ -181,16 +174,26 @@ export class DailyStage {
     return nodes;
   }
 
+  /** "Sam Hughes (You)"; just "You" when that is the only name. */
+  private ownCaption(name: string): string {
+    const label = this.selfLabel?.trim();
+    const n = name.trim();
+    if (!label) return n;
+    return !n || isSelfLabel(n, label) ? label : `${n} (${label})`;
+  }
+
   private update(nodes: ITileNodes, tile: IDailyTile): void {
     nodes.box.dataset['alias'] = tile.key;
     nodes.box.dataset['local'] = tile.isLocal ? 'true' : 'false';
     nodes.box.style.boxShadow = tile.speaking ? 'inset 0 0 0 3px #8ab4f8' : '';
-    nodes.placeholder.textContent =
-      tile.isLocal && isSelfLabel(tile.name, this.selfLabel)
-        ? ''
-        : initials(tile.name);
-    nodes.caption.textContent = tile.name;
-    nodes.caption.hidden = !this.options.names || !tile.name;
+    nodes.placeholder.textContent = tile.isLocal
+      ? ownInitials(tile.name, this.selfLabel)
+      : tile.name.trim()
+        ? initialsOf(tile.name)
+        : '';
+    const caption = tile.isLocal ? this.ownCaption(tile.name) : tile.name;
+    nodes.caption.textContent = caption;
+    nodes.caption.hidden = !this.options.names || !caption;
     nodes.video.style.transform = tile.isLocal ? 'scaleX(-1)' : '';
     if (tile.video !== nodes.videoTrack) {
       nodes.videoTrack = tile.video;

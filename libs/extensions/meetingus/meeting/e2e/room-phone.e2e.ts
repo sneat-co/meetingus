@@ -1,14 +1,19 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// The call on a phone: it takes the whole height of the screen, the video
-// grows into it, and the controls sit in the lower third, where a thumb
-// reaches, with nothing to scroll to (the harness pads the room by 16 px).
+// The call on a phone, when the host gives the room the whole screen
+// (fillScreen): it takes the whole height, the video grows into it, and the
+// controls sit in the lower third, where a thumb reaches, with nothing to
+// scroll to (the harness pads the room by 16 px). In landscape and with the
+// window shortened (an Android keyboard that resizes the page) the controls
+// stay on the screen. Without fillScreen a narrow room keeps a bounded stage.
 
 const PHONES = [
   [390, 844], // iPhone 15
   [412, 915], // a large Android
   [360, 640], // a small Android
 ] as const;
+
+const FILL = './?cs=none&present=2&pnames=Maria,Daniel&fill=1';
 
 async function inCall(page: Page, people: number): Promise<void> {
   await page.click('[data-testid="entry"]');
@@ -41,7 +46,7 @@ for (const [w, h] of PHONES) {
       const page = await ctx.newPage();
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(String(e)));
-      await page.goto('./?cs=none&present=2&pnames=Maria,Daniel');
+      await page.goto(FILL);
       await inCall(page, people);
       const room = await box(page, 'sneat-meeting-room');
       const stage = await box(page, 'sneat-meeting-room .stage');
@@ -78,5 +83,63 @@ test('phone: wide screens keep the 16:9 stage (no stretched call)', async ({
   await inCall(page, 3);
   const stage = await box(page, 'sneat-meeting-room .stage');
   expect(Math.abs(stage.width / stage.height - 16 / 9)).toBeLessThan(0.02);
+  await ctx.close();
+});
+
+const SHORT = [
+  [568, 320, 'landscape'],
+  [844, 390, 'landscape, wide'],
+  [390, 450, 'keyboard open (the page resized)'],
+] as const;
+
+for (const [w, h, what] of SHORT) {
+  test(`phone ${w}x${h} (${what}): the controls stay on the screen, no page scroll`, async ({
+    browser,
+  }) => {
+    const ctx = await browser.newContext({
+      viewport: { width: w, height: h },
+      deviceScaleFactor: 1,
+    });
+    const page = await ctx.newPage();
+    await page.goto(FILL);
+    await inCall(page, 6);
+    const controls = await box(page, 'sneat-meeting-room-controls');
+    const stage = await box(page, 'sneat-meeting-room .stage');
+    const scroll = await page.evaluate(() => ({
+      x: document.scrollingElement!.scrollWidth - innerWidth,
+      y: document.scrollingElement!.scrollHeight - innerHeight,
+    }));
+    expect(scroll).toEqual({ x: 0, y: 0 });
+    expect(controls.y).toBeGreaterThanOrEqual(0);
+    expect(controls.y + controls.height).toBeLessThanOrEqual(h);
+    expect(stage.height).toBeGreaterThanOrEqual(96);
+    await ctx.close();
+  });
+}
+
+test('without fillScreen a narrow room keeps a bounded stage (a sidebar, a modal, a card)', async ({
+  browser,
+}) => {
+  // A tall desktop window with the room in a 400 px column: the room is
+  // under 600 px wide, so it lays out as on a phone, but it is not the page.
+  const ctx = await browser.newContext({
+    viewport: { width: 1280, height: 1000 },
+    deviceScaleFactor: 1,
+  });
+  const page = await ctx.newPage();
+  await page.goto('./?cs=none&present=2&pnames=Maria,Daniel&col=400');
+  await inCall(page, 3);
+  const stage = await box(page, 'sneat-meeting-room .stage');
+  const room = await box(page, 'sneat-meeting-room');
+  // The phone stage as before: 135 % of the column, never the window.
+  expect(Math.abs(stage.height - stage.width * 1.35)).toBeLessThan(2);
+  expect(room.y + room.height).toBeLessThan(1000 - 200);
+  expect(
+    await page.evaluate(
+      () =>
+        getComputedStyle(document.querySelector('sneat-meeting-room .main')!)
+          .minHeight,
+    ),
+  ).toMatch(/^(auto|0px)$/);
   await ctx.close();
 });
