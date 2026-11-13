@@ -2,12 +2,11 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
-  afterNextRender,
   computed,
+  effect,
   inject,
   input,
   signal,
-  untracked,
 } from '@angular/core';
 import {
   IMeetingEntryLabels,
@@ -57,21 +56,30 @@ export class MeetingEntryWaitComponent {
   );
 
   constructor() {
+    // One timer, armed only while a countdown is shown: it stops as soon
+    // as the flow is not waiting, and never runs when the host owns the clock.
     let timer: ReturnType<typeof setTimeout> | undefined;
-    inject(DestroyRef).onDestroy(() => clearTimeout(timer));
-    afterNextRender(() => {
+    const stop = () => {
+      clearTimeout(timer);
+      timer = undefined;
+    };
+    inject(DestroyRef).onDestroy(stop);
+    effect(() => {
+      const s = this.state();
+      stop();
+      if (this.now() || s.step !== 'waiting') return;
       const arm = () => {
-        const s = untracked(() => this.state());
-        const left = s.step === 'waiting' ? (s.retryAt - Date.now()) % 1000 : 0;
+        const left = (s.retryAt - Date.now()) % 1000;
         timer = setTimeout(
           () => {
             this.ticked.set(Date.now());
-            arm();
+            if (Date.now() < s.retryAt) arm();
+            else timer = undefined;
           },
-          s.step === 'waiting' ? (left > 0 ? left : 1000) + 15 : 1000,
+          (left > 0 ? left : 1000) + 15,
         );
       };
-      if (!this.now()) arm();
+      arm();
     });
   }
 }

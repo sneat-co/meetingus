@@ -3,20 +3,51 @@ import { IMeetingRecording, formatMeetingTime } from './meeting-room-view';
 /**
  * Recording consent as the room shows it: the request someone made (for
  * the whole series of the group's calls or for one call), the viewer's own
- * answer, and where recording stands, with counts only: never who has not
- * answered or who said no. A typed mirror of the server's consent domain
- * (`consent4meetingus`); the disclosure (version, hash, kind) comes from the
- * server and goes back unchanged with the answer. Pure: no Angular.
+ * answer, and where recording stands, never who has not answered or who
+ * said no, and never how many. A typed mirror of the server's consent domain
+ * (`consent4meetingus`). Pure: no Angular.
+ *
+ * The wording shown must be provably the wording consented to: the server's
+ * disclosure names the wording (`wordingId`, `locale`) and carries every
+ * fact the sentences need. A label set renders a request only when it is
+ * that wording; the answer echoes the disclosure's identity unchanged.
  */
 
-/** Call kind; selects the wording (one-to-one has no sharing with missed members). */
+/** Call kind; selects the wording (one-to-one has no group or sharing sentences). */
 export type MeetingConsentKind = 'group' | 'one_to_one';
 
-/** What the person was told: the server's disclosure, passed back as given. */
-export interface IMeetingConsentDisclosure {
+/** The product's facts the wording states, as the server hashed them. All required. */
+export interface IMeetingConsentFacts {
+  /** Who carries out the recording, e.g. "Petamatic Limited". */
+  readonly company: string;
+  /** Who reviews reports, e.g. "CommittedMe moderators". */
+  readonly moderators: string;
+  /** Where to ask for an early deletion. */
+  readonly privacyEmail: string;
+  /** The group's name (one-to-one: the pair's or session's name). */
+  readonly groupName: string;
+  /** Who can approve a missed member's request: the mentor or the creator. */
+  readonly approver: 'mentor' | 'creator';
+  /** The group lets members who missed a call watch its recording. */
+  readonly missedMembersCanWatch: boolean;
+  /** A one-to-one call; must agree with the disclosure's `kind`. */
+  readonly oneToOne: boolean;
+}
+
+/** What identifies the wording consented to; echoed unchanged with every answer. */
+export interface IMeetingConsentDisclosureRef {
+  /** The wording the server hashed, e.g. "cm-recording-consent-v1-draft". */
+  readonly wordingId: string;
+  /** Its language, e.g. "en". */
+  readonly locale: string;
   readonly version: number;
   readonly hash: string;
   readonly kind: MeetingConsentKind;
+}
+
+/** The server's disclosure: the wording's identity and the facts it states. */
+export interface IMeetingConsentDisclosure extends IMeetingConsentDisclosureRef {
+  readonly facts: IMeetingConsentFacts;
 }
 
 /** A request to record. */
@@ -32,81 +63,71 @@ export interface IMeetingConsentRequest {
   /** Its scheduled start, as the server sent it. */
   readonly occurrenceStart: string;
   readonly disclosure: IMeetingConsentDisclosure;
-  /** The group lets members who missed a call watch its recording. */
-  readonly missedMembersCanWatch?: boolean;
-  /** Who can approve a missed member's request: the mentor or the creator. */
-  readonly approver?: 'mentor' | 'creator';
 }
 
-/** The viewer's own effective answer. */
+/** The viewer's own effective answer, as the server holds it. */
 export type MeetingConsentMine =
-  /** No answer yet: the prompt is shown until they press one. */
+  /** No answer yet: the prompt is shown until they press one (or "Decide later"). */
   | 'needed'
+  /** Yes to every call of the series. */
   | 'series'
+  /** Yes to this one call. */
   | 'call'
+  /** Yes to the series, but not this call (a "Not this call"). */
+  | 'series-except-call'
+  /** No: to the series (`scope: none`) or to this call. */
   | 'no'
-  /** Just withdrew (a "no" given after a "yes"). */
+  /** A series yes taken back: no call is recorded from now on. */
   | 'withdrawn';
 
-/** Where recording stands for everyone in the call. */
+/**
+ * Where recording stands for everyone in the call. Refused and unanswered
+ * are ONE state (`waiting`): nobody can tell who, or whether anyone said no.
+ */
 export type MeetingConsentRecordingState =
   | 'off'
-  /** Asked; not everyone has agreed yet. */
+  /** Asked; not recording until everyone in the call has agreed. */
   | 'waiting'
-  /** Not recorded (someone has not agreed). */
-  | 'not-recorded'
   | 'starting'
   | 'recording'
   | 'stopping'
   /** Stop not confirmed: shown as stopping until it is. */
   | 'unknown'
-  /** Someone who has not agreed is in the call, so recording stopped. */
-  | 'stopped-not-agreed';
+  /** A start failed: nothing is being recorded. */
+  | 'failed';
 
 export interface IMeetingConsentState {
   readonly request?: IMeetingConsentRequest;
   readonly mine?: MeetingConsentMine;
   readonly recording: MeetingConsentRecordingState;
-  /** How many have not agreed yet (a count only, never who). */
-  readonly notAgreed?: number;
   /** The viewer may start and stop recording (the server decides who). */
   readonly canControlRecording?: boolean;
 }
 
-/** The product's facts the wording needs (host-supplied). */
-export interface IMeetingConsentContext {
-  readonly groupName?: string;
-  /** Who reviews reports, e.g. "CommittedMe moderators". */
-  readonly moderators: string;
-  /** Who carries out the recording, e.g. "Petamatic Limited". */
-  readonly operator?: string;
-  /** Sessions are paid: "or what you pay". Default true. */
-  readonly paid?: boolean;
-  /** Where to ask for an early deletion. */
-  readonly privacyEmail?: string;
-}
-
 /** Everything a sentence of the prompt may need. */
-export interface IMeetingConsentText extends IMeetingConsentContext {
+export interface IMeetingConsentText extends IMeetingConsentFacts {
   readonly askedBy: string;
   /** "Tue 19 Nov, 19:00", formatted in the viewer's locale and zone. */
   readonly callTime: string;
-  readonly missedMembersCanWatch: boolean;
-  readonly approver: 'mentor' | 'creator';
-  readonly oneToOne: boolean;
 }
 
 /**
  * Every word of the consent prompt and the recording line, a COMPLETE set
- * per language. The shipped sets follow consent wording draft v1
- * (2026-11-12), which is NOT approved legal text: `draftNotice` says so on
- * screen until a reviewed set replaces it.
+ * per language. A set renders exactly one wording: its `wordingId` and
+ * `locale` must equal the disclosure's. The shipped sets follow consent
+ * wording draft v1 (2026-11-12), which is NOT approved legal text:
+ * `draftNotice` says so on screen until a reviewed set replaces it.
  */
 export interface IMeetingConsentLabels {
-  lang: string;
+  /** The wording this set renders (the disclosure must name it). */
+  wordingId: string;
+  /** Its language as a BCP 47 tag (the disclosure must name it). */
+  locale: string;
   /** Shown on the prompt while the wording is a draft; '' hides it. */
   draftNotice: string;
-  seriesTitle: string;
+  /** Shown instead of a request this set cannot render. */
+  wordingMismatch: string;
+  seriesTitle: (t: IMeetingConsentText) => string;
   callTitle: string;
   changeTitle: string;
   seriesBody: (t: IMeetingConsentText) => string;
@@ -114,12 +135,17 @@ export interface IMeetingConsentLabels {
   seriesPoints: (t: IMeetingConsentText) => string[];
   callPoints: (t: IMeetingConsentText) => string[];
   yesSeries: string;
-  yesSeriesNote: string;
+  yesSeriesNote: (t: IMeetingConsentText) => string;
   onlyThisCall: string;
   onlyThisCallNote: (t: IMeetingConsentText) => string;
   no: string;
   noNote: string;
   yesCall: string;
+  /** Closes the prompt without answering (counts as not agreed). */
+  decideLater: string;
+  /** The chip that re-opens a prompt put off: "Recording request · Answer". */
+  deferredChip: string;
+  deferredAnswer: string;
   /** Under the choices (series request). */
   seriesReassurance: (t: IMeetingConsentText) => string;
   /** Under the choices (single call). */
@@ -128,21 +154,27 @@ export interface IMeetingConsentLabels {
   answersLabel: string;
   yourAnswerSeries: string;
   yourAnswerCall: string;
-  yourAnswerNo: string;
+  yourAnswerSeriesExceptCall: string;
+  yourAnswerNoSeries: (t: IMeetingConsentText) => string;
+  yourAnswerNoCall: string;
+  yourAnswerWithdrawn: string;
   withdrawSeries: string;
-  withdrawSeriesNote: string;
+  /** In the call only ('' before joining). */
+  withdrawSeriesNote: (inCall: boolean) => string;
   /** A yes for this one call only, taken back. */
   withdrawCall: string;
   withdrawThisCall: string;
-  withdrawThisCallNote: string;
+  withdrawThisCallNote: (inCall: boolean) => string;
+  /** After "Not this call": record this call after all. */
+  recordThisCallToo: string;
   keepAnswer: string;
-  /** "Waiting for everyone to agree", with the count when known. */
-  waiting: (notAgreed?: number) => string;
-  notRecorded: string;
+  /** Asked, not recording: refused and unanswered alike, no count. */
+  waiting: string;
   recording: string;
-  stoppedNotAgreed: string;
   starting: string;
   stopping: string;
+  failed: string;
+  /** After a series withdrawal only. */
   withdrawnNote: (t: IMeetingConsentText) => string;
   changeAnswer: string;
   startRecording: string;
@@ -151,73 +183,105 @@ export interface IMeetingConsentLabels {
   promptAnnouncement: (title: string) => string;
 }
 
+/** The draft v1 wording id every shipped set renders. */
+export const MEETING_CONSENT_WORDING_V1_DRAFT = 'cm-recording-consent-v1-draft';
+
 const by = (t: IMeetingConsentText, mentor: string, creator: string) =>
   t.approver === 'mentor' ? mentor : creator;
 
 /** English, matching consent wording draft v1 (DRAFT: not approved legal text). */
 export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
-  lang: 'en',
+  wordingId: MEETING_CONSENT_WORDING_V1_DRAFT,
+  locale: 'en',
   draftNotice: 'Draft wording, not yet reviewed',
-  seriesTitle: "Record this group's calls?",
+  wordingMismatch:
+    "We can't show the recording request in this version of the app. Recording stays off.",
+  seriesTitle: (t) =>
+    t.oneToOne ? 'Record your calls together?' : "Record this group's calls?",
   callTitle: 'Record this call?',
   changeTitle: 'Change your answer?',
   seriesBody: (t) =>
-    `${t.askedBy} has asked to record the calls of ${t.groupName || 'this group'}.`,
+    t.oneToOne
+      ? `${t.askedBy} has asked to record your calls together.`
+      : `${t.askedBy} has asked to record the calls of ${t.groupName}.`,
   callBody: (t) =>
     `${t.askedBy} has asked to record the call on ${t.callTime}.`,
-  seriesPoints: (t) => [
-    'A call is recorded only if everyone in it has agreed. If anyone says no, that call is not recorded.',
-    'Recordings include your video, your voice and anything shared on screen.',
-    `Who can watch: the people who were in that call${t.missedMembersCanWatch ? ', and members of this group who missed it' : ''}. A member who missed it can ask to watch; that needs the approval of everyone who was in the call, or of the group's ${by(t, 'mentor', 'creator')}. ${t.moderators} can watch only when reviewing a report about that call.`,
-    'Each recording is deleted after 30 days.',
-    'Everyone in the group can see that a recording exists.',
-    "You can change your answer at any time in the group's settings. A change applies straight away: if you withdraw during a call, recording stops at once and you stay in the call. Anything recorded before you withdrew is kept until it is deleted after 30 days.",
-  ],
+  seriesPoints: (t) =>
+    t.oneToOne
+      ? [
+          'A call is recorded only if you have both agreed. If either of you says no, that call is not recorded.',
+          'Recordings include your video, your voice and anything shared on screen.',
+          `Who can watch: only the two of you. ${t.moderators} can watch only when reviewing a report about that call.`,
+          'Each recording is deleted after 30 days.',
+          'You can change your answer at any time. A change applies straight away: if you withdraw during a call, recording stops at once and you stay in the call. Anything recorded before you withdrew is kept until it is deleted after 30 days.',
+        ]
+      : [
+          'A call is recorded only if everyone in it has agreed. If anyone says no, that call is not recorded.',
+          'Recordings include your video, your voice and anything shared on screen.',
+          `Who can watch: the people who were in that call${t.missedMembersCanWatch ? ', and members of this group who missed it' : ''}. A member who missed it can ask to watch; that needs the approval of everyone who was in the call, or of the group's ${by(t, 'mentor', 'creator')}. ${t.moderators} can watch only when reviewing a report about that call.`,
+          'Each recording is deleted after 30 days.',
+          'Everyone in the group can see that a recording exists.',
+          "You can change your answer at any time in the group's settings. A change applies straight away: if you withdraw during a call, recording stops at once and you stay in the call. Anything recorded before you withdrew is kept until it is deleted after 30 days.",
+        ],
   callPoints: (t) => [
-    'It is recorded only if everyone in it agrees.',
+    t.oneToOne
+      ? 'It is recorded only if you both agree.'
+      : 'It is recorded only if everyone in it agrees.',
     'The recording includes your video, your voice and anything shared on screen.',
     t.oneToOne
-      ? `Who can watch: only the two people in this call. ${t.moderators} can watch only when reviewing a report about this call.`
+      ? `Who can watch: only the two of you. ${t.moderators} can watch only when reviewing a report about this call.`
       : `Who can watch: the people who were in this call${t.missedMembersCanWatch ? ', and members of this group who missed it' : ''}. A member who missed it can ask to watch; that needs the approval of everyone who was in the call, or of the group's ${by(t, 'mentor', 'creator')}. ${t.moderators} can watch only when reviewing a report about this call.`,
     'It is deleted after 30 days.',
   ],
   yesSeries: 'Yes, record all calls',
-  yesSeriesNote: "I agree to the recording of this group's calls that I join.",
+  yesSeriesNote: (t) =>
+    t.oneToOne
+      ? 'I agree to the recording of our calls.'
+      : "I agree to the recording of this group's calls that I join.",
   onlyThisCall: 'Only this call',
   onlyThisCallNote: (t) =>
     `I agree to the recording of the call on ${t.callTime}. Ask me again for others.`,
   no: 'No',
   noNote: 'Do not record calls I am in.',
   yesCall: 'Yes, record this call',
+  decideLater: 'Decide later',
+  deferredChip: 'Recording request',
+  deferredAnswer: 'Answer',
   seriesReassurance: (t) =>
-    `Saying no does not affect your place in the group${t.paid === false ? '' : ' or what you pay'}.${t.operator ? ` Recording is carried out by ${t.operator}.` : ''}`,
+    `${t.oneToOne ? 'Saying no does not affect your sessions or what you pay.' : 'Saying no does not affect your place in the group or what you pay.'} Recording is carried out by ${t.company}.`,
   callReassurance: (t) =>
     t.oneToOne
-      ? `Saying no does not affect your sessions${t.paid === false ? '' : ' or what you pay'}.`
-      : `Saying no does not affect your place in the group${t.paid === false ? '' : ' or what you pay'}.`,
+      ? 'Saying no does not affect your sessions or what you pay.'
+      : 'Saying no does not affect your place in the group or what you pay.',
   privacyNotice: 'See the Privacy Notice',
   answersLabel: 'Your answer',
   yourAnswerSeries: 'You agreed to the recording of all calls.',
   yourAnswerCall: 'You agreed to the recording of this call.',
-  yourAnswerNo: 'You said no to recording.',
+  yourAnswerSeriesExceptCall: 'You agreed to all calls except this one.',
+  yourAnswerNoSeries: (t) =>
+    t.oneToOne
+      ? 'You said no to recording your calls.'
+      : "You said no to recording this group's calls.",
+  yourAnswerNoCall: 'You said no to recording this call.',
+  yourAnswerWithdrawn: 'You took back your agreement to recording.',
   withdrawSeries: 'No, stop recording my calls',
-  withdrawSeriesNote: 'Recording stops at once. You stay in the call.',
+  withdrawSeriesNote: (inCall) =>
+    inCall ? 'Recording stops at once. You stay in the call.' : '',
   withdrawCall: 'No, stop recording this call',
   withdrawThisCall: 'Not this call',
-  withdrawThisCallNote:
-    'Recording of this call stops at once. Other calls stay as they are.',
+  withdrawThisCallNote: (inCall) =>
+    inCall
+      ? 'Recording of this call stops at once. Other calls stay as they are.'
+      : 'Other calls stay as they are.',
+  recordThisCallToo: 'Yes, record this call too',
   keepAnswer: 'Keep my answer',
-  waiting: (n) =>
-    n === undefined || n <= 0
-      ? 'Waiting for everyone to agree'
-      : `Waiting for everyone to agree · ${n} ${n === 1 ? 'has' : 'have'} not agreed yet`,
-  notRecorded: 'This call is not being recorded.',
+  waiting: 'Not recording. Waiting for everyone to agree.',
   recording: 'This call is being recorded. Everyone here agreed.',
-  stoppedNotAgreed: 'Recording stopped: not everyone in the call has agreed.',
   starting: 'Recording is starting…',
   stopping: 'Stopping…',
+  failed: 'Recording could not start. Nothing is being recorded.',
   withdrawnNote: (t) =>
-    `Calls you join will not be recorded from now on. Recordings already made are deleted 30 days after the call.${t.privacyEmail ? ` To ask for one to be deleted sooner, email ${t.privacyEmail}.` : ''}`,
+    `Calls you join will not be recorded from now on. Recordings already made are deleted 30 days after the call. To ask for one to be deleted sooner, email ${t.privacyEmail}.`,
   changeAnswer: 'Change my answer',
   startRecording: 'Start recording',
   stopRecording: 'Stop recording',
@@ -226,69 +290,100 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
 
 /** German translation of draft v1 (DRAFT, not reviewed). */
 export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
-  lang: 'de',
+  wordingId: MEETING_CONSENT_WORDING_V1_DRAFT,
+  locale: 'de',
   draftNotice: 'Entwurf, noch nicht geprüft',
-  seriesTitle: 'Die Treffen dieser Gruppe aufnehmen?',
+  wordingMismatch:
+    'Die Anfrage zur Aufnahme kann in dieser App-Version nicht angezeigt werden. Es wird nicht aufgenommen.',
+  seriesTitle: (t) =>
+    t.oneToOne
+      ? 'Eure Treffen aufnehmen?'
+      : 'Die Treffen dieser Gruppe aufnehmen?',
   callTitle: 'Dieses Treffen aufnehmen?',
   changeTitle: 'Antwort ändern?',
   seriesBody: (t) =>
-    `${t.askedBy} möchte die Treffen von ${t.groupName || 'dieser Gruppe'} aufnehmen.`,
+    t.oneToOne
+      ? `${t.askedBy} möchte eure gemeinsamen Treffen aufnehmen.`
+      : `${t.askedBy} möchte die Treffen von ${t.groupName} aufnehmen.`,
   callBody: (t) =>
     `${t.askedBy} möchte das Treffen am ${t.callTime} aufnehmen.`,
-  seriesPoints: (t) => [
-    'Ein Treffen wird nur aufgenommen, wenn alle Anwesenden zugestimmt haben. Sagt jemand Nein, wird es nicht aufgenommen.',
-    'Aufnahmen enthalten dein Video, deine Stimme und alles, was auf dem Bildschirm geteilt wird.',
-    `Wer sie ansehen kann: die Personen, die bei dem Treffen dabei waren${t.missedMembersCanWatch ? ', und Mitglieder dieser Gruppe, die es verpasst haben' : ''}. Wer es verpasst hat, kann darum bitten; dafür müssen alle Anwesenden zustimmen oder ${by(t, 'die Mentorin oder der Mentor', 'die Person, die die Gruppe gegründet hat')}. ${t.moderators} können sie nur ansehen, wenn sie eine Meldung zu diesem Treffen prüfen.`,
-    'Jede Aufnahme wird nach 30 Tagen gelöscht.',
-    'Alle in der Gruppe sehen, dass es eine Aufnahme gibt.',
-    'Du kannst deine Antwort jederzeit in den Gruppeneinstellungen ändern. Das gilt sofort: Ziehst du sie während eines Treffens zurück, endet die Aufnahme sofort und du bleibst im Treffen. Was davor aufgenommen wurde, bleibt bis zur Löschung nach 30 Tagen erhalten.',
-  ],
+  seriesPoints: (t) =>
+    t.oneToOne
+      ? [
+          'Ein Treffen wird nur aufgenommen, wenn ihr beide zugestimmt habt. Sagt eine oder einer von euch Nein, wird es nicht aufgenommen.',
+          'Aufnahmen enthalten dein Video, deine Stimme und alles, was auf dem Bildschirm geteilt wird.',
+          `Wer sie ansehen kann: nur ihr beide. Außerdem ${t.moderators}, aber nur, wenn sie eine Meldung zu diesem Treffen prüfen.`,
+          'Jede Aufnahme wird nach 30 Tagen gelöscht.',
+          'Du kannst deine Antwort jederzeit ändern. Das gilt sofort: Ziehst du sie während eines Treffens zurück, endet die Aufnahme sofort und du bleibst im Treffen. Was davor aufgenommen wurde, bleibt bis zur Löschung nach 30 Tagen erhalten.',
+        ]
+      : [
+          'Ein Treffen wird nur aufgenommen, wenn alle Anwesenden zugestimmt haben. Sagt jemand Nein, wird es nicht aufgenommen.',
+          'Aufnahmen enthalten dein Video, deine Stimme und alles, was auf dem Bildschirm geteilt wird.',
+          `Wer sie ansehen kann: die Personen, die bei dem Treffen dabei waren${t.missedMembersCanWatch ? ', und Mitglieder dieser Gruppe, die es verpasst haben' : ''}. Wer es verpasst hat, kann darum bitten; dafür braucht es die Zustimmung aller, die dabei waren, oder ${by(t, 'der Person, die die Gruppe betreut', 'der Person, die die Gruppe gegründet hat')}. Außerdem ${t.moderators}, aber nur, wenn sie eine Meldung zu diesem Treffen prüfen.`,
+          'Jede Aufnahme wird nach 30 Tagen gelöscht.',
+          'Alle in der Gruppe sehen, dass es eine Aufnahme gibt.',
+          'Du kannst deine Antwort jederzeit in den Gruppeneinstellungen ändern. Das gilt sofort: Ziehst du sie während eines Treffens zurück, endet die Aufnahme sofort und du bleibst im Treffen. Was davor aufgenommen wurde, bleibt bis zur Löschung nach 30 Tagen erhalten.',
+        ],
   callPoints: (t) => [
-    'Es wird nur aufgenommen, wenn alle Anwesenden zustimmen.',
+    t.oneToOne
+      ? 'Es wird nur aufgenommen, wenn ihr beide zustimmt.'
+      : 'Es wird nur aufgenommen, wenn alle Anwesenden zustimmen.',
     'Die Aufnahme enthält dein Video, deine Stimme und alles, was auf dem Bildschirm geteilt wird.',
     t.oneToOne
-      ? `Wer sie ansehen kann: nur ihr beide. ${t.moderators} können sie nur ansehen, wenn sie eine Meldung zu diesem Treffen prüfen.`
-      : `Wer sie ansehen kann: die Personen, die bei diesem Treffen dabei waren${t.missedMembersCanWatch ? ', und Mitglieder dieser Gruppe, die es verpasst haben' : ''}. Wer es verpasst hat, kann darum bitten; dafür müssen alle Anwesenden zustimmen oder ${by(t, 'die Mentorin oder der Mentor', 'die Person, die die Gruppe gegründet hat')}. ${t.moderators} können sie nur ansehen, wenn sie eine Meldung zu diesem Treffen prüfen.`,
+      ? `Wer sie ansehen kann: nur ihr beide. Außerdem ${t.moderators}, aber nur, wenn sie eine Meldung zu diesem Treffen prüfen.`
+      : `Wer sie ansehen kann: die Personen, die bei diesem Treffen dabei waren${t.missedMembersCanWatch ? ', und Mitglieder dieser Gruppe, die es verpasst haben' : ''}. Wer es verpasst hat, kann darum bitten; dafür braucht es die Zustimmung aller, die dabei waren, oder ${by(t, 'der Person, die die Gruppe betreut', 'der Person, die die Gruppe gegründet hat')}. Außerdem ${t.moderators}, aber nur, wenn sie eine Meldung zu diesem Treffen prüfen.`,
     'Sie wird nach 30 Tagen gelöscht.',
   ],
   yesSeries: 'Ja, alle Treffen aufnehmen',
-  yesSeriesNote:
-    'Ich stimme der Aufnahme der Treffen dieser Gruppe zu, an denen ich teilnehme.',
+  yesSeriesNote: (t) =>
+    t.oneToOne
+      ? 'Ich stimme der Aufnahme unserer Treffen zu.'
+      : 'Ich stimme der Aufnahme der Treffen dieser Gruppe zu, an denen ich teilnehme.',
   onlyThisCall: 'Nur dieses Treffen',
   onlyThisCallNote: (t) =>
-    `Ich stimme der Aufnahme des Treffens am ${t.callTime} zu. Frag mich bei anderen erneut.`,
+    `Ich stimme der Aufnahme des Treffens am ${t.callTime} zu. Bei anderen Treffen bitte erneut fragen.`,
   no: 'Nein',
   noNote: 'Treffen, an denen ich teilnehme, nicht aufnehmen.',
   yesCall: 'Ja, dieses Treffen aufnehmen',
+  decideLater: 'Später entscheiden',
+  deferredChip: 'Anfrage zur Aufnahme',
+  deferredAnswer: 'Antworten',
   seriesReassurance: (t) =>
-    `Ein Nein ändert nichts an deinem Platz in der Gruppe${t.paid === false ? '' : ' oder daran, was du zahlst'}.${t.operator ? ` Die Aufnahme erfolgt durch ${t.operator}.` : ''}`,
+    `${t.oneToOne ? 'Ein Nein ändert nichts an deinen Sitzungen oder daran, was du zahlst.' : 'Ein Nein ändert nichts an deinem Platz in der Gruppe oder daran, was du zahlst.'} Die Aufnahme erfolgt durch ${t.company}.`,
   callReassurance: (t) =>
     t.oneToOne
-      ? `Ein Nein ändert nichts an deinen Sitzungen${t.paid === false ? '' : ' oder daran, was du zahlst'}.`
-      : `Ein Nein ändert nichts an deinem Platz in der Gruppe${t.paid === false ? '' : ' oder daran, was du zahlst'}.`,
+      ? 'Ein Nein ändert nichts an deinen Sitzungen oder daran, was du zahlst.'
+      : 'Ein Nein ändert nichts an deinem Platz in der Gruppe oder daran, was du zahlst.',
   privacyNotice: 'Zur Datenschutzerklärung',
   answersLabel: 'Deine Antwort',
   yourAnswerSeries: 'Du hast der Aufnahme aller Treffen zugestimmt.',
   yourAnswerCall: 'Du hast der Aufnahme dieses Treffens zugestimmt.',
-  yourAnswerNo: 'Du hast die Aufnahme abgelehnt.',
+  yourAnswerSeriesExceptCall:
+    'Du hast der Aufnahme aller Treffen außer diesem zugestimmt.',
+  yourAnswerNoSeries: (t) =>
+    t.oneToOne
+      ? 'Du hast die Aufnahme eurer Treffen abgelehnt.'
+      : 'Du hast die Aufnahme der Treffen dieser Gruppe abgelehnt.',
+  yourAnswerNoCall: 'Du hast die Aufnahme dieses Treffens abgelehnt.',
+  yourAnswerWithdrawn: 'Du hast deine Zustimmung zur Aufnahme zurückgezogen.',
   withdrawSeries: 'Nein, meine Treffen nicht mehr aufnehmen',
-  withdrawSeriesNote: 'Die Aufnahme endet sofort. Du bleibst im Treffen.',
+  withdrawSeriesNote: (inCall) =>
+    inCall ? 'Die Aufnahme endet sofort. Du bleibst im Treffen.' : '',
   withdrawCall: 'Nein, dieses Treffen nicht aufnehmen',
   withdrawThisCall: 'Nicht dieses Treffen',
-  withdrawThisCallNote:
-    'Die Aufnahme dieses Treffens endet sofort. Andere Treffen bleiben, wie sie sind.',
+  withdrawThisCallNote: (inCall) =>
+    inCall
+      ? 'Die Aufnahme dieses Treffens endet sofort. Andere Treffen bleiben, wie sie sind.'
+      : 'Andere Treffen bleiben, wie sie sind.',
+  recordThisCallToo: 'Ja, auch dieses Treffen aufnehmen',
   keepAnswer: 'Antwort behalten',
-  waiting: (n) =>
-    n === undefined || n <= 0
-      ? 'Warte, bis alle zustimmen'
-      : `Warte, bis alle zustimmen · ${n} ${n === 1 ? 'hat' : 'haben'} noch nicht zugestimmt`,
-  notRecorded: 'Dieses Treffen wird nicht aufgenommen.',
+  waiting: 'Keine Aufnahme. Wir warten, bis alle zustimmen.',
   recording: 'Dieses Treffen wird aufgenommen. Alle hier haben zugestimmt.',
-  stoppedNotAgreed: 'Aufnahme beendet: Nicht alle im Treffen haben zugestimmt.',
   starting: 'Die Aufnahme startet…',
   stopping: 'Wird beendet…',
+  failed: 'Die Aufnahme konnte nicht starten. Es wird nichts aufgenommen.',
   withdrawnNote: (t) =>
-    `Treffen, an denen du teilnimmst, werden ab jetzt nicht aufgenommen. Bereits gemachte Aufnahmen werden 30 Tage nach dem Treffen gelöscht.${t.privacyEmail ? ` Für eine frühere Löschung schreib an ${t.privacyEmail}.` : ''}`,
+    `Treffen, an denen du teilnimmst, werden ab jetzt nicht aufgenommen. Bereits gemachte Aufnahmen werden 30 Tage nach dem Treffen gelöscht. Für eine frühere Löschung schreib an ${t.privacyEmail}.`,
   changeAnswer: 'Antwort ändern',
   startRecording: 'Aufnahme starten',
   stopRecording: 'Aufnahme beenden',
@@ -297,73 +392,173 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
 
 /** Russian translation of draft v1 (DRAFT, not reviewed). */
 export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
-  lang: 'ru',
+  wordingId: MEETING_CONSENT_WORDING_V1_DRAFT,
+  locale: 'ru',
   draftNotice: 'Черновик текста, ещё не проверен',
-  seriesTitle: 'Записывать встречи этой группы?',
+  wordingMismatch:
+    'В этой версии приложения нельзя показать запрос на запись. Запись не ведётся.',
+  seriesTitle: (t) =>
+    t.oneToOne ? 'Записывать ваши встречи?' : 'Записывать встречи этой группы?',
   callTitle: 'Записать эту встречу?',
   changeTitle: 'Изменить ответ?',
   seriesBody: (t) =>
-    `${t.askedBy} предлагает записывать встречи группы «${t.groupName || 'эта группа'}».`,
+    t.oneToOne
+      ? `${t.askedBy} предлагает записывать ваши встречи.`
+      : `${t.askedBy} предлагает записывать встречи группы «${t.groupName}».`,
   callBody: (t) => `${t.askedBy} предлагает записать встречу ${t.callTime}.`,
-  seriesPoints: (t) => [
-    'Встреча записывается, только если согласились все её участники. Если кто-то против, встреча не записывается.',
-    'В записи будут ваше видео, ваш голос и всё, что показывают на экране.',
-    `Кто может смотреть: участники этой встречи${t.missedMembersCanWatch ? ' и члены группы, которые её пропустили' : ''}. Пропустивший встречу может попросить доступ; для этого нужно согласие всех участников встречи или ${by(t, 'ментора группы', 'создателя группы')}. ${t.moderators} могут смотреть запись только при проверке жалобы на эту встречу.`,
-    'Каждая запись удаляется через 30 дней.',
-    'Все в группе видят, что запись есть.',
-    'Ответ можно изменить в любой момент в настройках группы. Изменение действует сразу: если вы откажетесь во время встречи, запись сразу остановится, а вы останетесь во встрече. Записанное до отказа хранится до удаления через 30 дней.',
-  ],
+  seriesPoints: (t) =>
+    t.oneToOne
+      ? [
+          'Встреча записывается, только если согласны вы оба. Если кто-то из вас против, встреча не записывается.',
+          'В записи будут ваше видео, ваш голос и всё, что показывают на экране.',
+          `Кто может смотреть: только вы двое. Смотреть запись могут также ${t.moderators}, но только при проверке жалобы на эту встречу.`,
+          'Каждая запись удаляется через 30 дней.',
+          'Ответ можно изменить в любой момент. Изменение действует сразу: если вы откажетесь во время встречи, запись сразу остановится, а вы останетесь во встрече. Записанное до отказа хранится до удаления через 30 дней.',
+        ]
+      : [
+          'Встреча записывается, только если согласились все её участники. Если кто-то против, встреча не записывается.',
+          'В записи будут ваше видео, ваш голос и всё, что показывают на экране.',
+          `Кто может смотреть: участники этой встречи${t.missedMembersCanWatch ? ' и члены группы, которые её пропустили' : ''}. Пропустивший встречу может попросить доступ; для этого нужно согласие всех участников встречи или ${by(t, 'ментора группы', 'создателя группы')}. Смотреть запись могут также ${t.moderators}, но только при проверке жалобы на эту встречу.`,
+          'Каждая запись удаляется через 30 дней.',
+          'Все в группе видят, что запись есть.',
+          'Ответ можно изменить в любой момент в настройках группы. Изменение действует сразу: если вы откажетесь во время встречи, запись сразу остановится, а вы останетесь во встрече. Записанное до отказа хранится до удаления через 30 дней.',
+        ],
   callPoints: (t) => [
-    'Встреча записывается, только если согласны все её участники.',
+    t.oneToOne
+      ? 'Встреча записывается, только если согласны вы оба.'
+      : 'Встреча записывается, только если согласны все её участники.',
     'В записи будут ваше видео, ваш голос и всё, что показывают на экране.',
     t.oneToOne
-      ? `Кто может смотреть: только вы двое. ${t.moderators} могут смотреть запись только при проверке жалобы на эту встречу.`
-      : `Кто может смотреть: участники этой встречи${t.missedMembersCanWatch ? ' и члены группы, которые её пропустили' : ''}. Пропустивший встречу может попросить доступ; для этого нужно согласие всех участников встречи или ${by(t, 'ментора группы', 'создателя группы')}. ${t.moderators} могут смотреть запись только при проверке жалобы на эту встречу.`,
+      ? `Кто может смотреть: только вы двое. Смотреть запись могут также ${t.moderators}, но только при проверке жалобы на эту встречу.`
+      : `Кто может смотреть: участники этой встречи${t.missedMembersCanWatch ? ' и члены группы, которые её пропустили' : ''}. Пропустивший встречу может попросить доступ; для этого нужно согласие всех участников встречи или ${by(t, 'ментора группы', 'создателя группы')}. Смотреть запись могут также ${t.moderators}, но только при проверке жалобы на эту встречу.`,
     'Запись удаляется через 30 дней.',
   ],
   yesSeries: 'Да, записывать все встречи',
-  yesSeriesNote: 'Согласие на запись встреч этой группы, в которых я участвую.',
+  yesSeriesNote: (t) =>
+    t.oneToOne
+      ? 'Согласие на запись наших встреч.'
+      : 'Согласие на запись встреч этой группы, в которых я участвую.',
   onlyThisCall: 'Только эту встречу',
   onlyThisCallNote: (t) =>
-    `Согласие на запись встречи ${t.callTime}. Про другие спросите снова.`,
+    `Согласие на запись встречи ${t.callTime}. О других встречах спросите отдельно.`,
   no: 'Нет',
   noNote: 'Не записывать встречи, в которых я участвую.',
   yesCall: 'Да, записать эту встречу',
+  decideLater: 'Решить позже',
+  deferredChip: 'Запрос на запись',
+  deferredAnswer: 'Ответить',
   seriesReassurance: (t) =>
-    `Отказ не влияет на ваше место в группе${t.paid === false ? '' : ' и на оплату'}.${t.operator ? ` Запись ведёт ${t.operator}.` : ''}`,
+    `${t.oneToOne ? 'Отказ не влияет на ваши сессии и на оплату.' : 'Отказ не влияет на ваше место в группе и на оплату.'} Запись ведёт ${t.company}.`,
   callReassurance: (t) =>
     t.oneToOne
-      ? `Отказ не влияет на ваши сессии${t.paid === false ? '' : ' и на оплату'}.`
-      : `Отказ не влияет на ваше место в группе${t.paid === false ? '' : ' и на оплату'}.`,
+      ? 'Отказ не влияет на ваши сессии и на оплату.'
+      : 'Отказ не влияет на ваше место в группе и на оплату.',
   privacyNotice: 'Политика конфиденциальности',
   answersLabel: 'Ваш ответ',
   yourAnswerSeries: 'Вы согласились на запись всех встреч.',
   yourAnswerCall: 'Вы согласились на запись этой встречи.',
-  yourAnswerNo: 'Вы отказались от записи.',
+  yourAnswerSeriesExceptCall:
+    'Вы согласились на запись всех встреч, кроме этой.',
+  yourAnswerNoSeries: (t) =>
+    t.oneToOne
+      ? 'Вы отказались от записи ваших встреч.'
+      : 'Вы отказались от записи встреч этой группы.',
+  yourAnswerNoCall: 'Вы отказались от записи этой встречи.',
+  yourAnswerWithdrawn: 'Вы отозвали согласие на запись.',
   withdrawSeries: 'Нет, больше не записывать мои встречи',
-  withdrawSeriesNote: 'Запись сразу остановится. Вы останетесь во встрече.',
+  withdrawSeriesNote: (inCall) =>
+    inCall ? 'Запись сразу остановится. Вы останетесь во встрече.' : '',
   withdrawCall: 'Нет, не записывать эту встречу',
   withdrawThisCall: 'Не эту встречу',
-  withdrawThisCallNote:
-    'Запись этой встречи сразу остановится. Другие встречи — как раньше.',
+  withdrawThisCallNote: (inCall) =>
+    inCall
+      ? 'Запись этой встречи сразу остановится. Другие встречи — как раньше.'
+      : 'Другие встречи — как раньше.',
+  recordThisCallToo: 'Да, записать и эту встречу',
   keepAnswer: 'Оставить ответ',
-  waiting: (n) =>
-    n === undefined || n <= 0
-      ? 'Ждём согласия всех'
-      : `Ждём согласия всех · ещё не согласились: ${n}`,
-  notRecorded: 'Эта встреча не записывается.',
+  waiting: 'Запись не идёт. Ждём согласия всех.',
   recording: 'Эта встреча записывается. Все участники согласились.',
-  stoppedNotAgreed: 'Запись остановлена: согласились не все участники.',
   starting: 'Запись начинается…',
   stopping: 'Останавливаем…',
+  failed: 'Запись не удалось начать. Ничего не записывается.',
   withdrawnNote: (t) =>
-    `Встречи с вашим участием больше не будут записываться. Уже сделанные записи удаляются через 30 дней после встречи.${t.privacyEmail ? ` Чтобы удалить запись раньше, напишите на ${t.privacyEmail}.` : ''}`,
+    `Встречи с вашим участием больше не будут записываться. Уже сделанные записи удаляются через 30 дней после встречи. Чтобы удалить запись раньше, напишите на ${t.privacyEmail}.`,
   changeAnswer: 'Изменить ответ',
   startRecording: 'Начать запись',
   stopRecording: 'Остановить запись',
   promptAnnouncement: (title) => `Запрос на запись: ${title}`,
 };
 
+/** The shipped sets; `consentLabelsFor` picks the one a disclosure names. */
+export const MEETING_CONSENT_LABEL_SETS: readonly IMeetingConsentLabels[] = [
+  MEETING_CONSENT_LABELS_EN,
+  MEETING_CONSENT_LABELS_DE,
+  MEETING_CONSENT_LABELS_RU,
+];
+
+/** The set that renders this disclosure's wording, if the app has it. */
+export function consentLabelsFor(
+  disclosure: IMeetingConsentDisclosureRef,
+  sets: readonly IMeetingConsentLabels[] = MEETING_CONSENT_LABEL_SETS,
+): IMeetingConsentLabels | undefined {
+  return sets.find((l) => consentWordingMatches(disclosure, l));
+}
+
+/** The set renders exactly the wording the disclosure names. */
+export function consentWordingMatches(
+  d: IMeetingConsentDisclosureRef,
+  l: IMeetingConsentLabels,
+): boolean {
+  return (
+    !!d.wordingId &&
+    d.wordingId === l.wordingId &&
+    !!d.locale &&
+    d.locale.toLowerCase() === l.locale.toLowerCase()
+  );
+}
+
+/**
+ * The first fact the disclosure lacks (or contradicts), or undefined when
+ * every fact is there. No fact has a default: a missing one means the host
+ * or the server is wrong, and the prompt is not shown.
+ */
+export function consentFactsProblem(
+  d: IMeetingConsentDisclosure,
+): string | undefined {
+  const f = d.facts as Partial<IMeetingConsentFacts> | undefined;
+  if (!f) return 'facts';
+  for (const k of [
+    'company',
+    'moderators',
+    'privacyEmail',
+    'groupName',
+  ] as const) {
+    if (typeof f[k] !== 'string' || !f[k]?.trim()) return k;
+  }
+  if (f.approver !== 'mentor' && f.approver !== 'creator') return 'approver';
+  if (typeof f.missedMembersCanWatch !== 'boolean')
+    return 'missedMembersCanWatch';
+  if (typeof f.oneToOne !== 'boolean') return 'oneToOne';
+  if (f.oneToOne !== (d.kind === 'one_to_one')) return 'oneToOne';
+  if (d.kind !== 'group' && d.kind !== 'one_to_one') return 'kind';
+  if (typeof d.version !== 'number' || !d.hash) return 'version';
+  return undefined;
+}
+
+/** Why a request cannot be shown with these labels, if it cannot. */
+export function consentProblem(
+  request: IMeetingConsentRequest,
+  l: IMeetingConsentLabels,
+): 'wording' | 'facts' | undefined {
+  if (consentFactsProblem(request.disclosure)) return 'facts';
+  if (!consentWordingMatches(request.disclosure, l)) return 'wording';
+  return undefined;
+}
+
+/**
+ * How times read: the host passes the viewer's zone and their locale's
+ * hour cycle (`h23` "19:00", `h12` "7:00 PM"); left out, the locale decides.
+ */
 export interface IMeetingConsentTimeFormat {
   timeZone?: string;
   locale?: string;
@@ -386,20 +581,15 @@ export function formatConsentCallTime(
   return `${day}, ${formatMeetingTime(d, f)}`;
 }
 
-/** The facts the sentences need, from the request and the host's context. */
+/** The facts the sentences need: the disclosure's facts and the request's. */
 export function consentText(
   request: IMeetingConsentRequest,
-  context: IMeetingConsentContext,
   time: IMeetingConsentTimeFormat = {},
 ): IMeetingConsentText {
   return {
-    ...context,
+    ...request.disclosure.facts,
     askedBy: request.askedBy,
     callTime: formatConsentCallTime(request.occurrenceStart, time),
-    missedMembersCanWatch:
-      request.disclosure.kind === 'group' && !!request.missedMembersCanWatch,
-    approver: request.approver ?? 'creator',
-    oneToOne: request.disclosure.kind === 'one_to_one',
   };
 }
 
@@ -418,88 +608,136 @@ export interface IMeetingConsentPrompt {
   readonly points: readonly string[];
   readonly choices: readonly IMeetingConsentChoice[];
   readonly reassurance: string;
-  /** Offer "Keep my answer" (change mode only). */
+  /** Offer "Keep my answer" (change mode) or "Decide later" (ask mode). */
   readonly keep: boolean;
+}
+
+/** The viewer's own answer as one sentence ('' when they have none). */
+function mineSentence(
+  mine: MeetingConsentMine | undefined,
+  series: boolean,
+  l: IMeetingConsentLabels,
+  t: IMeetingConsentText,
+): string {
+  switch (mine) {
+    case 'series':
+      return l.yourAnswerSeries;
+    case 'call':
+      return l.yourAnswerCall;
+    case 'series-except-call':
+      return l.yourAnswerSeriesExceptCall;
+    case 'no':
+      return series ? l.yourAnswerNoSeries(t) : l.yourAnswerNoCall;
+    case 'withdrawn':
+      return l.yourAnswerWithdrawn;
+    default:
+      return '';
+  }
 }
 
 /**
  * The prompt to show, or undefined: shown while the viewer's answer is
  * needed, or when they asked to change it. A series request offers all
  * calls / only this call / no; a single-call request yes / no; a change
- * offers the withdrawals that apply (or the yes answers to someone who said
- * no) and "Keep my answer". Nothing is ever pre-selected.
+ * offers exactly what differs from the current answer, and "Keep my
+ * answer". Nothing is ever pre-selected. Call only with a request
+ * `consentProblem` accepts.
  */
 export function consentPrompt(
   state: IMeetingConsentState,
   changing: boolean,
   l: IMeetingConsentLabels,
   t: IMeetingConsentText,
+  inCall = false,
 ): IMeetingConsentPrompt | undefined {
   const r = state.request;
   if (!r) return undefined;
   const mine = state.mine ?? 'needed';
   const series = r.scope === 'series';
-  const ask = (mode: 'ask' | 'change'): IMeetingConsentPrompt => ({
-    mode,
-    title:
-      mode === 'change' ? l.changeTitle : series ? l.seriesTitle : l.callTitle,
+  const yes: IMeetingConsentChoice[] = series
+    ? [
+        { id: 'series', label: l.yesSeries, note: l.yesSeriesNote(t) },
+        { id: 'call', label: l.onlyThisCall, note: l.onlyThisCallNote(t) },
+      ]
+    : [{ id: 'call', label: l.yesCall }];
+  const no: IMeetingConsentChoice = series
+    ? { id: 'no', label: l.no, note: l.noNote }
+    : { id: 'no', label: l.no };
+  const full = {
     body: series ? l.seriesBody(t) : l.callBody(t),
     points: series ? l.seriesPoints(t) : l.callPoints(t),
-    choices: series
-      ? [
-          { id: 'series', label: l.yesSeries, note: l.yesSeriesNote },
-          { id: 'call', label: l.onlyThisCall, note: l.onlyThisCallNote(t) },
-          { id: 'no', label: l.no, note: l.noNote },
-        ]
-      : [
-          { id: 'call', label: l.yesCall },
-          { id: 'no', label: l.no },
-        ],
     reassurance: series ? l.seriesReassurance(t) : l.callReassurance(t),
-    keep: mode === 'change',
-  });
-  if (mine === 'needed') return ask('ask');
-  if (!changing) return undefined;
-  if (mine === 'no' || mine === 'withdrawn') {
-    const p = ask('change');
+  };
+  if (mine === 'needed') {
     return {
-      ...p,
-      body: l.yourAnswerNo,
-      choices: p.choices.filter((c) => c.id !== 'no'),
+      mode: 'ask',
+      title: series ? l.seriesTitle(t) : l.callTitle,
+      ...full,
+      choices: [...yes, no],
+      keep: true,
     };
   }
-  return {
+  if (!changing) return undefined;
+  const change = (
+    choices: IMeetingConsentChoice[],
+    withText: boolean,
+  ): IMeetingConsentPrompt => ({
     mode: 'change',
     title: l.changeTitle,
-    body: mine === 'series' ? l.yourAnswerSeries : l.yourAnswerCall,
-    points: [],
-    choices:
-      mine === 'series'
-        ? [
-            {
-              id: 'withdraw-call',
-              label: l.withdrawThisCall,
-              note: l.withdrawThisCallNote,
-            },
-            {
-              id: 'withdraw-series',
-              label: l.withdrawSeries,
-              note: l.withdrawSeriesNote,
-            },
-          ]
-        : [
-            {
-              id: 'withdraw-call',
-              label: l.withdrawCall,
-              note: l.withdrawSeriesNote,
-            },
-          ],
-    reassurance: '',
+    body: mineSentence(mine, series, l, t),
+    points: withText ? full.points : [],
+    reassurance: withText ? full.reassurance : '',
+    choices,
     keep: true,
-  };
+  });
+  const note = (s: string) => (s ? { note: s } : {});
+  switch (mine) {
+    case 'series':
+      return change(
+        [
+          {
+            id: 'withdraw-call',
+            label: l.withdrawThisCall,
+            ...note(l.withdrawThisCallNote(inCall)),
+          },
+          {
+            id: 'withdraw-series',
+            label: l.withdrawSeries,
+            ...note(l.withdrawSeriesNote(inCall)),
+          },
+        ],
+        false,
+      );
+    case 'series-except-call':
+      return change(
+        [
+          { id: 'call', label: l.recordThisCallToo },
+          {
+            id: 'withdraw-series',
+            label: l.withdrawSeries,
+            ...note(l.withdrawSeriesNote(inCall)),
+          },
+        ],
+        false,
+      );
+    case 'call':
+      return change(
+        [
+          {
+            id: 'withdraw-call',
+            label: l.withdrawCall,
+            ...note(l.withdrawSeriesNote(inCall)),
+          },
+        ],
+        false,
+      );
+    default:
+      // A no (or a withdrawn series): the yes answers again, with the full text.
+      return change(yes, true);
+  }
 }
 
-/** An answer to a request: what the server stores, with the disclosure as it came. */
+/** An answer to a request: what the server stores, with the wording's identity as it came. */
 export interface IMeetingConsentAnswer {
   readonly requestId?: string;
   readonly answer: 'yes' | 'no';
@@ -509,7 +747,7 @@ export interface IMeetingConsentAnswer {
     readonly occurrenceId?: string;
   };
   readonly occurrenceStart: string;
-  readonly disclosure: IMeetingConsentDisclosure;
+  readonly disclosure: IMeetingConsentDisclosureRef;
 }
 
 /** Taking back a "yes": recording stops at once; the person stays in the call. */
@@ -519,7 +757,20 @@ export interface IMeetingConsentWithdrawal {
     readonly kind: 'series' | 'call';
     readonly occurrenceId?: string;
   };
-  readonly disclosure: IMeetingConsentDisclosure;
+  readonly disclosure: IMeetingConsentDisclosureRef;
+}
+
+/** The disclosure's identity, without the facts (the server has them). */
+export function consentDisclosureRef(
+  d: IMeetingConsentDisclosureRef,
+): IMeetingConsentDisclosureRef {
+  return {
+    wordingId: d.wordingId,
+    locale: d.locale,
+    version: d.version,
+    hash: d.hash,
+    kind: d.kind,
+  };
 }
 
 /** What pressing a choice sends. */
@@ -532,7 +783,7 @@ export function consentChoiceResult(
   const occ = request.occurrenceId;
   const common = {
     ...(request.requestId ? { requestId: request.requestId } : {}),
-    disclosure: request.disclosure,
+    disclosure: consentDisclosureRef(request.disclosure),
   };
   switch (id) {
     case 'withdraw-series':
@@ -569,9 +820,7 @@ export function consentStatusText(
 ): string {
   switch (state.recording) {
     case 'waiting':
-      return l.waiting(state.notAgreed);
-    case 'not-recorded':
-      return l.notRecorded;
+      return l.waiting;
     case 'starting':
       return l.starting;
     case 'recording':
@@ -579,30 +828,21 @@ export function consentStatusText(
     case 'stopping':
     case 'unknown':
       return l.stopping;
-    case 'stopped-not-agreed':
-      return l.stoppedNotAgreed;
+    case 'failed':
+      return l.failed;
     default:
       return '';
   }
 }
 
-/** The viewer's own answer, as a sentence ('' when they have none). */
+/** The viewer's own answer, as a sentence ('' when they have none or it cannot be shown). */
 export function consentMineText(
   state: IMeetingConsentState,
   l: IMeetingConsentLabels,
 ): string {
-  if (!state.request) return '';
-  switch (state.mine) {
-    case 'series':
-      return l.yourAnswerSeries;
-    case 'call':
-      return l.yourAnswerCall;
-    case 'no':
-    case 'withdrawn':
-      return l.yourAnswerNo;
-    default:
-      return '';
-  }
+  const r = state.request;
+  if (!r || consentProblem(r, l)) return '';
+  return mineSentence(state.mine, r.scope === 'series', l, consentText(r));
 }
 
 /** The start/stop control the viewer may use now, if the host says they may. */
@@ -621,6 +861,7 @@ export function consentControl(
     case 'waiting':
       return undefined;
     default:
+      // off, or a failed start: start (again).
       return 'start';
   }
 }
@@ -629,20 +870,24 @@ export function consentControl(
  * The room's `recording` input from the consent state: the ONE source of
  * the recording pill and of what the room says aloud. The pill shows only
  * while capture is (or may be) on: starting, recording, stopping (an
- * unconfirmed stop shows as stopping). Waiting, not recorded and stopped
- * have no pill, only their sentence, said once.
+ * unconfirmed stop shows as stopping). Waiting and a failed start have no
+ * pill, only their sentence, said once.
  */
 export function meetingConsentRecording(
   state: IMeetingConsentState | undefined,
   l: IMeetingConsentLabels,
 ): IMeetingRecording | undefined {
   if (!state) return undefined;
-  const needed = !!state.request && (state.mine ?? 'needed') === 'needed';
-  const said = needed
-    ? l.promptAnnouncement(
-        state.request?.scope === 'series' ? l.seriesTitle : l.callTitle,
-      )
-    : consentStatusText(state, l);
+  const r = state.request;
+  const needed = !!r && (state.mine ?? 'needed') === 'needed';
+  const said =
+    needed && r
+      ? consentProblem(r, l)
+        ? l.wordingMismatch
+        : l.promptAnnouncement(
+            r.scope === 'series' ? l.seriesTitle(consentText(r)) : l.callTitle,
+          )
+      : consentStatusText(state, l);
   switch (state.recording) {
     case 'starting':
     case 'recording':

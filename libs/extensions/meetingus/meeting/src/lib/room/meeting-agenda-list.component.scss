@@ -47,7 +47,7 @@ li {
   border-style: dashed;
   opacity: 1;
 }
-[data-state='done'] :is(.who, .dur),
+[data-state='done'] .who,
 [data-state='skipped'] .who,
 [data-state='dropped'] .who,
 [data-state='cut'] .who {
@@ -62,9 +62,9 @@ li {
   font-weight: 700;
 }
 .dur {
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
-  opacity: 0.75;
+  opacity: 0.55;
 }
 .note {
   grid-column: 2 / -1;

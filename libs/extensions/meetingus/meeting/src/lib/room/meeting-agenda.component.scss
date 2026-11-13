@@ -4,6 +4,7 @@
   --sma-sheet: flex;
   --sma-panel: none;
   --sma-list: none;
+  --sma-more: none;
   --sma-pad-b: 14px;
   --sma-pad-i: 16px;
   display: block;
@@ -17,17 +18,20 @@
 }
 :host([data-open]) {
   --sma-list: block;
+  --sma-more: flex;
 }
 :host([data-layout='panel']) {
   --sma-sheet: none;
   --sma-panel: flex;
   --sma-list: block;
+  --sma-more: flex;
 }
 @container sneat-meeting-room (min-width: 900px) {
   :host([data-layout='auto']) {
     --sma-sheet: none;
     --sma-panel: flex;
     --sma-list: block;
+    --sma-more: flex;
   }
 }
 @media (min-width: 900px) {
@@ -35,6 +39,7 @@
     --sma-sheet: none;
     --sma-panel: flex;
     --sma-list: block;
+    --sma-more: flex;
   }
 }
 :host([data-plain]) {
@@ -74,35 +79,35 @@ h2 {
   opacity: 0.75;
   text-align: end;
 }
-.acts {
+.acts,
+.more {
   display: flex;
   gap: 8px;
 }
-button {
-  font: inherit;
-  cursor: pointer;
+/* Secondary actions: with the list (folded away on phones), never a link. */
+.more {
+  display: var(--sma-more);
+  flex-wrap: wrap;
 }
-.acts button {
-  flex: 1 1 0;
+button {
   min-width: 0;
   min-height: 44px;
-  padding: 0 6px;
   border: 1px solid
     var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
   border-radius: var(--smr-radius, 12px);
   background: none;
   color: inherit;
+  font: inherit;
   font-size: 0.875rem;
   font-weight: 600;
+  cursor: pointer;
 }
-.propose {
-  align-self: flex-start;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--smr-accent, LinkText);
-  font-weight: 600;
+.acts button {
+  flex: 1 1 0;
+  padding: 0 6px;
+}
+.more button {
+  padding: 0 14px;
 }
 button:disabled {
   opacity: 0.6;

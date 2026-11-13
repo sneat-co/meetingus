@@ -1,6 +1,10 @@
 import {
   AGENDA_T0 as T0,
+  AGENDA_WIRE_GOLDEN as WIRE,
+  AGENDA_WIRE_GOLDEN_ADDED,
+  AGENDA_WIRE_GOLDEN_JSON,
   agendaAt as at,
+  agendaEarlyEnd as earlyEnd,
   agendaIso as iso,
   agendaPlan as plan,
   agendaSlot as slot,
@@ -8,38 +12,26 @@ import {
   runningAgenda as running,
 } from '@sneat/ext-meeting/testing';
 import {
+  IMeetingAgendaEarlyEnd,
   IMeetingAgendaTimeline,
   RESULT_SHOWN_MS,
+  agendaIntent,
   agendaRows,
   agendaStep,
   agendaStepKey,
   formatAgendaClock,
   meetingClockOffset,
-  newerTimeline,
 } from './meeting-agenda-timeline';
-
-/** The server's pinned wire bytes (agenda4meetingus testdata/timeline-wire.json). */
-const WIRE: IMeetingAgendaTimeline = JSON.parse(`{
- "serverNow": "2026-11-12T19:01:40.000Z", "effectiveNow": "2026-11-12T19:00:50.000Z",
- "phase": "structured", "provisional": false, "timelineVersion": 6, "needsReview": false,
- "reviewReasons": [], "paused": true, "pausedAt": "2026-11-12T19:00:50.000Z", "master": "A",
- "currentIndex": 1, "speaker": "A", "slotElapsedMs": 20000, "slotRemainingMs": 180000,
- "meetingElapsedMs": 100000, "meetingRemainingMs": 500000, "informal": false,
- "structuredEnd": "2026-11-12T19:08:10.000Z", "structuredEndedBy": "plan",
- "extensionEnd": "2026-11-12T19:12:00.000Z",
- "slots": [
-  {"id": "open", "kind": "opening", "ownerId": "", "attempt": 1, "late": false, "plannedMs": 30000, "extended": false, "status": "done", "start": "2026-11-12T19:00:00.000Z", "end": "2026-11-12T19:00:30.000Z", "truncated": false, "skipReason": "", "provisional": false, "provisionalUntil": null, "final": true},
-  {"id": "tA", "kind": "turn", "ownerId": "A", "attempt": 1, "late": false, "plannedMs": 200000, "extended": false, "status": "current", "start": "2026-11-12T19:00:30.000Z", "end": "2026-11-12T19:03:50.000Z", "truncated": false, "skipReason": "", "provisional": false, "provisionalUntil": null, "final": true},
-  {"id": "tB", "kind": "turn", "ownerId": "B", "attempt": 1, "late": false, "plannedMs": 200000, "extended": false, "status": "pending", "start": "2026-11-12T19:03:50.000Z", "end": "2026-11-12T19:07:10.000Z", "truncated": false, "skipReason": "", "provisional": false, "provisionalUntil": null, "final": false},
-  {"id": "close", "kind": "closing", "ownerId": "", "attempt": 1, "late": false, "plannedMs": 60000, "extended": false, "status": "pending", "start": "2026-11-12T19:07:10.000Z", "end": "2026-11-12T19:08:10.000Z", "truncated": false, "skipReason": "", "provisional": false, "provisionalUntil": null, "final": false}
- ],
- "pending": [{"slotId": "tB", "ownerId": "B"}], "earlyEnds": [], "unscheduled": [], "rejected": [],
- "notYetEffective": [2], "waitingFor": [], "waitingUntil": null, "waitingReason": "",
- "expected": [{"id": "A", "state": "connected"}, {"id": "B", "state": "connected"}], "observers": []
-}`);
 
 describe('agendaStep', () => {
   describe('the server wire shape', () => {
+    it('mirrors the pinned golden bytes field for field (plus the final shape’s additions)', () => {
+      const typed: Record<string, unknown> = { ...WIRE };
+      for (const k of AGENDA_WIRE_GOLDEN_ADDED) delete typed[k];
+      expect(typed).toEqual(JSON.parse(AGENDA_WIRE_GOLDEN_JSON));
+      expect(WIRE.pauseEndsAt).toBe('2026-11-12T19:05:50.000Z');
+    });
+
     it('reads the pinned golden timeline: paused in A’s turn, frozen at pausedAt', () => {
       for (const later of [0, 5000, 600000]) {
         const s = agendaStep(WIRE, Date.parse(WIRE.serverNow) + later);
@@ -386,7 +378,7 @@ describe('agendaStep', () => {
       const tl = running(1150, { structuredEnd: iso(1200) });
       const end = timeline(1150, {
         ...tl,
-        meetingRemainingMs: 600000,
+        scheduledEnd: iso(1750),
       });
       expect(agendaStep(end, at(1250))).toMatchObject({ kind: 'informal' });
     });
@@ -410,21 +402,13 @@ describe('agendaStep', () => {
   });
 
   describe('the end-early vote', () => {
-    const vote = (over: object = {}) =>
+    const vote = (
+      over: Partial<IMeetingAgendaEarlyEnd> = {},
+      tl: Partial<IMeetingAgendaTimeline> = {},
+    ) =>
       running(240, {
-        earlyEnds: [
-          {
-            requestedAt: iso(230),
-            requestedBy: 'A',
-            lapsesAt: iso(290),
-            voters: ['A', 'B', 'C', 'C'],
-            approvals: ['A'],
-            outcome: 'pending',
-            approvedAt: null,
-            effectiveAt: null,
-            ...over,
-          },
-        ],
+        earlyEnds: [earlyEnd(230, { voters: ['A', 'B', 'C', 'C'], ...over })],
+        ...tl,
       });
 
     it('is open with counts only until it lapses', () => {
@@ -457,29 +441,44 @@ describe('agendaStep', () => {
       expect(agendaStep(approved, at(260)).vote?.status).toBe('approved');
       expect(agendaStep(approved, at(320)).vote).toBeUndefined();
     });
-  });
-});
 
-describe('newerTimeline', () => {
-  const v = (version: number, nowSec: number) =>
-    timeline(nowSec, { timelineVersion: version });
-  it('keeps the newer version and ignores a late answer to an older poll', () => {
-    const a = v(5, 100);
-    expect(newerTimeline(undefined, a)).toBe(a);
-    expect(newerTimeline(a, undefined)).toBe(a);
-    expect(newerTimeline(a, v(4, 105))).toBe(a);
-    const b = v(6, 99);
-    expect(newerTimeline(a, b)).toBe(b);
-  });
-  it('takes the fresher clock of the same version, never an older one', () => {
-    const a = v(5, 100);
-    const fresher = v(5, 105);
-    expect(newerTimeline(a, fresher)).toBe(fresher);
-    expect(newerTimeline(fresher, a)).toBe(fresher);
+    it('closes at once when declined, and never says who declined', () => {
+      const declined = vote({ outcome: 'declined', declinedAt: iso(245) });
+      const v = agendaStep(declined, at(250), 0, 'B').vote;
+      expect(v?.status).toBe('declined');
+      expect(Object.keys(v ?? {})).not.toContain('declinedBy');
+      expect(
+        agendaStep(declined, at(245) + RESULT_SHOWN_MS).vote,
+      ).toBeUndefined();
+    });
+
+    it('shows nothing for a moot request', () => {
+      expect(
+        agendaStep(vote({ outcome: 'moot' }), at(240)).vote,
+      ).toBeUndefined();
+    });
+
+    it('runs on wall time while the agenda is paused (minor 5)', () => {
+      const paused = vote(
+        {},
+        { paused: true, pausedAt: iso(235), effectiveNow: iso(235) },
+      );
+      const a = agendaStep(paused, at(240));
+      const b = agendaStep(paused, at(260));
+      expect(a.remainingMs).toBe(b.remainingMs);
+      expect(a.vote?.lapsesInMs).toBe(50000);
+      expect(b.vote?.lapsesInMs).toBe(30000);
+      expect(agendaStep(paused, at(291)).vote).toBeUndefined();
+    });
   });
 });
 
 describe('meetingClockOffset', () => {
+  it('reads the server clock at the midpoint of the round trip (minor 6)', () => {
+    // Sent at 0, received at 4 s: the server said 10 s at about 2 s.
+    expect(meetingClockOffset({ serverNow: iso(10) }, at(4), at(0))).toBe(8000);
+  });
+
   it('is 0 for a timeline without a readable clock', () => {
     expect(meetingClockOffset({ serverNow: 'nope' }, at(0))).toBe(0);
     expect(meetingClockOffset({ serverNow: iso(10) }, new Date(at(4)))).toBe(
@@ -510,5 +509,82 @@ describe('agendaStepKey', () => {
         waitingFor: ['A', 'B'],
       }),
     ).toBe('waiting:A,B');
+  });
+});
+
+describe('agendaIntent', () => {
+  const tl = running(100);
+  const step = agendaStep(tl, at(100));
+  it('carries the shown slot for skip, extend_60 and done', () => {
+    for (const kind of ['skip', 'extend_60', 'done'] as const) {
+      expect(agendaIntent(kind, tl, step)).toEqual({
+        kind,
+        basedOnSlot: { id: 'tA', attempt: 1 },
+      });
+    }
+    // The projected next slot, when that is what the screen shows.
+    expect(
+      agendaIntent('skip', tl, agendaStep(tl, at(320))).basedOnSlot,
+    ).toEqual({ id: 'tB', attempt: 1 });
+  });
+
+  it('carries nothing more for pause, resume and the master seat', () => {
+    for (const kind of [
+      'pause',
+      'resume',
+      'master_set',
+      'master_release',
+    ] as const) {
+      expect(agendaIntent(kind, tl, step)).toEqual({ kind });
+    }
+  });
+
+  it('carries the version for a proposal and a reorder', () => {
+    const v = running(100, { timelineVersion: 7 });
+    expect(agendaIntent('early_end_propose', v, step)).toEqual({
+      kind: 'early_end_propose',
+      basedOnVersion: 7,
+    });
+    expect(agendaIntent('reorder', v, step, undefined, ['C', 'B'])).toEqual({
+      kind: 'reorder',
+      basedOnVersion: 7,
+      order: ['C', 'B'],
+    });
+  });
+
+  it('answers the shown request with its requestedAt', () => {
+    const v = running(240, { earlyEnds: [earlyEnd(230)] });
+    expect(
+      agendaIntent('early_end_vote', v, agendaStep(v, at(240)), 'decline'),
+    ).toEqual({
+      kind: 'early_end_vote',
+      vote: 'decline',
+      requestedAt: iso(230),
+    });
+  });
+});
+
+describe('who is next comes from the server', () => {
+  it('uses the timeline’s next, never a scan of the slots', () => {
+    const tl = running(100, { next: 'D' });
+    expect(agendaStep(tl, at(100)).next).toBe('D');
+    expect(
+      agendaStep(timeline(-60, { phase: 'not_started', next: 'C' }), at(-60))
+        .next,
+    ).toBe('C');
+  });
+
+  it('follows the server’s pending order across a boundary it has not confirmed', () => {
+    const tl = running(100, {
+      pending: [
+        { slotId: 'tB', ownerId: 'B' },
+        { slotId: 'tD', ownerId: 'D' },
+        { slotId: 'tC', ownerId: 'C' },
+      ],
+    });
+    // tB is projected current at 320; tD comes before tC in the server's order
+    // but starts later in the (stale) slots, so the first pending turn after tB
+    // that starts after it is named.
+    expect(agendaStep(tl, at(320)).next).toBe('D');
   });
 });

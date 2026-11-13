@@ -2,8 +2,10 @@ import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import {
   agendaAt as at,
+  agendaEarlyEnd as earlyEnd,
   agendaIso as iso,
   agendaTimeline as timeline,
+  agendaView,
   runningAgenda as running,
 } from '@sneat/ext-meeting/testing';
 import { readFileSync } from 'node:fs';
@@ -13,9 +15,14 @@ import {
   MEETING_AGENDA_LABELS_DE,
   MEETING_AGENDA_LABELS_EN,
 } from './meeting-agenda-labels';
-import { IMeetingAgendaTimeline } from './meeting-agenda-timeline';
 import {
-  IMeetingAgendaAction,
+  IMeetingAgendaAllowed,
+  IMeetingAgendaIntent,
+  IMeetingAgendaPending,
+  IMeetingAgendaTimeline,
+  IMeetingAgendaView,
+} from './meeting-agenda-timeline';
+import {
   MeetingAgendaComponent,
   agendaButtonName,
 } from './meeting-agenda.component';
@@ -24,35 +31,35 @@ import {
   imports: [MeetingAgendaComponent],
   template: `
     <sneat-meeting-agenda
-      [timeline]="timeline()"
+      [view]="view()"
+      [pending]="pending()"
       [labels]="labels()"
-      [me]="me()"
       [names]="names"
       [now]="now()"
       timeZone="UTC"
       locale="en-GB"
       hourCycle="h23"
-      (action)="actions.push($event)"
+      (adjust)="intents.push($event)"
     />
   `,
 })
 class HostComponent {
-  readonly timeline = signal<IMeetingAgendaTimeline>(running(100));
+  readonly view = signal<IMeetingAgendaView>(agendaView(running(100)));
+  readonly pending = signal<IMeetingAgendaPending | undefined>(undefined);
   readonly labels = signal<IMeetingAgendaLabels>(MEETING_AGENDA_LABELS_EN);
-  readonly me = signal<string | undefined>('B');
   readonly now = signal(new Date(at(100)));
   readonly names = { A: 'Maria', B: 'Daniel', C: 'Aiko', D: 'Priya' };
-  readonly actions: IMeetingAgendaAction[] = [];
+  readonly intents: IMeetingAgendaIntent[] = [];
 }
 
-const allowAll = {
-  extend: true,
+const allowAll: Partial<IMeetingAgendaAllowed> = {
+  extend_60: true,
   done: true,
   skip: true,
   pause: true,
   resume: true,
-  endEarlyRequest: true,
-  endEarlyVote: true,
+  early_end_propose: true,
+  early_end_vote: true,
 };
 
 describe('MeetingAgendaComponent', () => {
@@ -68,6 +75,20 @@ describe('MeetingAgendaComponent', () => {
     host.now.set(new Date(at(sec)));
     render();
   };
+  const show = (
+    tl: IMeetingAgendaTimeline,
+    allowed: Partial<IMeetingAgendaAllowed> = {},
+    viewer = 'B',
+  ) => {
+    host.view.set(agendaView(tl, allowed, viewer));
+    render();
+  };
+  const get = (id: string): HTMLElement => {
+    const e = el(id);
+    if (!e) throw new Error(`no [data-testid="${id}"]`);
+    return e;
+  };
+  const disabled = (id: string) => el(id)?.hasAttribute('disabled');
 
   beforeEach(() => {
     TestBed.configureTestingModule({});
@@ -78,15 +99,14 @@ describe('MeetingAgendaComponent', () => {
   afterEach(() => TestBed.resetTestingModule());
 
   it('never uses the room’s client timer (D5, Fable-m14)', () => {
-    const src = readFileSync(
-      join(__dirname, 'meeting-agenda.component.ts'),
-      'utf8',
-    );
     const uses = /import[^;]*\bTimerService\b|inject\(\s*TimerService/;
-    expect(src).not.toMatch(uses);
     for (const f of [
+      'meeting-agenda.component.ts',
       'meeting-agenda-timeline.ts',
+      'meeting-agenda-wire.ts',
+      'meeting-agenda-client.ts',
       'meeting-agenda-list.component.ts',
+      'meeting-agenda-now.component.ts',
       'meeting-agenda-vote.component.ts',
     ]) {
       expect(readFileSync(join(__dirname, f), 'utf8')).not.toMatch(uses);
@@ -97,86 +117,114 @@ describe('MeetingAgendaComponent', () => {
     at$(210);
     const now = () =>
       Array.from(
-        el('agenda-now')!.querySelectorAll('.who, .clock, .sub'),
+        get('agenda-now').querySelectorAll('.who, .clock, .sub'),
         (e) => e.textContent?.trim(),
       );
     expect(now()).toEqual(["Maria's turn", '1:45 left', "You're next"]);
-    host.me.set('D');
-    render();
+    show(running(100), {}, 'D');
     expect(now()).toEqual(["Maria's turn", '1:45 left', 'Next: Daniel']);
-    expect(text('agenda-summary')).toBe("Maria's turn · 1:45 left");
+    expect(text('agenda-summary')).toBe(
+      "Maria's turn · 1:45 left Next: Daniel",
+    );
     expect(text('agenda-clock')).toBe('1:45 left');
     expect(el('agenda-row-tA-1')?.dataset['state']).toBe('current');
   });
 
-  it('says "Your turn" to the speaker', () => {
-    host.me.set('A');
+  it('says "Your turn" to the speaker, with an accent fill', () => {
+    show(running(100), {}, 'A');
     at$(210);
-    expect(text('agenda-summary')).toBe('Your turn · 1:45 left');
+    const line = get('agenda-summary').querySelector('.line');
+    expect(line?.textContent?.trim()).toBe('Your turn · 1:45 left');
+    expect(line?.classList).toContain('mine');
+    expect(get('agenda-now').querySelector('.who.mine')).not.toBeNull();
   });
 
   it('shows no buttons without the server’s allowed flags', () => {
     expect(fixture.nativeElement.querySelector('.acts')).toBeNull();
-    expect(el('agenda-end_early_request')).toBeNull();
-    expect(el('agenda-end_early_approve')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.more')).toBeNull();
+    expect(el('agenda-vote-approve')).toBeNull();
   });
 
-  it('shows the allowed buttons and sends their payloads with the version and slot', () => {
-    host.timeline.set(running(100, { allowed: allowAll, timelineVersion: 7 }));
-    render();
+  it('emits wire intents with the shown slot', () => {
+    show(running(100, { timelineVersion: 7 }), allowAll);
     expect(
       Array.from(
         fixture.nativeElement.querySelectorAll('.acts button'),
         (b: Element) => b.textContent?.trim(),
       ),
     ).toEqual(['+60 s', "I'm done", 'Skip', 'Pause']);
-    expect(el('agenda-extend')?.getAttribute('aria-label')).toBe(
+    expect(el('agenda-extend_60')?.getAttribute('aria-label')).toBe(
       '+60 s, Add 60 seconds',
     );
-    el('agenda-extend')!.click();
-    render();
-    expect(host.actions).toEqual([
-      { kind: 'extend', timelineVersion: 7, slotId: 'tA', attempt: 1 },
+    get('agenda-extend_60').click();
+    get('agenda-pause').click();
+    expect(host.intents).toEqual([
+      { kind: 'extend_60', basedOnSlot: { id: 'tA', attempt: 1 } },
+      { kind: 'pause' },
     ]);
-    // Busy until the server answers with a newer version.
-    expect(el('agenda-done')?.hasAttribute('disabled')).toBe(true);
-    expect(el('agenda-extend')?.getAttribute('aria-busy')).toBe('true');
-    host.timeline.set(running(100, { allowed: allowAll, timelineVersion: 8 }));
-    render();
-    expect(el('agenda-done')?.hasAttribute('disabled')).toBe(false);
-    el('agenda-pause')!.click();
-    expect(host.actions[1]).toEqual({ kind: 'pause', timelineVersion: 8 });
   });
 
-  it('shows Resume and the paused chip while paused', () => {
-    host.timeline.set(running(100, { allowed: allowAll, paused: true }));
+  it('stays busy until its own outcome arrives, not on any timeline change (minor 8)', () => {
+    show(running(100, { timelineVersion: 7 }), allowAll);
+    host.pending.set({ kind: 'extend_60' });
     render();
+    expect(disabled('agenda-done')).toBe(true);
+    expect(el('agenda-extend_60')?.getAttribute('aria-busy')).toBe('true');
+    expect(el('agenda-done')?.getAttribute('aria-busy')).toBeNull();
+    // Someone else's change moves the version: still busy.
+    show(running(100, { timelineVersion: 8 }), allowAll);
+    expect(disabled('agenda-done')).toBe(true);
+    host.pending.set(undefined);
+    render();
+    expect(disabled('agenda-done')).toBe(false);
+  });
+
+  it('keeps the time while paused and offers Resume', () => {
+    show(running(100, { paused: true }), allowAll);
     expect(el('agenda-pause')).toBeNull();
     expect(text('agenda-resume')).toBe('Resume');
     expect(text('agenda-paused')).toBe('Paused');
-    expect(text('agenda-summary')).toBe("Paused · Maria's turn");
+    expect(text('agenda-clock')).toBe('3:35 left');
+    expect(
+      get('agenda-summary').querySelector('.line')?.textContent?.trim(),
+    ).toBe('Paused · 3:35 left');
   });
 
-  it('never rewinds to an older timeline', () => {
-    host.timeline.set(running(100, { timelineVersion: 5 }));
-    render();
-    host.timeline.set(running(100, { timelineVersion: 4, paused: true }));
-    render();
-    expect(el('agenda-paused')).toBeNull();
+  it('offers the master seat only as the server allows', () => {
+    expect(el('agenda-master_set')).toBeNull();
+    show(running(100), { master_set: true });
+    expect(text('agenda-master_set')).toBe('Become meeting master');
+    get('agenda-master_set').click();
+    expect(host.intents).toEqual([{ kind: 'master_set' }]);
+    show(running(100, { master: 'B' }), { master_release: true });
+    expect(el('agenda-master_set')).toBeNull();
+    expect(text('agenda-master_release')).toBe('Release meeting master');
+    expect(
+      fixture.nativeElement.querySelector('.master')?.textContent,
+    ).toContain('Meeting master: You');
+  });
+
+  it('renders the view it is given (the client orders the answers)', () => {
+    show(running(100, { timelineVersion: 5 }));
+    show(running(100, { timelineVersion: 4, paused: true }));
+    expect(el('agenda-paused')).not.toBeNull();
   });
 
   it('waits by name for a speaker not seen yet', () => {
-    host.me.set('D');
-    host.timeline.set(
+    show(
       running(100, {
         expected: [
           { id: 'A', state: 'connected' },
           { id: 'B', state: 'left' },
         ],
       }),
+      {},
+      'D',
     );
     at$(320);
-    expect(text('agenda-summary')).toBe('Waiting for Daniel…');
+    expect(
+      get('agenda-summary').querySelector('.line')?.textContent?.trim(),
+    ).toBe('Waiting for Daniel…');
     expect(el('agenda-row-tB-1')?.dataset['state']).toBe('waiting');
   });
 
@@ -200,7 +248,7 @@ describe('MeetingAgendaComponent', () => {
     });
 
     it('tells the speaker about one minute left', () => {
-      host.me.set('A');
+      show(running(100), {}, 'A');
       at$(254);
       at$(255);
       expect(live()).toBe('One minute left in your turn');
@@ -209,38 +257,24 @@ describe('MeetingAgendaComponent', () => {
 
   describe('the end-early vote', () => {
     const withVote = (over: object = {}) =>
-      running(240, {
-        allowed: { endEarlyVote: true, endEarlyRequest: true },
-        timelineVersion: 9,
-        earlyEnds: [
-          {
-            requestedAt: iso(230),
-            requestedBy: 'A',
-            lapsesAt: iso(290),
-            voters: ['A', 'B', 'C'],
-            approvals: ['A'],
-            outcome: 'pending',
-            approvedAt: null,
-            effectiveAt: null,
-            ...over,
-          },
-        ],
-      });
+      running(240, { timelineVersion: 9, earlyEnds: [earlyEnd(230, over)] });
 
-    it('offers to propose ending early only when allowed and no vote runs', () => {
-      host.timeline.set(running(100, { allowed: { endEarlyRequest: true } }));
-      render();
-      el('agenda-end_early_request')!.click();
-      expect(host.actions).toEqual([
-        { kind: 'end_early_request', timelineVersion: 1 },
+    it('offers to propose ending early as a button only when allowed and no vote runs', () => {
+      show(running(100), { early_end_propose: true });
+      const b = get('agenda-early_end_propose');
+      expect(b.closest('.more')).not.toBeNull();
+      expect(b.textContent?.trim()).toBe('Propose to end early');
+      b.click();
+      expect(host.intents).toEqual([
+        { kind: 'early_end_propose', basedOnVersion: 1 },
       ]);
-      host.timeline.set(withVote());
+      show(withVote(), { early_end_propose: true, early_end_vote: true });
       at$(240);
-      expect(el('agenda-end_early_request')).toBeNull();
+      expect(el('agenda-early_end_propose')).toBeNull();
     });
 
-    it('shows counts only, never who agreed, and answers with the request’s key', () => {
-      host.timeline.set(withVote());
+    it('shows counts only, never who agreed, and answers the request with two equal real votes', () => {
+      show(withVote(), { early_end_vote: true });
       at$(240);
       expect(text('vote-count')).toBe('1 of 3 agreed');
       const vote = fixture.nativeElement.querySelector(
@@ -251,34 +285,60 @@ describe('MeetingAgendaComponent', () => {
       expect(text('agenda-live')).toBe(
         'Maria proposes to end the agenda early',
       );
-      el('agenda-end_early_approve')!.click();
-      expect(host.actions).toEqual([
-        {
-          kind: 'end_early_approve',
-          timelineVersion: 9,
-          requestedAt: iso(230),
-        },
+      expect(text('agenda-vote-approve')).toBe('End agenda now');
+      expect(text('agenda-vote-decline')).toBe('Keep going');
+      get('agenda-vote-decline').click();
+      get('agenda-vote-approve').click();
+      expect(host.intents).toEqual([
+        { kind: 'early_end_vote', vote: 'decline', requestedAt: iso(230) },
+        { kind: 'early_end_vote', vote: 'approve', requestedAt: iso(230) },
       ]);
     });
 
-    it('keeps a decline local and shows the result', () => {
-      host.timeline.set(withVote());
+    it('marks the vote in flight busy, and shows the server’s result (M9)', () => {
+      show(withVote(), { early_end_vote: true });
       at$(240);
-      el('agenda-end_early_decline')!.click();
+      host.pending.set({ kind: 'early_end_vote', vote: 'decline' });
       render();
-      expect(host.actions[0]).toMatchObject({
-        kind: 'end_early_decline',
-        requestedAt: iso(230),
-      });
-      expect(el('agenda-end_early_approve')).toBeNull();
-      host.timeline.set({
-        ...withVote({ outcome: 'lapsed' }),
-        timelineVersion: 10,
-      });
-      at$(292);
+      expect(el('agenda-vote-decline')?.getAttribute('aria-busy')).toBe('true');
+      expect(el('agenda-vote-approve')?.getAttribute('aria-busy')).toBeNull();
+      expect(disabled('agenda-vote-approve')).toBe(true);
+      host.pending.set(undefined);
+      show(withVote({ outcome: 'declined', declinedAt: iso(241) }));
+      at$(242);
       expect(text('vote-result')).toBe(
         'Not everyone agreed. The agenda goes on.',
       );
+    });
+
+    it('takes everything from the server after a reload: my approval, whether I may vote', () => {
+      show(withVote({ approvals: ['A', 'B'] }), { early_end_vote: false });
+      at$(240);
+      expect(text('vote-count')).toBe('2 of 3 agreed');
+      expect(text('vote-mine')).toBe('You agreed');
+      expect(el('agenda-vote-approve')).toBeNull();
+      show(withVote(), { early_end_vote: false }, 'C');
+      expect(el('agenda-vote-approve')).toBeNull();
+      expect(el('vote-mine')).toBeNull();
+    });
+
+    it('keeps counting down while the agenda is paused', () => {
+      show(
+        running(240, {
+          paused: true,
+          pausedAt: iso(235),
+          effectiveNow: iso(235),
+          earlyEnds: [earlyEnd(230)],
+        }),
+      );
+      at$(240);
+      expect(
+        fixture.nativeElement.querySelector('.meta')?.textContent,
+      ).toContain('Closes in 0:50');
+      at$(260);
+      expect(
+        fixture.nativeElement.querySelector('.meta')?.textContent,
+      ).toContain('Closes in 0:30');
     });
   });
 
@@ -290,15 +350,20 @@ describe('MeetingAgendaComponent', () => {
         .querySelector('sneat-meeting-agenda')
         .getAttribute('lang'),
     ).toBe('de');
-    expect(text('agenda-summary')).toBe('Maria ist dran · noch 1:45');
+    expect(
+      get('agenda-summary').querySelector('.line')?.textContent?.trim(),
+    ).toBe('Maria ist dran · noch 1:45');
   });
 
-  it('counts down to the start before it', () => {
-    host.timeline.set(
-      timeline(-170, { phase: 'not_started', timelineVersion: 2 }),
-    );
+  it('says when it starts, with the countdown, before it', () => {
+    show(timeline(-170, { phase: 'not_started', timelineVersion: 2 }));
     at$(-170);
-    expect(text('agenda-summary')).toBe('Starts at 19:00 · in 3 min');
+    expect(
+      get('agenda-summary').querySelector('.line')?.textContent?.trim(),
+    ).toBe('Starts at 19:00 · in 3 min');
+    expect(get('agenda-now').querySelector('.who')?.textContent?.trim()).toBe(
+      'Starts at 19:00 · in 3 min',
+    );
   });
 });
 

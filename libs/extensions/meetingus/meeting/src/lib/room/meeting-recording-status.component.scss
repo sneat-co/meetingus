@@ -17,26 +17,25 @@ p {
   flex: 1 1 100%;
   font-weight: 600;
 }
-.mine,
-.note {
-  flex: 1 1 auto;
+/* The answer and its change in one row: withdrawing is a button as large
+   as the answer was. */
+.mine {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
   font-size: 0.875rem;
 }
 .note {
-  flex-basis: 100%;
-  opacity: 0.8;
+  flex: 1 1 100%;
+  font-size: 0.875rem;
+  opacity: 0.85;
 }
-.link {
-  margin-inline-start: 6px;
-  padding: 0;
-  border: 0;
-  background: none;
+a {
   color: var(--smr-accent, LinkText);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
 }
-.control {
+.btn {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -48,6 +47,8 @@ p {
   background: none;
   color: inherit;
   font: inherit;
+  /* "Change my answer" and Start / Stop read as one set. */
+  font-size: 0.9375rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -55,7 +56,7 @@ p {
   border-color: var(--smr-danger-fg, #c5221f);
   color: var(--smr-danger-fg, #c5221f);
 }
-.control:disabled {
+.btn:disabled {
   opacity: 0.7;
   cursor: default;
 }

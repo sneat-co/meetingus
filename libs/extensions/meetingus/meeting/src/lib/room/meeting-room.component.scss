@@ -66,13 +66,15 @@
   position: relative;
   width: 100%;
   margin-inline: auto;
-  overflow: hidden;
   box-sizing: border-box;
+  overflow: hidden;
   border: 1px solid var(--smr-line);
   border-radius: var(--smr-radius, 12px);
   background: var(--smr-stage, #0e0f12);
-  /* The stage is dark in every theme: what sits on it (buttons of the
-     invitation, the list of people) takes the stage's colours. */
+}
+/* The stage is dark in every theme: what sits on it (buttons of the
+   invitation, the list of people) takes the stage's colours. */
+.stage {
   --smr-text: var(--smr-stage-text, #e9eaee);
   color: var(--smr-text);
   --smr-surface: rgb(255 255 255 / 0.1);
@@ -80,18 +82,24 @@
   --smr-panel: #1b1d22;
 }
 :host([data-view='call']) .stage {
-  aspect-ratio: 16 / 10;
-  min-height: 220px;
-  max-height: calc(var(--smr-cap) - var(--smr-peek, 0px));
+  height: var(--smr-stage-h);
 }
 /* Never wider than 16:9 of that height, centred; the status, controls and
    people line up with the video's edges. */
 :host([data-view='call']) .main {
   /* The controls fit themselves to this column, not to the room. */
+  position: relative;
   container-type: inline-size;
   width: 100%;
   max-width: calc(var(--smr-cap) * 16 / 9);
   margin-inline: auto;
+  /* 16:10 of the column, within the cap (one value, so the consent panel
+     can sit exactly over the stage's lower part). */
+  --smr-stage-h: clamp(
+    220px,
+    62.5cqi,
+    calc(var(--smr-cap) - var(--smr-peek, 0px))
+  );
 }
 :host([data-view='invite']) .stage {
   max-width: 720px;
@@ -183,12 +191,16 @@ p {
 .notice .icon {
   stroke: var(--smr-danger-fg, #c5221f);
 }
-@container (max-width: 600px) {
-  /* Phones: a tall stage that still leaves the controls in view. */
-  :host([data-view='call']) .stage {
-    aspect-ratio: auto;
-    height: min(calc(var(--smr-cap) - var(--smr-peek, 0px)), 135cqi);
-    min-height: 0;
+@container sneat-meeting-room (max-width: 600px) {
+  /* Phones: a tall stage that still leaves the controls in view; compact
+     while the consent prompt is open under them. */
+  :host([data-view='call']) .main {
+    --smr-stage-h: min(calc(var(--smr-cap) - var(--smr-peek, 0px)), 135cqi);
+  }
+  :host([data-view='call'])
+    ::ng-deep
+    .main:has(> .consent > :is([data-shows='prompt'], [data-shows='problem'])) {
+    --smr-stage-h: min(calc(var(--smr-cap) - var(--smr-peek, 0px)), 40dvh);
   }
 }
 /* Side content under the call (phones): its first line stays in view too.
@@ -198,17 +210,18 @@ p {
     --smr-peek: var(--smr-aside-peek, 64px);
   }
 }
-/* The consent prompt (it draws itself): a section of the invitation before
-   the call; in the call it takes the stage, which grows to fit it while the
-   video stays mounted behind. Never a scroll inside a scroll. */
-.consent {
-  position: relative;
-  z-index: 2;
+/* The consent slot comes after the controls and the people after it (see
+   the slot); while it shows before joining, the stage is its card's top. */
+sneat-meeting-room-people {
+  order: 2;
 }
-:host(:not([data-view='invite']))
+:host ::ng-deep .consent:not(:has(> :not([hidden]))) {
+  display: none;
+}
+:host([data-view='invite'])
   ::ng-deep
-  .stage:has(> .consent > :not([hidden])) {
-  aspect-ratio: auto;
-  height: auto;
-  max-height: none;
+  .main:has(> .consent > :not([hidden]))
+  > .stage {
+  border-bottom: 0;
+  border-radius: var(--smr-radius, 12px) var(--smr-radius, 12px) 0 0;
 }

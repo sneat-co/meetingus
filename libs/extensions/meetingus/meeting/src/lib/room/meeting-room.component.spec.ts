@@ -38,6 +38,8 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       [statusNote]="statusNote()"
       [testLabel]="testLabel()"
       [recording]="recording()"
+      [recordingAction]="recordingAction()"
+      (recordingPressed)="events.push('recording-pressed')"
       [startCameraOn]="startCameraOn()"
       [allowAudioOnly]="allowAudioOnly()"
       [roster]="roster()"
@@ -79,6 +81,7 @@ class HostComponent {
   readonly labels = signal<IMeetingRoomLabels>(MEETING_ROOM_LABELS_EN);
   readonly agenda = signal('Opening');
   readonly consentShown = signal(false);
+  readonly recordingAction = signal('');
   readonly delight = signal<IMeetingRoomDelight>({});
   readonly previewTimeoutMs = signal(20000);
   readonly events: string[] = [];
@@ -800,16 +803,37 @@ describe('MeetingRoomComponent', () => {
       expect(q('[data-testid="live"]')?.children[1].textContent).toBe('');
     });
 
-    it('keeps the consent prompt the same element before and in the call, over the stage', async () => {
+    it('keeps the consent prompt the same element before and in the call, never inside the stage or over the controls', async () => {
       host.consentShown.set(true);
       fixture.detectChanges();
       const prompt = q('.consent-prompt');
-      expect(prompt?.closest('.stage')).not.toBeNull();
-      expect(prompt?.closest('[data-testid="invite"]')).toBeNull();
+      const slot = q('[data-testid="room-consent"]');
+      expect(prompt?.parentElement).toBe(slot);
+      expect(prompt?.closest('.stage')).toBeNull();
       await enter();
       expect(view()).toBe('call');
       expect(q('.consent-prompt')).toBe(prompt);
-      expect(prompt?.closest('.stage')).not.toBeNull();
+      // In the call it follows the controls (phones: a section under them).
+      const controls = q('sneat-meeting-room-controls') as HTMLElement;
+      expect(
+        controls.compareDocumentPosition(slot as HTMLElement) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it('the recording pill opens "Change my answer" when the host gives it that action', async () => {
+      host.recording.set({ state: 'recording' });
+      await enter();
+      expect(q('[data-testid="recording"]')?.tagName).toBe('P');
+      host.recordingAction.set('Change my answer');
+      fixture.detectChanges();
+      const pill = q('[data-testid="recording"]') as HTMLElement;
+      expect(pill.tagName).toBe('BUTTON');
+      expect(pill.getAttribute('aria-label')).toBe(
+        'Recording, Change my answer',
+      );
+      pill.click();
+      expect(host.events).toContain('recording-pressed');
     });
 
     it('shows the recording pill during a call and keeps it while reconnecting', async () => {

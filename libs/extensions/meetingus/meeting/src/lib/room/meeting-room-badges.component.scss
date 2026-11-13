@@ -16,6 +16,23 @@
   font-size: 0.8125rem;
   font-weight: 700;
 }
+button.pill {
+  position: relative;
+  border: 0;
+  font-family: inherit;
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* A 44 px target around the small pill. */
+button.pill::after {
+  content: '';
+  position: absolute;
+  inset: -10px -6px;
+}
+button.pill:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
 .rec {
   margin: 0;
   background: var(--smr-danger, #c5221f);

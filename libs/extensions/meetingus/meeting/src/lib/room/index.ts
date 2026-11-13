@@ -8,6 +8,7 @@ export * from './meeting-room-view';
 export * from './meeting-room.component';
 export * from './meeting-agenda-timeline';
 export * from './meeting-agenda-labels';
+export * from './meeting-agenda-client';
 export * from './meeting-agenda.component';
 export { agendaVoteAnnouncement } from './meeting-agenda-vote.component';
 export * from './meeting-consent';

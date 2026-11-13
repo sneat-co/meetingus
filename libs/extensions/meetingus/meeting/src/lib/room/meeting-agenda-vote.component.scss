@@ -1,8 +1,9 @@
-/* A section of the agenda, set apart by rules (never a card in the card). */
+/* A section of the agenda, set apart by one rule above it (never a card in
+   the card, and no rule left dangling when the folded sheet hides the list). */
 :host {
   display: block;
-  padding: 12px 0;
-  border-block: 1px solid
+  padding-top: 12px;
+  border-top: 1px solid
     var(--smr-line, color-mix(in srgb, currentColor 25%, transparent));
 }
 div {
@@ -29,8 +30,10 @@ p {
 .acts {
   flex-direction: row;
 }
+/* Both answers look alike: the agenda never leans on a vote. */
 button {
   flex: 1 1 0;
+  min-width: 0;
   min-height: 44px;
   padding: 0 8px;
   border: 1px solid
@@ -42,9 +45,9 @@ button {
   font-weight: 600;
   cursor: pointer;
 }
-/* Both answers look alike: the agenda never leans on a vote. */
 button:disabled {
   opacity: 0.6;
+  cursor: default;
 }
 button:focus-visible {
   outline: 3px solid var(--smr-accent, Highlight);

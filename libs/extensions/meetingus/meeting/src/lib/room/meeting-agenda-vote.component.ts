@@ -6,7 +6,9 @@ import {
   output,
 } from '@angular/core';
 import {
+  IMeetingAgendaPending,
   IMeetingAgendaVote,
+  MeetingAgendaVoteChoice,
   formatAgendaClock,
 } from './meeting-agenda-timeline';
 import { IMeetingAgendaLabels } from './meeting-agenda-labels';
@@ -33,7 +35,11 @@ export function agendaVoteAnnouncement(
   return next.status === 'approved' ? l.voteApproved : l.voteLapsed;
 }
 
-/** The end-early vote, or its result; internal to `<sneat-meeting-agenda>`. */
+/**
+ * The end-early vote, or its result; internal to `<sneat-meeting-agenda>`.
+ * Both answers are real adjustments (`early_end_vote` approve / decline) and
+ * look alike: the agenda never leans on a vote. Who declined is never shown.
+ */
 @Component({
   selector: 'sneat-meeting-agenda-vote',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -48,27 +54,29 @@ export function agendaVoteAnnouncement(
           }}</span>
           <span aria-hidden="true"> · {{ labels().voteCloses(closes()) }}</span>
         </p>
-        @if (answered()) {
-          <p class="mine" data-testid="vote-mine">{{ answered() }}</p>
-        } @else if (canVote() && vote().iAmVoter) {
+        @if (vote().iApproved) {
+          @if (!mine()) {
+            <p class="mine" data-testid="vote-mine">
+              {{ labels().youApproved }}
+            </p>
+          }
+        } @else if (canVote()) {
           <div class="acts">
-            <button
-              type="button"
-              data-testid="agenda-end_early_approve"
-              [disabled]="!!busy()"
-              [attr.aria-busy]="busy() === 'end_early_approve' ? 'true' : null"
-              (click)="answer.emit(true)"
-            >
-              {{ labels().approve }}
-            </button>
-            <button
-              type="button"
-              data-testid="agenda-end_early_decline"
-              [disabled]="!!busy()"
-              (click)="answer.emit(false)"
-            >
-              {{ labels().decline }}
-            </button>
+            @for (c of choices; track c) {
+              <button
+                type="button"
+                [attr.data-testid]="'agenda-vote-' + c"
+                [disabled]="!!pending()"
+                [attr.aria-busy]="
+                  pending()?.kind === 'early_end_vote' && pending()?.vote === c
+                    ? 'true'
+                    : null
+                "
+                (click)="answer.emit(c)"
+              >
+                {{ c === 'approve' ? labels().approve : labels().decline }}
+              </button>
+            }
           </div>
         }
       </div>
@@ -91,22 +99,20 @@ export class MeetingAgendaVoteComponent {
   readonly by = input('');
   /** The viewer asked. */
   readonly mine = input(false);
+  /** The server's `allowed.early_end_vote` for the viewer. */
   readonly canVote = input(false);
-  /** The viewer chose to continue (kept locally: the server records approvals only). */
-  readonly declined = input(false);
-  readonly busy = input<string | undefined>(undefined);
-  readonly answer = output<boolean>();
+  /** The action in flight. */
+  readonly pending = input<IMeetingAgendaPending | undefined>(undefined);
+  readonly answer = output<MeetingAgendaVoteChoice>();
 
+  protected readonly choices: readonly MeetingAgendaVoteChoice[] = [
+    'approve',
+    'decline',
+  ];
   protected readonly question = computed(() =>
     this.mine() ? this.labels().voteMine : this.labels().voteTitle(this.by()),
   );
   protected readonly closes = computed(() =>
     formatAgendaClock(this.vote().lapsesInMs),
   );
-  protected readonly answered = computed(() => {
-    const l = this.labels();
-    if (this.vote().iApproved && !this.mine()) return l.youApproved;
-    if (this.declined()) return l.youDeclined;
-    return '';
-  });
 }

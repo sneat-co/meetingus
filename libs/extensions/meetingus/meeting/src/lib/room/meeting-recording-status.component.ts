@@ -6,11 +6,11 @@ import {
   output,
 } from '@angular/core';
 import {
-  IMeetingConsentContext,
   IMeetingConsentLabels,
   IMeetingConsentState,
   consentControl,
   consentMineText,
+  consentProblem,
   consentStatusText,
   consentText,
 } from './meeting-consent';
@@ -18,19 +18,20 @@ import { MeetingSpinnerComponent } from './meeting-spinner.component';
 
 /**
  * The recording line of the call: where recording stands in one sentence
- * (counts only, never who), the viewer's own answer with "Change my
- * answer", and Start / Stop recording when the host says the viewer may.
- * It draws no indicator of its own and says nothing aloud: the room's
- * recording pill and live region speak for the same state (give the room
- * `meetingConsentRecording(state, labels)`), so there is one source of
- * truth. Put it with the agenda, beside the video or under the controls.
+ * (never who, never how many), the viewer's own answer with a "Change my
+ * answer" button as easy to reach as the answer was, and Start / Stop
+ * recording when the host says the viewer may. It draws no indicator of its
+ * own and says nothing aloud: the room's recording pill and live region
+ * speak for the same state (give the room `meetingConsentRecording(state,
+ * labels)`), so there is one source of truth. Put it with the agenda,
+ * beside the video or under the controls.
  */
 @Component({
   imports: [MeetingSpinnerComponent],
   selector: 'sneat-meeting-recording-status',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
-    '[attr.lang]': 'labels().lang',
+    '[attr.lang]': 'labels().locale',
     '[attr.hidden]': 'empty() ? "" : null',
     '[attr.data-recording]': 'state().recording',
   },
@@ -40,25 +41,28 @@ import { MeetingSpinnerComponent } from './meeting-spinner.component';
       <p class="status" data-testid="recording-line">{{ status() }}</p>
     }
     @if (mine()) {
-      <p class="mine">
+      <div class="mine">
         <span data-testid="recording-mine">{{ mine() }}</span>
         <button
           type="button"
-          class="link"
+          class="btn"
           data-testid="consent-change"
           (click)="changeAnswer.emit()"
         >
           {{ labels().changeAnswer }}
         </button>
-      </p>
+      </div>
     }
-    @if (withdrawnNote()) {
-      <p class="note" data-testid="withdrawn-note">{{ withdrawnNote() }}</p>
+    @if (withdrawnNote(); as n) {
+      <p class="note" data-testid="withdrawn-note">
+        {{ n.before }}<a [href]="'mailto:' + n.email">{{ n.email }}</a
+        >{{ n.after }}
+      </p>
     }
     @if (control(); as c) {
       <button
         type="button"
-        class="control"
+        class="btn"
         [class.stop]="c === 'stop'"
         data-testid="recording-control"
         [attr.data-control]="c"
@@ -86,7 +90,6 @@ import { MeetingSpinnerComponent } from './meeting-spinner.component';
 export class MeetingRecordingStatusComponent {
   readonly state = input.required<IMeetingConsentState>();
   readonly labels = input.required<IMeetingConsentLabels>();
-  readonly context = input<IMeetingConsentContext>({ moderators: '' });
   /** "Change my answer": open the prompt (`[(changing)]` of `<sneat-meeting-consent>`). */
   readonly changeAnswer = output<void>();
   readonly startRecording = output<void>();
@@ -103,11 +106,23 @@ export class MeetingRecordingStatusComponent {
   protected readonly mine = computed(() =>
     consentMineText(this.state(), this.labels()),
   );
+  /** After a series withdrawal only; the privacy address is a mail link. */
   protected readonly withdrawnNote = computed(() => {
     const s = this.state();
-    return s.mine === 'withdrawn' && s.request
-      ? this.labels().withdrawnNote(consentText(s.request, this.context()))
-      : '';
+    const r = s.request;
+    if (s.mine !== 'withdrawn' || !r || consentProblem(r, this.labels())) {
+      return undefined;
+    }
+    const t = consentText(r);
+    const text = this.labels().withdrawnNote(t);
+    const at = text.lastIndexOf(t.privacyEmail);
+    return at < 0
+      ? { before: text, email: t.privacyEmail, after: '' }
+      : {
+          before: text.slice(0, at),
+          email: t.privacyEmail,
+          after: text.slice(at + t.privacyEmail.length),
+        };
   });
   protected readonly empty = computed(
     () => !this.status() && !this.mine() && !this.control(),

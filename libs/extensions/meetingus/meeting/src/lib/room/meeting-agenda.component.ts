@@ -10,19 +10,22 @@ import {
   effect,
   inject,
   input,
-  linkedSignal,
   output,
   signal,
   untracked,
 } from '@angular/core';
 import {
+  IMeetingAgendaIntent,
+  IMeetingAgendaPending,
   IMeetingAgendaStep,
-  IMeetingAgendaTimeline,
+  IMeetingAgendaView,
+  MeetingAgendaAdjustKind,
+  MeetingAgendaVoteChoice,
+  agendaIntent,
   agendaRows,
   agendaStep,
   agendaStepKey,
   formatAgendaClock,
-  newerTimeline,
 } from './meeting-agenda-timeline';
 import {
   IMeetingAgendaLabels,
@@ -42,31 +45,8 @@ import { formatMeetingTime } from './meeting-room-view';
 
 let nextId = 0;
 
-/** What the viewer pressed; the host sends it with `room_agenda_adjust`. */
-export type MeetingAgendaActionKind =
-  | 'extend'
-  | 'done'
-  | 'skip'
-  | 'pause'
-  | 'resume'
-  | 'end_early_request'
-  | 'end_early_approve'
-  /** Not a server adjustment (a request lapses unless all approve): the host may ignore it. */
-  | 'end_early_decline';
-
-export interface IMeetingAgendaAction {
-  readonly kind: MeetingAgendaActionKind;
-  /** The timeline the person was looking at. */
-  readonly timelineVersion: number;
-  /** The slot it is about (extend, done, skip). */
-  readonly slotId?: string;
-  readonly attempt?: number;
-  /** The end-early request it answers. */
-  readonly requestedAt?: string;
-}
-
 interface IAgendaButton {
-  kind: MeetingAgendaActionKind;
+  kind: MeetingAgendaAdjustKind;
   short: string;
   full: string;
   name: string | null;
@@ -87,10 +67,13 @@ export function agendaButtonName(
 /**
  * The agenda of a structured session, beside the video on wide screens and
  * as a sheet under the controls on phones (one summary line, "Maria's turn
- * · 1:45 left", always visible). It renders the server's timeline as it is:
- * it never computes an order or a duration (see `agendaStep`). Actions are
- * outputs only, offered only where the timeline's `allowed` says so; the
- * host sends them with `room_agenda_adjust`. It never touches the legacy
+ * · 1:45 left", and who is next, always visible). Presentational: it renders
+ * the server's view as it is (it never computes an order or a duration, see
+ * `agendaStep`) and offers an action only where `view.allowed` says so. A
+ * press emits `(adjust)` with the wire kind and the staleness fields of what
+ * was on screen; the host sends it (`MeetingAgendaClient.adjust`) and passes
+ * the action in flight back as `pending`, which keeps the buttons busy until
+ * that action's own outcome arrives. It never touches the legacy
  * `TimerService`.
  */
 @Component({
@@ -104,7 +87,7 @@ export function agendaButtonName(
   host: {
     '[attr.lang]': 'labels().lang',
     '[attr.data-layout]': 'layout()',
-    '[attr.data-in-room]': 'inRoom ? "" : null',
+    '[attr.data-in-room]': 'inRoom() ? "" : null',
     '[attr.data-open]': 'open() ? "" : null',
     '[attr.data-kind]': 'step().kind',
     '[attr.data-plain]': 'plain() ? "" : null',
@@ -117,7 +100,7 @@ export function agendaButtonName(
           <p class="master">{{ masterName() }}</p>
         }
       </div>
-      <!-- Phones: the one line that stays when the list is folded;
+      <!-- Phones: the summary that stays when the list is folded;
            wide: the current step in full. -->
       <sneat-meeting-agenda-now
         [summary]="summary()"
@@ -139,8 +122,8 @@ export function agendaButtonName(
               type="button"
               [attr.data-testid]="'agenda-' + b.kind"
               [attr.aria-label]="b.name"
-              [attr.aria-busy]="busy() === b.kind ? 'true' : null"
-              [disabled]="!!busy()"
+              [attr.aria-busy]="pending()?.kind === b.kind ? 'true' : null"
+              [disabled]="!!pending()"
               (click)="act(b.kind)"
             >
               {{ b.short }}
@@ -148,16 +131,15 @@ export function agendaButtonName(
           }
         </div>
       }
-      @if (vote()) {
+      @if (vote(); as v) {
         <sneat-meeting-agenda-vote
-          [vote]="vote()!"
+          [vote]="v"
           [labels]="labels()"
-          [by]="name(vote()!.requestedBy)"
-          [mine]="vote()!.requestedBy === me()"
-          [canVote]="!!allowed().endEarlyVote"
-          [declined]="declinedKey() === vote()!.key"
-          [busy]="busy()"
-          (answer)="voteAnswer($event)"
+          [by]="name(v.requestedBy)"
+          [mine]="v.requestedBy === me()"
+          [canVote]="allowed().early_end_vote"
+          [pending]="pending()"
+          (answer)="act('early_end_vote', $event)"
         />
       }
       <sneat-meeting-agenda-list
@@ -168,16 +150,20 @@ export function agendaButtonName(
         [next]="step().next"
         [labels]="labels()"
       />
-      @if (allowed().endEarlyRequest && !vote() && structured()) {
-        <button
-          type="button"
-          class="propose"
-          data-testid="agenda-end_early_request"
-          [disabled]="!!busy()"
-          (click)="act('end_early_request')"
-        >
-          {{ labels().proposeEnd }}
-        </button>
+      @if (more().length) {
+        <div class="more">
+          @for (b of more(); track b.kind) {
+            <button
+              type="button"
+              [attr.data-testid]="'agenda-' + b.kind"
+              [attr.aria-busy]="pending()?.kind === b.kind ? 'true' : null"
+              [disabled]="!!pending()"
+              (click)="act(b.kind)"
+            >
+              {{ b.full }}
+            </button>
+          }
+        </div>
       }
     </section>
     <p class="sr" role="status" data-testid="agenda-live">{{ said() }}</p>
@@ -185,14 +171,14 @@ export function agendaButtonName(
   styleUrl: './meeting-agenda.component.scss',
 })
 export class MeetingAgendaComponent {
-  /** The latest `room_agenda` response; an older one (lower version) is ignored. */
-  readonly timeline = input.required<IMeetingAgendaTimeline>();
+  /** The viewer's `room_agenda` view (`MeetingAgendaClient.view`), shown as it is. */
+  readonly view = input.required<IMeetingAgendaView>();
+  /** The action in flight (`MeetingAgendaClient.pending`): every button waits for its outcome. */
+  readonly pending = input<IMeetingAgendaPending | undefined>(undefined);
   readonly labels = input.required<IMeetingAgendaLabels>();
-  /** The viewer's participant id, as the timeline names people. */
-  readonly me = input<string | undefined>(undefined);
-  /** Display names by participant id (the host's alias map). */
+  /** Display names by contact id (the host's alias map). */
   readonly names = input<Readonly<Record<string, string>>>({});
-  /** Add to the device clock to read the server's (`meetingClockOffset`). */
+  /** Add to the device clock to read the server's (`MeetingAgendaClient.offsetMs`). */
   readonly clockOffsetMs = input(0);
   /** The host's clock (tests, demos); left out, it ticks each second while something runs. */
   readonly now = input<Date | undefined>(undefined);
@@ -203,52 +189,43 @@ export class MeetingAgendaComponent {
   readonly timeZone = input<string | undefined>(undefined);
   readonly locale = input<string | undefined>(undefined);
   readonly hourCycle = input<'h12' | 'h23' | undefined>(undefined);
-  /** An action the person pressed; send it with `room_agenda_adjust`. */
-  readonly action = output<IMeetingAgendaAction>();
+  /** What the person pressed, in wire kinds; send it with `MeetingAgendaClient.adjust`. */
+  readonly adjust = output<IMeetingAgendaIntent>();
 
   private readonly host =
     inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
   private readonly localeId = inject(LOCALE_ID);
-  protected readonly inRoom = !!this.host.closest?.('sneat-meeting-room');
+  /** Inside a room (its container query decides the layout); read once rendered. */
+  protected readonly inRoom = signal(false);
   protected readonly titleId = `sma-title-${nextId}`;
   protected readonly listId = `sma-list-${nextId++}`;
   protected readonly open = signal(false);
   protected readonly said = signal('');
-  protected readonly busy = signal<MeetingAgendaActionKind | undefined>(
-    undefined,
-  );
-  protected readonly declinedKey = signal<string | undefined>(undefined);
   private readonly ticked = signal(Date.now());
-  private busyVersion = -1;
   private pressed = false;
 
-  /** The newest timeline seen: a late answer to an older poll never rewinds it. */
-  protected readonly accepted = linkedSignal<
-    IMeetingAgendaTimeline,
-    IMeetingAgendaTimeline
-  >({
-    source: this.timeline,
-    computation: (incoming, previous) =>
-      newerTimeline(previous?.value, incoming) ?? incoming,
-  });
+  protected readonly timeline = computed(() => this.view().timeline);
+  protected readonly allowed = computed(() => this.view().allowed);
+  protected readonly me = computed(
+    () => this.view().viewer.participantId || undefined,
+  );
   private readonly clockNow = computed(
     () => this.now()?.getTime() ?? this.ticked(),
   );
   protected readonly step = computed(() =>
     agendaStep(
-      this.accepted(),
+      this.timeline(),
       this.clockNow(),
       this.clockOffsetMs(),
       this.me(),
     ),
   );
-  protected readonly allowed = computed(() => this.accepted().allowed ?? {});
   protected readonly rows = computed(() =>
-    agendaRows(this.accepted(), this.step()),
+    agendaRows(this.timeline(), this.step()),
   );
   private readonly startTime = computed(() => {
-    const first = this.accepted().slots.find((s) => s.start)?.start;
+    const first = this.timeline().slots.find((s) => s.start)?.start;
     if (!first) return undefined;
     return formatMeetingTime(first, {
       timeZone: this.timeZone(),
@@ -293,21 +270,18 @@ export class MeetingAgendaComponent {
     return this.nextIsMe() ? l.youAreNext : l.nextUp(this.name(s.next));
   });
   protected readonly masterName = computed(() => {
-    const m = this.accepted().master;
+    const m = this.timeline().master;
     return m ? this.labels().master(this.name(m)) : '';
   });
-  protected readonly structured = computed(() =>
-    ['opening', 'turn', 'closing', 'waiting'].includes(this.step().kind),
-  );
   protected readonly vote = computed(() => this.step().vote);
 
-  /** The buttons the server allows now, in a fixed order. */
+  /** The turn's buttons the server allows now, in a fixed order. */
   protected readonly buttons = computed<IAgendaButton[]>(() => {
     const s = this.step();
     const a = this.allowed();
     const l = this.labels();
     const list: IAgendaButton[] = [];
-    const add = (kind: MeetingAgendaActionKind, short: string, full: string) =>
+    const add = (kind: MeetingAgendaAdjustKind, short: string, full: string) =>
       list.push({
         kind,
         short,
@@ -315,7 +289,7 @@ export class MeetingAgendaComponent {
         name: agendaButtonName(short, full, l.lang),
       });
     const turn = s.kind === 'turn';
-    if (turn && a.extend) add('extend', l.extendShort, l.extend);
+    if (turn && a.extend_60) add('extend_60', l.extendShort, l.extend);
     if (turn && a.done) add('done', l.doneShort, l.done);
     if (turn && a.skip) {
       add(
@@ -329,22 +303,42 @@ export class MeetingAgendaComponent {
     return list;
   });
 
+  /** The secondary actions under the list: propose an early end, the master seat. */
+  protected readonly more = computed<IAgendaButton[]>(() => {
+    const a = this.allowed();
+    const l = this.labels();
+    const list: IAgendaButton[] = [];
+    const add = (kind: MeetingAgendaAdjustKind, full: string) =>
+      list.push({ kind, short: full, full, name: null });
+    if (a.early_end_propose && !this.vote()) {
+      add('early_end_propose', l.proposeEnd);
+    }
+    if (a.master_set) add('master_set', l.becomeMaster);
+    if (a.master_release) add('master_release', l.releaseMaster);
+    return list;
+  });
+
   constructor() {
     const destroyRef = inject(DestroyRef);
     // One tick per second while a clock or a vote runs, landing just after
     // the shown second changes (never a timer on a server or with `now`).
     let timer: ReturnType<typeof setTimeout> | undefined;
-    destroyRef.onDestroy(() => clearTimeout(timer));
+    let destroyed = false;
+    destroyRef.onDestroy(() => {
+      destroyed = true;
+      clearTimeout(timer);
+    });
     afterNextRender(() => {
+      this.inRoom.set(!!this.host.closest?.('sneat-meeting-room'));
       const arm = () => {
         clearTimeout(timer);
+        if (destroyed) return;
         const s = untracked(() => this.step());
+        const clock = !s.paused && agendaHasClock(s);
+        // A vote runs on wall time, also while the agenda is paused.
         const running =
-          !s.paused &&
-          (agendaHasClock(s) ||
-            s.vote?.status === 'open' ||
-            s.kind === 'before');
-        const left = agendaHasClock(s) ? s.remainingMs % 1000 : 0;
+          clock || s.vote?.status === 'open' || s.kind === 'before';
+        const left = clock ? s.remainingMs % 1000 : 0;
         timer = setTimeout(
           () => {
             this.ticked.set(Date.now());
@@ -373,14 +367,13 @@ export class MeetingAgendaComponent {
       });
     });
 
-    // A pressed action stays busy until the server's answer arrives.
+    // The pressed action's own outcome arrived: keep the keyboard in the agenda.
+    let wasPending = false;
     effect(() => {
-      const version = this.accepted().timelineVersion;
+      const busy = !!this.pending();
       untracked(() => {
-        if (this.busy() && version !== this.busyVersion) {
-          this.busy.set(undefined);
-          this.keepFocus();
-        }
+        if (wasPending && !busy) this.keepFocus();
+        wasPending = busy;
       });
     });
   }
@@ -389,35 +382,13 @@ export class MeetingAgendaComponent {
     return agendaName(id, this.names(), this.me(), this.labels());
   }
 
-  protected act(kind: MeetingAgendaActionKind): void {
-    const tl = this.accepted();
-    const s = this.step();
-    const slot = s.index >= 0 ? tl.slots[s.index] : undefined;
-    const vote = s.vote;
+  protected act(
+    kind: MeetingAgendaAdjustKind,
+    vote?: MeetingAgendaVoteChoice,
+  ): void {
+    if (this.pending()) return;
     this.pressed = true;
-    if (kind !== 'end_early_decline') {
-      this.busy.set(kind);
-      this.busyVersion = tl.timelineVersion;
-      // Never stuck: give the button back if no answer comes.
-      setTimeout(() => {
-        if (this.busyVersion === tl.timelineVersion) this.busy.set(undefined);
-      }, 10000);
-    }
-    this.action.emit({
-      kind,
-      timelineVersion: tl.timelineVersion,
-      ...(slot && ['extend', 'done', 'skip'].includes(kind)
-        ? { slotId: slot.id, attempt: slot.attempt }
-        : {}),
-      ...(vote && kind.startsWith('end_early_') && kind !== 'end_early_request'
-        ? { requestedAt: vote.key }
-        : {}),
-    });
-  }
-
-  protected voteAnswer(approve: boolean): void {
-    if (!approve) this.declinedKey.set(this.vote()?.key);
-    this.act(approve ? 'end_early_approve' : 'end_early_decline');
+    this.adjust.emit(agendaIntent(kind, this.timeline(), this.step(), vote));
   }
 
   /** The pressed button went away with the answer: keep the keyboard in the agenda. */

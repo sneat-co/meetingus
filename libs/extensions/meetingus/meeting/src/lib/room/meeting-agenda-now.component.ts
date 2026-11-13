@@ -6,7 +6,7 @@ import {
 } from '@angular/core';
 
 /**
- * The current step: on phones the one-line summary that opens the list, on
+ * The current step: on phones the summary (and who is next) that opens the list, on
  * wide screens the step in full (who, time left, a calm bar, who is next).
  * Internal to `<sneat-meeting-agenda>`, whose layout variables pick the form.
  */
@@ -23,7 +23,13 @@ import {
       [attr.aria-controls]="controls()"
       (click)="toggle.emit()"
     >
-      <span class="line" [class.mine]="mine()">{{ summary() }}</span>
+      <span class="txt">
+        <span class="line" [class.mine]="mine()">{{ summary() }}</span>
+        @if (sub()) {
+          <!-- Folded, it still says who is next. -->
+          <span class="subl" [class.soon]="soon()"> {{ sub() }}</span>
+        }
+      </span>
       <svg
         class="chev"
         viewBox="0 0 24 24"
@@ -38,9 +44,9 @@ import {
         ></span>
       }
     </button>
-    <div class="now" data-testid="agenda-now" [class.mine]="mine()">
+    <div class="now" data-testid="agenda-now">
       <p class="head">
-        <span class="who">{{ headline() }}</span>
+        <span class="who" [class.mine]="mine()">{{ headline() }}</span>
         @if (clock()) {
           <span class="clock" data-testid="agenda-clock">{{ clock() }}</span>
         }

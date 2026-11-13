@@ -92,19 +92,78 @@ describe('entryFlow', () => {
       fresh: false,
       tries: 2,
     });
-    expect(respond(requesting, { outcome: 'already_issued' })).toEqual({
-      step: 'requesting',
-      since: 0,
-      tries: 2,
-      fresh: true,
+    const issued = respond(requesting, { outcome: 'already_issued' });
+    expect(issued).toMatchObject({
+      step: 'waiting',
+      reason: 'already_issued',
+      retryAt: 2000,
     });
+    expect(entryFlow(issued, { type: 'due', at: 2000 })).toMatchObject({
+      fresh: true,
+      tries: 2,
+    });
+    // in_progress honours the server's retryAfter too.
+    expect(
+      respond(requesting, { outcome: 'in_progress', retryAfter: 3 }),
+    ).toMatchObject({ retryAt: 4000 });
+  });
+
+  it('bounds every retry: at least 1 s, ±20 % jitter, a most attempts and a longest wait', () => {
+    const at = (random: number, retryAfter?: number) =>
+      entryFlow(requesting, {
+        type: 'response',
+        at: 1000,
+        random,
+        response: {
+          outcome: 'refused',
+          reason: 'checking_devices',
+          retryAfter,
+        },
+      });
+    expect(at(0, 5)).toMatchObject({ retryAt: 1000 + 4000 });
+    expect(at(1, 5)).toMatchObject({ retryAt: 1000 + 6000 });
+    // Never sooner than a second, whatever the server or the jitter says.
+    expect(at(0, 0)).toMatchObject({ retryAt: 1000 + 1600 });
+    expect(
+      entryFlow(requesting, {
+        type: 'response',
+        at: 1000,
+        random: 0,
+        response: { outcome: 'in_progress' },
+      }),
+    ).toMatchObject({ retryAt: 2000 });
+    // already_issued over and over ends, calmly, after the most attempts.
+    let s: MeetingEntryFlowState = requesting;
+    let t = 0;
+    let requests = 0;
+    while (s.step === 'requesting' || s.step === 'waiting') {
+      if (s.step === 'requesting') {
+        requests++;
+        s = entryFlow(
+          s,
+          { type: 'response', at: t, response: { outcome: 'already_issued' } },
+          { maxAttempts: 5 },
+        );
+      } else {
+        t = s.retryAt;
+        s = entryFlow(s, { type: 'due', at: t });
+      }
+    }
+    expect(requests).toBe(5);
+    expect(s).toEqual({ step: 'refused', kind: 'service', reason: 'gave_up' });
+  });
+
+  it('room_busy waits and tries again (not a hard refusal)', () => {
+    expect(
+      respond(requesting, { reason: 'room_busy', class: 'service' }),
+    ).toMatchObject({ step: 'waiting', reason: 'room_busy', retryAt: 6000 });
   });
 
   it('gives up after the longest wait, as a service refusal', () => {
     expect(
       entryFlow(requesting, {
         type: 'response',
-        at: 119000,
+        at: 179000,
         response: {
           outcome: 'refused',
           reason: 'checking_devices',
@@ -236,7 +295,13 @@ describe('entry labels', () => {
     expect(entryRefusalText(r('policy', 'role_refused'), L)).toBe(
       "You're not on the list for this session.",
     );
-    expect(entryRefusalText(r('policy', 'not_booked'), L)).toBe('');
+    // A policy reason the host has no words for still says something.
+    expect(entryRefusalText(r('policy', 'not_booked'), L)).toBe(
+      "You can't join this session. See its details.",
+    );
+    expect(entryRefusalText(r('policy', 'revoked_misconduct'), L)).toBe(
+      "You can't join this session. See its details.",
+    );
     expect(
       entryRefusalText(r('policy', 'not_booked'), L, {
         policyText: (x) =>
@@ -269,6 +334,10 @@ describe('entry labels', () => {
     expect(entryWaitText({ ...w, reason: 'in_progress' }, 1000, L).reason).toBe(
       '',
     );
+    expect(entryWaitText({ ...w, reason: 'room_busy' }, 1000, L)).toEqual({
+      reason: 'The room is busy right now. Trying again…',
+      countdown: '',
+    });
     expect(entryWaitText(requesting, 1000, L).reason).toBe('');
   });
 });
@@ -286,6 +355,7 @@ describe('MeetingEntryFlow', () => {
       labels: L,
       maxDevices: 2,
       newRequestId: () => `request-${++ids}`.padEnd(16, 'x'),
+      random: () => 0.5,
       send: async (body) => {
         sent.push(body.requestID);
         const r = responses[Math.min(i++, responses.length - 1)];
@@ -322,7 +392,7 @@ describe('MeetingEntryFlow', () => {
     expect(sent).toHaveLength(2);
     expect(sent[0]).not.toBe(sent[1]);
     expect(states.join()).not.toContain('TOKEN');
-    expect(flow.entryTimeoutMs).toBe(150000);
+    expect(flow.entryTimeoutMs).toBe(210000);
   });
 
   it('polls in_progress with the same request, and starts a new one after already_issued', async () => {
@@ -333,7 +403,7 @@ describe('MeetingEntryFlow', () => {
       { outcome: 'admitted', token: 'T' },
     ]);
     const p = flow.request(new AbortController().signal);
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(2000);
     await expect(p).resolves.toMatchObject({ credential: 'T' });
     expect(sent[0]).toBe(sent[1]);
     expect(sent[2]).not.toBe(sent[1]);

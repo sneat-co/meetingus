@@ -7,9 +7,13 @@ import { formatMeetingTime, IMeetingTimeFormat } from './meeting-room-view';
  * Turns the server's room entry outcomes (`room_enter`) into what the room
  * shows, so a host writes no state machine of its own: a pure reducer
  * (`entryFlow`) and a small driver (`MeetingEntryFlow`) whose `request` is
- * the room's `[requestEntry]`. Retry-class refusals (`checking_devices`,
- * `rate_limited`) wait their `retryAfter` and ask again by themselves while
- * Join stays busy and the room's Cancel stops them.
+ * the room's `[requestEntry]`. Every outcome that asks for another try
+ * (`checking_devices`, `rate_limited`, `room_busy`, `in_progress`,
+ * `already_issued`) waits, honouring `retryAfter`, at least 1 s, with ±20 %
+ * jitter, and asks again by itself while Join stays busy and the room's
+ * Cancel stops it. The tries are bounded (`maxAttempts`, `maxWaitMs`); past
+ * either the flow ends calmly as a service refusal the room offers to try
+ * again.
  */
 
 /** The `room_enter` response body (`api4meetingus.RoomEnterResponse`). */
@@ -35,9 +39,14 @@ export type MeetingEntryOutcome = Omit<IMeetingRoomEnterResponse, 'token'>;
 
 export type MeetingEntryWaitReason =
   | 'checking_devices'
+  /** The room's shared request budget is spent for the moment. */
   | 'rate_limited'
-  /** The same request is still being processed: ask again shortly. */
-  | 'in_progress';
+  /** The room is at its entry cap. */
+  | 'room_busy'
+  /** The same request is still being processed: ask again with the same id. */
+  | 'in_progress'
+  /** That request was answered already: ask again with a new id. */
+  | 'already_issued';
 
 export type MeetingEntryFlowState =
   | { readonly step: 'idle' }
@@ -75,6 +84,8 @@ export type MeetingEntryFlowEvent =
       readonly type: 'response';
       readonly at: number;
       readonly response: MeetingEntryOutcome;
+      /** 0..1 for the ±20 % jitter of a wait; 0.5 (none) when left out. */
+      readonly random?: number;
     }
   /** The call itself failed (network, HTTP 5xx). */
   | { readonly type: 'failed'; readonly at: number }
@@ -83,15 +94,29 @@ export type MeetingEntryFlowEvent =
   | { readonly type: 'cancel' };
 
 export interface IMeetingEntryFlowLimits {
-  /** Longest the flow keeps retrying before it says it could not check. Default 120 s. */
+  /**
+   * Longest the flow keeps trying before it says it could not check.
+   * Default 180 s: above the server's device check bound (up to 140 s plus
+   * one readback interval at the 120 s credential cap).
+   */
   readonly maxWaitMs?: number;
+  /** Most requests one press makes. Default 40. */
+  readonly maxAttempts?: number;
 }
 
+/** Defaults of `IMeetingEntryFlowLimits`. */
+export const MEETING_ENTRY_MAX_WAIT_MS = 180000;
+export const MEETING_ENTRY_MAX_ATTEMPTS = 40;
+
 const EXPIRED = ['admission_expired', 'decision_expired', 'token_too_short'];
-const RETRY: readonly MeetingEntryWaitReason[] = [
-  'checking_devices',
-  'rate_limited',
-];
+/** Base wait when the server names none, per reason. */
+const BASE_MS: Record<MeetingEntryWaitReason, number> = {
+  checking_devices: 2000,
+  rate_limited: 2000,
+  room_busy: 5000,
+  in_progress: 1000,
+  already_issued: 1000,
+};
 
 /** The next state of the entry for one event. Pure. */
 export function entryFlow(
@@ -99,7 +124,8 @@ export function entryFlow(
   event: MeetingEntryFlowEvent,
   limits: IMeetingEntryFlowLimits = {},
 ): MeetingEntryFlowState {
-  const maxWait = limits.maxWaitMs ?? 120000;
+  const maxWait = limits.maxWaitMs ?? MEETING_ENTRY_MAX_WAIT_MS;
+  const maxAttempts = limits.maxAttempts ?? MEETING_ENTRY_MAX_ATTEMPTS;
   switch (event.type) {
     case 'press':
       return { step: 'requesting', since: event.at, tries: 1, fresh: true };
@@ -125,39 +151,39 @@ export function entryFlow(
   }
   if (state.step !== 'requesting') return state;
   const r = event.response;
-  const wait = (reason: MeetingEntryWaitReason, ms: number) =>
-    event.at + ms - state.since > maxWait
-      ? ({ step: 'refused', kind: 'service', reason: 'gave_up' } as const)
-      : ({
+  const reason = r.reason ?? '';
+  const wait = (why: MeetingEntryWaitReason): MeetingEntryFlowState => {
+    const base =
+      r.retryAfter !== undefined && r.retryAfter > 0
+        ? r.retryAfter * 1000
+        : BASE_MS[why];
+    const jitter = 0.8 + 0.4 * Math.min(1, Math.max(0, event.random ?? 0.5));
+    const ms = Math.max(1000, Math.round(base * jitter));
+    return state.tries >= maxAttempts || event.at + ms - state.since > maxWait
+      ? { step: 'refused', kind: 'service', reason: 'gave_up' }
+      : {
           step: 'waiting',
-          reason,
+          reason: why,
           retryAt: event.at + ms,
           since: state.since,
           tries: state.tries,
-        } as const);
+        };
+  };
   switch (r.outcome) {
     case 'admitted':
       return { step: 'admitted' };
     case 'in_progress':
-      return wait('in_progress', 1000);
+      return wait('in_progress');
     case 'already_issued':
-      // That request was answered already; the credential is not sent twice.
-      return {
-        step: 'requesting',
-        since: state.since,
-        tries: state.tries + 1,
-        fresh: true,
-      };
+      // That request was answered already; the credential is not sent
+      // twice. Ask again with a new id, bounded like every other wait.
+      return wait('already_issued');
     default:
       break;
   }
-  const reason = r.reason ?? '';
-  if (r.class === 'retry' || RETRY.includes(reason as MeetingEntryWaitReason)) {
-    const seconds = Math.max(1, Math.ceil(r.retryAfter ?? 2));
-    return wait(
-      reason === 'rate_limited' ? 'rate_limited' : 'checking_devices',
-      seconds * 1000,
-    );
+  if (reason === 'rate_limited' || reason === 'room_busy') return wait(reason);
+  if (r.class === 'retry' || reason === 'checking_devices') {
+    return wait('checking_devices');
   }
   if (reason === 'opens_later')
     return { step: 'opens-later', opensAt: r.opensAt };
@@ -178,7 +204,9 @@ export interface IMeetingEntryLabels {
   lang: string;
   /** Under the busy Join while the room checks the person's other devices. */
   checkingDevices: string;
-  /** Under the busy Join while the room's request budget refills. */
+  /** Under the busy Join while the room's shared request budget refills. */
+  manyJoining: string;
+  /** Under the busy Join while the room is at its entry cap. */
   roomBusy: string;
   /** "retrying in 4 s" (not announced; it ticks). */
   retryingIn: (seconds: number) => string;
@@ -192,13 +220,16 @@ export interface IMeetingEntryLabels {
   moved: string;
   cancelled: string;
   notFound: string;
+  /** A policy refusal the host has no words for. */
+  cannotJoin: string;
 }
 
 const EN_COUNT = ['', 'one', 'two', 'three', 'four'];
 export const MEETING_ENTRY_LABELS_EN: IMeetingEntryLabels = {
   lang: 'en',
   checkingDevices: 'Checking your other devices…',
-  roomBusy: 'Lots of people are joining…',
+  manyJoining: 'Lots of people are joining…',
+  roomBusy: 'The room is busy right now. Trying again…',
   retryingIn: (n) => `retrying in ${n} s`,
   tooManyDevices: (n) =>
     !n || n < 2
@@ -210,13 +241,15 @@ export const MEETING_ENTRY_LABELS_EN: IMeetingEntryLabels = {
   moved: 'This session has moved. Check its new time.',
   cancelled: 'This session was cancelled.',
   notFound: "You're not on the list for this session.",
+  cannotJoin: "You can't join this session. See its details.",
 };
 
 const DE_COUNT = ['', 'einem', 'zwei', 'drei', 'vier'];
 export const MEETING_ENTRY_LABELS_DE: IMeetingEntryLabels = {
   lang: 'de',
   checkingDevices: 'Deine anderen Geräte werden geprüft…',
-  roomBusy: 'Gerade treten viele bei…',
+  manyJoining: 'Gerade treten viele bei…',
+  roomBusy: 'Der Raum ist gerade ausgelastet. Neuer Versuch…',
   retryingIn: (n) => `neuer Versuch in ${n} s`,
   tooManyDevices: (n) =>
     !n || n < 2
@@ -228,13 +261,16 @@ export const MEETING_ENTRY_LABELS_DE: IMeetingEntryLabels = {
   moved: 'Diese Sitzung wurde verschoben. Sieh dir die neue Zeit an.',
   cancelled: 'Diese Sitzung wurde abgesagt.',
   notFound: 'Du stehst nicht auf der Liste dieser Sitzung.',
+  cannotJoin:
+    'Du kannst dieser Sitzung nicht beitreten. Sieh dir die Details an.',
 };
 
 const RU_COUNT = ['', 'одного', 'двух', 'трёх', 'четырёх'];
 export const MEETING_ENTRY_LABELS_RU: IMeetingEntryLabels = {
   lang: 'ru',
   checkingDevices: 'Проверяем ваши другие устройства…',
-  roomBusy: 'Сейчас входит много людей…',
+  manyJoining: 'Сейчас входит много людей…',
+  roomBusy: 'Комната сейчас заполнена. Пробуем снова…',
   retryingIn: (n) => `повтор через ${n} с`,
   tooManyDevices: (n) =>
     !n || n < 2
@@ -246,6 +282,7 @@ export const MEETING_ENTRY_LABELS_RU: IMeetingEntryLabels = {
   moved: 'Встречу перенесли. Посмотрите новое время.',
   cancelled: 'Встречу отменили.',
   notFound: 'Вас нет в списке участников этой встречи.',
+  cannotJoin: 'Вы не можете войти на эту встречу. Посмотрите подробности.',
 };
 
 /** The words for a refusal: the host's own for its policy reasons, else the set's. */
@@ -277,7 +314,7 @@ export function entryRefusalText(
         case 'role_refused':
           return l.notFound;
         default:
-          return '';
+          return l.cannotJoin;
       }
     }
   }
@@ -289,12 +326,20 @@ export function entryWaitText(
   now: number,
   l: IMeetingEntryLabels,
 ): { reason: string; countdown: string } {
-  if (state.step !== 'waiting' || state.reason === 'in_progress') {
+  if (
+    state.step !== 'waiting' ||
+    state.reason === 'in_progress' ||
+    state.reason === 'already_issued'
+  ) {
     return { reason: '', countdown: '' };
+  }
+  if (state.reason === 'room_busy') {
+    // "Trying again…" already says it; no second clock.
+    return { reason: l.roomBusy, countdown: '' };
   }
   const seconds = Math.max(1, Math.ceil((state.retryAt - now) / 1000));
   return {
-    reason: state.reason === 'rate_limited' ? l.roomBusy : l.checkingDevices,
+    reason: state.reason === 'rate_limited' ? l.manyJoining : l.checkingDevices,
     countdown: l.retryingIn(seconds),
   };
 }
@@ -314,6 +359,8 @@ export interface IMeetingEntryFlowOptions extends IMeetingEntryFlowLimits {
   readonly clock?: () => number;
   /** 16..64 URL-safe characters; default: random. */
   readonly newRequestId?: () => string;
+  /** 0..1, for the jitter of the waits; default `Math.random`. */
+  readonly random?: () => number;
 }
 
 function randomRequestId(): string {
@@ -352,7 +399,8 @@ export class MeetingEntryFlow {
   readonly entryTimeoutMs: number;
 
   constructor(private readonly options: IMeetingEntryFlowOptions) {
-    this.entryTimeoutMs = (options.maxWaitMs ?? 120000) + 30000;
+    this.entryTimeoutMs =
+      (options.maxWaitMs ?? MEETING_ENTRY_MAX_WAIT_MS) + 30000;
   }
 
   private now(): number {
@@ -391,6 +439,7 @@ export class MeetingEntryFlow {
           type: 'response',
           at: this.now(),
           response: outcome,
+          random: (o.random ?? Math.random)(),
         });
         switch (state.step) {
           case 'admitted':
@@ -408,9 +457,6 @@ export class MeetingEntryFlow {
             }
             this.opensAt.set(undefined);
             return { credential: token, roomUrl: response.roomURL };
-          case 'requesting':
-            requestID = newId();
-            continue;
           case 'waiting':
             await sleep(state.retryAt - this.now(), signal);
             if (

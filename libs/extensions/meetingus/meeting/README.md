@@ -228,72 +228,174 @@ of your own must be complete: there is no silent English fallback).
 ### Composition
 
 ```html
-<sneat-meeting-room ... [recording]="consentRecording()">
+<sneat-meeting-room ... [recording]="consentRecording()" [recordingAction]="consent.mine && consent.mine !== 'needed' ? consentLabels.changeAnswer : ''" (recordingPressed)="changing.set(true)">
   <!-- 1. the side column: the agenda first, so its summary stays in view on phones -->
-  <sneat-meeting-agenda [timeline]="timeline" [labels]="agendaLabels" [me]="myId" [names]="aliases" [clockOffsetMs]="offset" (action)="adjust($event)" />
+  @if (agenda.view(); as view) {
+  <sneat-meeting-agenda [view]="view" [pending]="agenda.pending()" [clockOffsetMs]="agenda.offsetMs()" [labels]="agendaLabels" [names]="aliases" (adjust)="agenda.adjust($event)" />
+  }
   <sneat-meeting-recording-status [state]="consent" [labels]="consentLabels" (changeAnswer)="changing.set(true)" (startRecording)="..." (stopRecording)="..." />
   <!-- 2. the question that outlives Join -->
-  <sneat-meeting-consent roomConsent [state]="consent" [labels]="consentLabels" [context]="{ groupName, moderators, operator, paid, privacyEmail }" [(changing)]="changing" (answered)="answer($event)" (withdrawn)="withdraw($event)" (privacy)="openPrivacyNotice()" />
+  <sneat-meeting-consent roomConsent [state]="consent" [labels]="consentLabels" [inCall]="inCall" [(changing)]="changing" [(deferred)]="deferred" (answered)="answer($event)" (withdrawn)="withdraw($event)" (privacy)="openPrivacyNotice()" (wordingMismatch)="report($event)" />
   <!-- 3. under the busy Join while the entry waits to ask again -->
   <sneat-meeting-entry-wait roomPrejoin [state]="entry.state()" [labels]="entryLabels" />
 </sneat-meeting-room>
 ```
 
-| Slot           | Wide (the room is 900 px or more)                                                                                                                                    | Phones                                                                                |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| default (side) | a column beside the video, up to 420 px                                                                                                                              | under the people; the stage leaves the first 64 px of it in view (`--smr-aside-peek`) |
-| `roomConsent`  | a section of the invitation before the call; in the call it takes the stage, which grows to fit it (the video stays mounted behind) and gets the keyboard on joining | the same; the page scrolls, never a box inside a box                                  |
-| `roomPrejoin`  | under the invitation's buttons                                                                                                                                       | the same                                                                              |
+| Slot           | Wide (the room is 601 px or more)                                                                                                                                                                                                 | Phones                                                                                                                                  |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| default (side) | a column beside the video, up to 420 px (from 900 px)                                                                                                                                                                             | under the people; the stage leaves the first 64 px of it in view (`--smr-aside-peek`)                                                   |
+| `roomConsent`  | before the call, a section of the invitation. In the call, a panel over the lower part of the video, at most 60 % of its height: the text scrolls inside it, the choices stay in view, and the controls under the video stay free | before the call the same. In the call, a section of the page directly under the controls; the video gets compact while the prompt shows |
+| `roomPrejoin`  | under the invitation's buttons                                                                                                                                                                                                    | the same                                                                                                                                |
 
-The agenda draws itself as a panel beside the video and as a sheet under the
-controls on phones, with the one-line summary ("Maria's turn · 1:45 left")
-always shown and the list folded behind it. `plain` takes its border and fill
-away for a host that already gives it a card. Nothing inside it is a card.
+The prompt never covers the call's controls: Exit and Mute stay on screen
+without scrolling at 390×600, 390×844 and 1280×720 (checked by the
+screenshot harness's layout script). The agenda draws itself as a panel
+beside the video and as a sheet under the controls on phones, with the
+one-line summary ("Maria's turn · 1:45 left") always shown and the list
+folded behind it. `plain` takes its border and fill away for a host that
+already gives it a card. Nothing inside it is a card.
 
-### Agenda (`<sneat-meeting-agenda>`)
+### Agenda (`<sneat-meeting-agenda>`, `MeetingAgendaClient`)
 
-Give it every `room_agenda` response. An older `timelineVersion` (a late
-answer to an earlier poll) is ignored. `meetingClockOffset(timeline,
-receivedAt)` gives the clock offset. Between polls the pure `agendaStep(timeline, now,
-offsetMs, me)` reads the server's projection: the current step, time left,
-who is next, paused (frozen at `effectiveNow`), waiting, the opening and
-closing, open discussion, extra time, ended, and an open end-early vote with
-counts only. Across a boundary the server has not confirmed yet, it names
-the next speaker only when `expected` shows them connected; otherwise it
-says "Waiting for {name}…". It never backdates a turn.
+> **Gate:** the agenda card depends on approval of the D5 wording change in
+> the spec (`meeting.md` REQ:facilitator-state-on-read still says "No …
+> polling drives the agenda"). It must not ship to `main` before that
+> approval.
 
-The countdown ticks once a second in tabular figures, so nothing moves. The
-live region speaks only at a turn change, at pause and resume, when a vote
-opens or ends, and to the current speaker at one minute and at ten seconds
-left. The buttons (+60 s, I'm done, Skip, Pause / Resume, Propose to end
-early, and End early / Continue in a vote) appear only where the timeline's
-`allowed` flags say so. Without flags none of them shows. A press emits
-`(action)` with the timeline version and the slot or the vote it answers,
-and the button stays busy until a newer timeline arrives.
+`MeetingAgendaClient` keeps the agenda current. It is a plain class with
+signals and no Angular DI. The host gives it `read(req, signal)` for
+`room_agenda`, `adjust(req, signal)` for `room_agenda_adjust` (the location
+is the host's), and `id()` for request ids. It reads every 5 s while the
+agenda runs or a vote is open, every 15 s before the start and after the
+agenda, never more often than every 2 s (the server allows 60 reads a minute
+per user across devices), and it stops once the session is closed. It sends
+the last `etag`. A `notModified` answer or an equal `etag` leaves the view
+untouched and only refreshes `offsetMs`, which comes from the midpoint of
+the round trip. The newest answer wins by the order requests were sent, not
+by `timelineVersion`. It backs off after failures, waits out a 429's
+`Retry-After`, stops while the tab is hidden and reads at once on return.
+Adjustments run one at a time: a second press while one is in flight gets
+`busy`, and polls wait. A `stale` answer is never resubmitted; its view is
+adopted and the person decides again. A `retry` refusal is sent once more
+after `retryAfter` with the same request id. `destroy()` aborts everything.
+
+`<sneat-meeting-agenda>` is presentational. Give it
+`[view]="client.view()"`, `[pending]="client.pending()"` and
+`[clockOffsetMs]="client.offsetMs()"`, and send `(adjust)` to
+`client.adjust($event)`. Between reads the pure `agendaStep(timeline, now,
+offsetMs, me)` reads the server's projection. While paused, the slot clock
+is frozen at `effectiveNow` and the time stays on screen ("Paused · 1:45
+left"); an open vote still counts down on wall time. Who is next comes from
+the server's `next` and `pending`; extra time starts at `scheduledEnd`; rows
+follow the slots' `status`. Across a boundary the server has not confirmed,
+it names the next speaker only when `expected` shows them connected, and
+otherwise says "Waiting for {name}…".
+
+A button appears only where `view.allowed` says so (keyed by adjustment
+kind): in a turn +60 s, I'm done, Skip, and Pause or Resume; under the list
+"Propose to end early", "Become meeting master" and "Release meeting
+master"; in a vote two equal buttons, "End agenda now" and "Keep going".
+Both are real `early_end_vote` adjustments. One decline closes the vote at
+once, and who declined is never shown ("Not everyone agreed. The agenda goes
+on."). After a reload the approvals, the outcome and whether the viewer may
+vote all come from the server. A press emits the wire kind with the
+staleness field of what was on screen (`basedOnSlot`, `basedOnVersion`, or
+the vote's `requestedAt`). Every button stays busy until that action's own
+outcome arrives. The live region speaks only at a turn change, at pause and
+resume, when a vote opens or ends, and to the current speaker at one minute
+and at ten seconds left.
+
+The wire mirror lives in one file, `meeting-agenda-wire.ts`. Later work:
+a UI to reorder the queue (`reorder` is in the wire and in `allowed`, with
+no button yet), and words for a refused or stale press (the client exposes
+`result()`).
 
 ### Recording consent (`<sneat-meeting-consent>`, `<sneat-meeting-recording-status>`)
 
-`IMeetingConsentState` is `{ request?, mine?, recording, notAgreed?,
-canControlRecording? }`. While `mine` is `needed` the prompt shows: a title,
-the asker, the points of the disclosure, and the choices, none of them
-selected. For a series request the choices are "Yes, record all calls", "Only this call"
-and "No". For a single-call request they are "Yes, record this call" and "No".
-Joining does not dismiss it and Escape does not answer it. It is a labelled dialog
-region, not a modal; it takes the keyboard only when nothing else has it or
-when the person asked to change an answer, and gives it back when it goes.
-`(answered)` and `(withdrawn)` carry the request's disclosure (version, hash,
-kind) exactly as it came. The status component says, with counts only: "Waiting for
-everyone to agree", "This call is not being recorded.", "This call is being
-recorded. Everyone here agreed.", or "Recording stopped: not everyone in the
-call has agreed.". It also offers "Change my answer", and Start / Stop only
-when `canControlRecording` is set.
+**The text is the host's, and it is a draft.** Each label set names its
+wording (`wordingId`, `locale`); the built-in sets are
+`cm-recording-consent-v1-draft` in `en`, `de` and `ru`, marked with
+`draftNotice` ("Draft wording, not yet reviewed") until the attorney
+approves it. The request's disclosure names the wording it was issued with
+and carries every fact the text needs:
+
+```ts
+disclosure: {
+  wordingId, locale, version, hash, kind: 'group' | 'one_to_one',
+  facts: { company, moderators, privacyEmail, groupName,
+           approver: 'mentor' | 'creator', missedMembersCanWatch, oneToOne },
+}
+```
+
+Pick the set with `consentLabelsFor(disclosure)` (`MEETING_CONSENT_LABEL_SETS`
+or your own sets). The component renders a request only when the set's
+`wordingId` and `locale` are the disclosure's and every fact is present
+(none has a default; `oneToOne` must agree with `kind`). Otherwise it shows
+"We can't show the recording request in this version of the app. Recording
+stays off.", offers no answer, and emits `(wordingMismatch)` (a wording it
+does not have) or, in dev mode, logs which fact is missing. `(answered)` and
+`(withdrawn)` echo `wordingId`, `locale`, `version`, `hash` and `kind`
+exactly as they came.
+
+`IMeetingConsentState` is `{ request?, mine?, recording,
+canControlRecording? }`, with `mine` one of `needed`, `series`, `call`,
+`series-except-call`, `no`, `withdrawn`, and `recording` one of `off`,
+`waiting`, `starting`, `recording`, `stopping`, `failed`, `unknown`.
+
+- **Asking** (`mine` is `needed`): a title, the asker, the points of the
+  disclosure in full, and the choices, none of them selected. A series: "Yes,
+  record all calls", "Only this call", "No". One call: "Yes, record this
+  call", "No". Both add an equal "Decide later", which puts the prompt away
+  without answering (it counts as not agreed) and leaves a small "Recording
+  request · Answer" chip that brings it back. One-to-one requests (series
+  and single call) leave out every sentence about a group or sharing.
+- **Changing** ("Change my answer", 44 px, wherever the person's own answer
+  shows; the room's recording pill opens it too via `recordingAction` /
+  `recordingPressed`): from "all calls", "Not this call" (this call only,
+  the series answer stays) or "No, stop recording my calls" (a full
+  withdrawal); from "all calls except this one", "Record this call too" or
+  the full withdrawal; from "this call", "No, stop recording this call";
+  from "no" or "withdrawn", the yes choices with the full text again.
+  "Keep my answer" or Escape closes it unchanged.
+- Joining does not dismiss it; Escape never answers it. It is a labelled
+  dialog region, not a modal; it takes the keyboard only when nothing else
+  has it or when the person asked, and gives it back when it goes. The
+  buttons stay disabled from the press until the server's answer changes
+  `mine` (or the request); a 15 s guard gives them back if nothing comes.
+
+The status component says one neutral sentence for both a refusal and no
+answer yet: "Not recording. Waiting for everyone to agree." No counts, no
+"declined", and the person who asked sees the same. Otherwise "This call is
+being recorded. Everyone here agreed.", "Recording could not start. Nothing
+is being recorded." (with Start for whoever may control it), or the starting
+and stopping sentences. Under it, the person's own answer and "Change my
+answer"; after a full withdrawal, how to have earlier recordings deleted
+(the privacy e-mail as a link). Start / Stop only when
+`canControlRecording` is set.
 
 One source of truth: pass `meetingConsentRecording(state, labels)` as the
 room's `[recording]`. The pill shows only while capture is starting, on or
 stopping; while the room asks or waits it is neutral, not red. The live
 region says the status sentence once (`IMeetingRecording.spoken`).
-`MEETING_CONSENT_LABELS_EN` is the draft v1 wording, marked with
-`draftNotice`. Set `draftNotice: ''` once the wording is approved.
+
+**Questions for the attorney** (the draft is v1; nothing here is approved):
+
+1. The neutral state deviates from draft v1 §C line 4, which tells the
+   person asking how many have not agreed. This build shows no counts and
+   no refusal to anyone, so a "no" cannot be singled out in a small group.
+2. (Q5) When missed members can't watch (`missedMembersCanWatch: false`),
+   the draft still has the sentence about a member who missed a call asking
+   to watch. It is kept as drafted.
+3. "Decide later", the chip, "Not this call" / "Record this call too", the
+   failure sentence and the wording-mismatch sentence are new text, not in
+   the draft.
+
+**What the server must send that it does not yet** (the client derives
+none of it): the disclosure's `wordingId`, `locale` and `facts` (the
+backend's `Disclosure` has `version`, `hash`, `kind` only); a
+`series-except-call` answer state (the backend has `refused_call` beside
+`consented_series`); a `failed` recording state; and the answer's echo of
+`wordingId` / `locale`.
 
 ### Entry outcomes (`MeetingEntryFlow`, `<sneat-meeting-entry-wait>`)
 
@@ -303,22 +405,34 @@ entry = new MeetingEntryFlow({ send: (body, signal) => api.roomEnter(body, signa
 //   [opensAt]="entry.opensAt() ?? opensAt">
 ```
 
-The pure `entryFlow(state, event)` turns `room_enter` outcomes into what the
-room shows:
+The pure `entryFlow(state, event, limits?)` turns `room_enter` outcomes into
+what the room shows:
 
-- `checking_devices` and `rate_limited` wait for `retryAfter` and ask again
-  with a new request id ("Checking your other devices… retrying in 4 s"),
-  while Join stays busy. Cancel stops them.
-- `in_progress` asks again with the same id.
+- Every retry is bounded. It waits the server's `retryAfter` (or 2 s for
+  `checking_devices` and `rate_limited`, 5 s for `room_busy`, 1 s for
+  `in_progress` and `already_issued`), with ±20 % jitter and never less than
+  1 s, at most `maxAttempts` times (40) and never longer in all than
+  `maxWaitMs` (`MEETING_ENTRY_MAX_WAIT_MS`, 180 s, the backend's bound).
+  Then it stops calmly as a service refusal with Try again. Join stays busy
+  and Cancel stops it. The wait's clock runs only while it waits.
+- `checking_devices` says "Checking your other devices… retrying in 4 s",
+  `rate_limited` "Lots of people are joining…", `room_busy` "The room is busy
+  right now. Trying again…" (no countdown). They ask again with a new
+  request id; `in_progress` asks again with the same id, silently.
 - `opens_later` gives the room its opening time, and the room shows its
   countdown instead of a failure.
-- `too_many_devices` says "You're connected on two devices. Leave one to join
-  here."
+- `too_many_devices` says "You're connected on two devices. Leave one to
+  join here."
 - Service refusals say "We couldn't check your entry." with the room's Try
   again.
-- Policy refusals use the host's own sentence.
+- Policy refusals use the host's own sentence, and "You can't join this
+  session. See its details." when the host has none.
 
 The credential goes straight to the room and is never part of `state()`.
+
+`hourCycle` (`'h12' | 'h23'`) on the room, the consent prompt, the agenda
+and the entry flow's `time` picks "7:00 PM" or "19:00"; left out, the locale
+decides.
 
 This library was generated with [Nx](https://nx.dev).
 

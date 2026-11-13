@@ -81,17 +81,23 @@ export interface IMeetingAgendaLabels {
   resumeShort: string;
   resume: string;
   proposeEnd: string;
+  /** Take the free meeting-master seat. */
+  becomeMaster: string;
+  /** Give the meeting-master seat up. */
+  releaseMaster: string;
   /** "Maria proposes to end the agenda early" */
   voteTitle: (name: string) => string;
   voteMine: string;
+  /** The two equal answers of the vote (their own row: up to 16 characters). */
   approve: string;
+  /** Sends a decline: one closes the vote at once. Not the resume word. */
   decline: string;
   /** "2 of 4 agreed" */
   voteCount: (agreed: number, total: number) => string;
   /** "Closes in 0:42" (pre-formatted clock; not announced). */
   voteCloses: (clock: string) => string;
   youApproved: string;
-  youDeclined: string;
+  /** A vote that lapsed or was declined (never who declined). */
   voteLapsed: string;
   voteApproved: string;
 }
@@ -150,14 +156,15 @@ export const MEETING_AGENDA_LABELS_EN: IMeetingAgendaLabels = {
   resumeShort: 'Resume',
   resume: 'Resume the agenda',
   proposeEnd: 'Propose to end early',
+  becomeMaster: 'Become meeting master',
+  releaseMaster: 'Release meeting master',
   voteTitle: (n) => `${n} proposes to end the agenda early`,
   voteMine: 'You proposed to end the agenda early',
-  approve: 'End early',
-  decline: 'Continue',
+  approve: 'End agenda now',
+  decline: 'Keep going',
   voteCount: (a, t) => `${a} of ${t} agreed`,
   voteCloses: (c) => `Closes in ${c}`,
   youApproved: 'You agreed',
-  youDeclined: 'You chose to continue',
   voteLapsed: 'Not everyone agreed. The agenda goes on.',
   voteApproved: 'Everyone agreed. The agenda ends early.',
 };
@@ -179,8 +186,8 @@ export const MEETING_AGENDA_LABELS_DE: IMeetingAgendaLabels = {
   youAreNext: 'Du bist als Nächstes dran',
   nextUp: (n) => `Als Nächstes: ${n}`,
   timeLeft: (c) => `noch ${c}`,
-  waitingFor: (names) => `Warte auf ${listDe(names)}…`,
-  waitingForSpeaker: 'Warte auf die nächste Person…',
+  waitingFor: (names) => `Warten auf ${listDe(names)}…`,
+  waitingForSpeaker: 'Warten auf die nächste Person…',
   paused: 'Pausiert',
   startsAt: (t) => `Beginnt um ${t}`,
   startsIn: (m) => `Beginnt in ${m} Min.`,
@@ -196,7 +203,7 @@ export const MEETING_AGENDA_LABELS_DE: IMeetingAgendaLabels = {
   rowDroppedByMaster: 'Übersprungen',
   rowNotReached: 'Nicht erreicht',
   rowLate: 'Später dazugekommen',
-  rowWaiting: 'Warte…',
+  rowWaiting: 'Warten…',
   master: (n) => `Sitzungsleitung: ${n}`,
   duration: (m, s) =>
     m && s ? `${m} Min. ${s} Sek.` : m ? `${m} Min.` : `${s} Sek.`,
@@ -217,14 +224,15 @@ export const MEETING_AGENDA_LABELS_DE: IMeetingAgendaLabels = {
   resumeShort: 'Weiter',
   resume: 'Ablauf fortsetzen',
   proposeEnd: 'Früher beenden vorschlagen',
+  becomeMaster: 'Sitzungsleitung übernehmen',
+  releaseMaster: 'Sitzungsleitung abgeben',
   voteTitle: (n) => `${n} schlägt vor, den Ablauf früher zu beenden`,
   voteMine: 'Du hast vorgeschlagen, den Ablauf früher zu beenden',
-  approve: 'Beenden',
-  decline: 'Weiter',
+  approve: 'Jetzt beenden',
+  decline: 'Weitermachen',
   voteCount: (a, t) => `${a} von ${t} stimmen zu`,
   voteCloses: (c) => `Endet in ${c}`,
   youApproved: 'Du stimmst zu',
-  youDeclined: 'Du möchtest weitermachen',
   voteLapsed: 'Nicht alle haben zugestimmt. Der Ablauf geht weiter.',
   voteApproved: 'Alle haben zugestimmt. Der Ablauf endet früher.',
 };
@@ -244,10 +252,10 @@ export const MEETING_AGENDA_LABELS_RU: IMeetingAgendaLabels = {
   turnOf: (n) => `Говорит ${n}`,
   yourTurn: 'Ваша очередь',
   youAreNext: 'Дальше — вы',
-  nextUp: (n) => `Следующий: ${n}`,
+  nextUp: (n) => `Дальше: ${n}`,
   timeLeft: (c) => `осталось ${c}`,
   waitingFor: (names) => `Ждём: ${listRu(names)}…`,
-  waitingForSpeaker: 'Ждём следующую очередь…',
+  waitingForSpeaker: 'Ждём следующего выступающего…',
   paused: 'Пауза',
   startsAt: (t) => `Начало в ${t}`,
   startsIn: (m) => `Начало через ${m} мин`,
@@ -262,9 +270,9 @@ export const MEETING_AGENDA_LABELS_RU: IMeetingAgendaLabels = {
   rowDropped: 'Не хватило времени',
   rowDroppedByMaster: 'Пропуск',
   rowNotReached: 'Не дошла очередь',
-  rowLate: 'Подключение позже',
+  rowLate: 'Позднее подключение',
   rowWaiting: 'Ждём…',
-  master: (n) => `Ведущий: ${n}`,
+  master: (n) => `Ведёт встречу: ${n}`,
   duration: (m, s) => (m && s ? `${m} мин ${s} с` : m ? `${m} мин` : `${s} с`),
   showAgenda: 'Программа',
   oneMinuteLeft: 'Осталась одна минута',
@@ -283,14 +291,15 @@ export const MEETING_AGENDA_LABELS_RU: IMeetingAgendaLabels = {
   resumeShort: 'Дальше',
   resume: 'Продолжить программу',
   proposeEnd: 'Предложить закончить раньше',
+  becomeMaster: 'Вести встречу',
+  releaseMaster: 'Перестать вести встречу',
   voteTitle: (n) => `${n} предлагает закончить программу раньше`,
   voteMine: 'Вы предложили закончить программу раньше',
-  approve: 'Закончить',
-  decline: 'Дальше',
+  approve: 'Закончить сейчас',
+  decline: 'Продолжить',
   voteCount: (a, t) => `Согласны: ${a} из ${t}`,
   voteCloses: (c) => `Закроется через ${c}`,
   youApproved: 'Вы согласились',
-  youDeclined: 'Вы за то, чтобы продолжить',
   voteLapsed: 'Согласились не все. Программа продолжается.',
   voteApproved: 'Все согласились. Программа заканчивается раньше.',
 };
@@ -321,8 +330,16 @@ export function agendaHeadline(i: IAgendaTextInput): string {
   const { step, labels: l } = i;
   const name = (id?: string) => agendaName(id, i.names, i.me, l);
   switch (step.kind) {
-    case 'before':
-      return i.startTime ? l.startsAt(i.startTime) : l.agenda;
+    case 'before': {
+      // "Starts at 19:00 · in 3 min", on wide screens and phones alike.
+      const left = step.startsInMs;
+      if (left === undefined)
+        return i.startTime ? l.startsAt(i.startTime) : l.agenda;
+      const m = Math.max(1, Math.ceil(left / 60000));
+      return i.startTime
+        ? `${l.startsAt(i.startTime)} · ${l.startsInShort(m)}`
+        : l.startsIn(m);
+    }
     case 'opening':
       return l.opening;
     case 'closing':
@@ -351,18 +368,16 @@ export function agendaHasClock(step: IMeetingAgendaStep): boolean {
 
 /**
  * The one line that is always visible, also when the agenda is folded on a
- * phone: "Maria's turn · 1:45 left", "Paused · Maria's turn".
+ * phone: "Maria's turn · 1:45 left", "Paused · 1:45 left".
  */
 export function agendaSummary(i: IAgendaTextInput): string {
   const head = agendaHeadline(i);
   const l = i.labels;
-  if (i.step.kind === 'before' && i.step.startsInMs !== undefined) {
-    const m = Math.max(1, Math.ceil(i.step.startsInMs / 60000));
-    return i.startTime ? `${head} · ${l.startsInShort(m)}` : l.startsIn(m);
-  }
   if (!agendaHasClock(i.step)) return head;
-  if (i.step.paused) return `${l.paused} · ${head}`;
-  return `${head} · ${l.timeLeft(formatAgendaClock(i.step.remainingMs))}`;
+  const left = l.timeLeft(formatAgendaClock(i.step.remainingMs));
+  // Paused: the time it holds, not who (the sub-line says who is next).
+  if (i.step.paused) return `${l.paused} · ${left}`;
+  return `${head} · ${left}`;
 }
 
 /**

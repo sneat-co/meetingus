@@ -1,6 +1,9 @@
 import type {
+  IMeetingAgendaAllowed,
+  IMeetingAgendaEarlyEnd,
   IMeetingAgendaSlot,
   IMeetingAgendaTimeline,
+  IMeetingAgendaView,
 } from '@sneat/ext-meeting';
 
 /*
@@ -57,12 +60,15 @@ export function agendaPlan(): IMeetingAgendaSlot[] {
   ];
 }
 
-/** A structured timeline at `nowSec`, nobody current, everyone connected. */
+/**
+ * A structured timeline at `nowSec`, nobody current, everyone connected.
+ * `pending` and `next` follow the pending turns of the slots unless given.
+ */
 export function agendaTimeline(
   nowSec: number,
   over: Partial<IMeetingAgendaTimeline> = {},
 ): IMeetingAgendaTimeline {
-  return {
+  const tl: IMeetingAgendaTimeline = {
     serverNow: agendaIso(nowSec),
     effectiveNow: agendaIso(nowSec),
     phase: 'structured',
@@ -72,17 +78,21 @@ export function agendaTimeline(
     reviewReasons: [],
     paused: false,
     pausedAt: null,
+    pauseEndsAt: null,
     master: '',
     currentIndex: -1,
     speaker: '',
+    next: '',
     slotElapsedMs: 0,
     slotRemainingMs: 0,
     meetingElapsedMs: Math.max(0, nowSec) * 1000,
     meetingRemainingMs: (1200 - Math.max(0, nowSec)) * 1000,
     informal: false,
+    scheduledEnd: agendaIso(1200),
     structuredEnd: agendaIso(1200),
     structuredEndedBy: 'plan',
     extensionEnd: agendaIso(1800),
+    planPinned: nowSec >= 0,
     slots: agendaPlan(),
     pending: [],
     earlyEnds: [],
@@ -99,6 +109,12 @@ export function agendaTimeline(
     observers: [],
     ...over,
   };
+  const pending =
+    over.pending ??
+    tl.slots
+      .filter((s) => s.kind === 'turn' && s.status === 'pending')
+      .map((s) => ({ slotId: s.id, ownerId: s.ownerId }));
+  return { ...tl, pending, next: over.next ?? pending[0]?.ownerId ?? '' };
 }
 
 /** Marks slots before `nowSec` done and the one containing it current. */
@@ -107,8 +123,8 @@ export function runningAgenda(
   over: Partial<IMeetingAgendaTimeline> = {},
 ): IMeetingAgendaTimeline {
   const slots = (over.slots ?? agendaPlan()).map((s) => {
-    const start = (Date.parse(s.start!) - AGENDA_T0) / 1000;
-    const end = (Date.parse(s.end!) - AGENDA_T0) / 1000;
+    const start = (Date.parse(s.start ?? '') - AGENDA_T0) / 1000;
+    const end = (Date.parse(s.end ?? '') - AGENDA_T0) / 1000;
     if (s.status !== 'pending') return s;
     if (end <= nowSec) return { ...s, status: 'done' as const, final: true };
     if (start <= nowSec)
@@ -120,9 +136,333 @@ export function runningAgenda(
   return agendaTimeline(nowSec, {
     currentIndex,
     speaker: cur?.ownerId ?? '',
-    slotElapsedMs: cur ? agendaAt(nowSec) - Date.parse(cur.start!) : 0,
-    slotRemainingMs: cur ? Date.parse(cur.end!) - agendaAt(nowSec) : 0,
+    slotElapsedMs: cur ? agendaAt(nowSec) - Date.parse(cur.start ?? '') : 0,
+    slotRemainingMs: cur ? Date.parse(cur.end ?? '') - agendaAt(nowSec) : 0,
     ...over,
     slots,
   });
 }
+
+/** An end-early request opened at `requestedSec` (60 s to lapse), A asking. */
+export function agendaEarlyEnd(
+  requestedSec: number,
+  over: Partial<IMeetingAgendaEarlyEnd> = {},
+): IMeetingAgendaEarlyEnd {
+  return {
+    requestedAt: agendaIso(requestedSec),
+    requestedBy: 'A',
+    lapsesAt: agendaIso(requestedSec + 60),
+    voters: ['A', 'B', 'C'],
+    approvals: ['A'],
+    outcome: 'pending',
+    approvedAt: null,
+    effectiveAt: null,
+    declinedAt: null,
+    ...over,
+  };
+}
+
+/** Nothing allowed, then the given flags. */
+export function agendaAllowed(
+  over: Partial<IMeetingAgendaAllowed> = {},
+): IMeetingAgendaAllowed {
+  return {
+    extend_60: false,
+    done: false,
+    skip: false,
+    pause: false,
+    resume: false,
+    master_set: false,
+    master_release: false,
+    reorder: false,
+    early_end_propose: false,
+    early_end_vote: false,
+    ...over,
+  };
+}
+
+/**
+ * A `room_agenda` view of `timeline` for `viewer`. The etag changes with
+ * the version, the flags and the viewer (as the server's would with them).
+ */
+export function agendaView(
+  timeline: IMeetingAgendaTimeline,
+  allowed: Partial<IMeetingAgendaAllowed> = {},
+  viewer = 'B',
+  etag?: string,
+): IMeetingAgendaView {
+  const a = agendaAllowed(allowed);
+  const flags = Object.entries(a)
+    .filter(([, v]) => v)
+    .map(([k]) => k)
+    .join(',');
+  return {
+    viewer: { participantId: viewer },
+    timeline,
+    allowed: a,
+    etag: etag ?? `v${timeline.timelineVersion}-${viewer}-${flags}`,
+  };
+}
+
+/**
+ * The server's pinned timeline bytes: sneat-work
+ * `backend/pkg/extensions/meetingus/agenda4meetingus/testdata/timeline-wire.json`
+ * as of commit 7ad1a58 (unchanged at the F16b head 8e95272), verbatim.
+ * It predates the final wire shape (no `scheduledEnd`, `next`,
+ * `planPinned`; `declinedBy` on early ends), so it is kept as raw JSON:
+ * `AGENDA_WIRE_GOLDEN` adds the three fields to type-check it.
+ */
+export const AGENDA_WIRE_GOLDEN_JSON = `{
+ "serverNow": "2026-11-12T19:01:40.000Z",
+ "effectiveNow": "2026-11-12T19:00:50.000Z",
+ "phase": "structured",
+ "provisional": false,
+ "timelineVersion": 14,
+ "needsReview": false,
+ "reviewReasons": [],
+ "paused": true,
+ "pausedAt": "2026-11-12T19:00:50.000Z",
+ "pauseEndsAt": "2026-11-12T19:05:50.000Z",
+ "master": "A",
+ "currentIndex": 1,
+ "speaker": "A",
+ "slotElapsedMs": 20000,
+ "slotRemainingMs": 180000,
+ "meetingElapsedMs": 100000,
+ "meetingRemainingMs": 500000,
+ "informal": false,
+ "structuredEnd": "2026-11-12T19:08:10.000Z",
+ "structuredEndedBy": "plan",
+ "extensionEnd": "2026-11-12T19:12:00.000Z",
+ "slots": [
+  {
+   "id": "open",
+   "kind": "opening",
+   "ownerId": "",
+   "attempt": 1,
+   "late": false,
+   "plannedMs": 30000,
+   "extended": false,
+   "status": "done",
+   "start": "2026-11-12T19:00:00.000Z",
+   "end": "2026-11-12T19:00:30.000Z",
+   "truncated": false,
+   "skipReason": "",
+   "provisional": false,
+   "provisionalUntil": null,
+   "final": true
+  },
+  {
+   "id": "tA",
+   "kind": "turn",
+   "ownerId": "A",
+   "attempt": 1,
+   "late": false,
+   "plannedMs": 200000,
+   "extended": false,
+   "status": "current",
+   "start": "2026-11-12T19:00:30.000Z",
+   "end": "2026-11-12T19:03:50.000Z",
+   "truncated": false,
+   "skipReason": "",
+   "provisional": false,
+   "provisionalUntil": null,
+   "final": true
+  },
+  {
+   "id": "tB",
+   "kind": "turn",
+   "ownerId": "B",
+   "attempt": 1,
+   "late": false,
+   "plannedMs": 200000,
+   "extended": false,
+   "status": "pending",
+   "start": "2026-11-12T19:03:50.000Z",
+   "end": "2026-11-12T19:07:10.000Z",
+   "truncated": false,
+   "skipReason": "",
+   "provisional": false,
+   "provisionalUntil": null,
+   "final": false
+  },
+  {
+   "id": "close",
+   "kind": "closing",
+   "ownerId": "",
+   "attempt": 1,
+   "late": false,
+   "plannedMs": 60000,
+   "extended": false,
+   "status": "pending",
+   "start": "2026-11-12T19:07:10.000Z",
+   "end": "2026-11-12T19:08:10.000Z",
+   "truncated": false,
+   "skipReason": "",
+   "provisional": false,
+   "provisionalUntil": null,
+   "final": false
+  }
+ ],
+ "pending": [
+  {
+   "slotId": "tB",
+   "ownerId": "B"
+  }
+ ],
+ "earlyEnds": [],
+ "unscheduled": [],
+ "rejected": [],
+ "notYetEffective": [
+  2
+ ],
+ "waitingFor": [],
+ "waitingUntil": null,
+ "waitingReason": "",
+ "expected": [
+  {
+   "id": "A",
+   "state": "connected"
+  },
+  {
+   "id": "B",
+   "state": "connected"
+  }
+ ],
+ "observers": []
+}`;
+
+/**
+ * The golden timeline as a typed literal: the JSON above field for field
+ * (a spec proves they are equal) plus the final shape's additions as the
+ * server will send them for that state (the scheduled end of its window,
+ * `pending[0]` as next, the plan frozen after the start). Any field the
+ * mirror lacks or misnames fails the type check here.
+ */
+export const AGENDA_WIRE_GOLDEN = {
+  serverNow: '2026-11-12T19:01:40.000Z',
+  effectiveNow: '2026-11-12T19:00:50.000Z',
+  phase: 'structured',
+  provisional: false,
+  timelineVersion: 14,
+  needsReview: false,
+  reviewReasons: [],
+  paused: true,
+  pausedAt: '2026-11-12T19:00:50.000Z',
+  pauseEndsAt: '2026-11-12T19:05:50.000Z',
+  master: 'A',
+  currentIndex: 1,
+  speaker: 'A',
+  slotElapsedMs: 20000,
+  slotRemainingMs: 180000,
+  meetingElapsedMs: 100000,
+  meetingRemainingMs: 500000,
+  informal: false,
+  structuredEnd: '2026-11-12T19:08:10.000Z',
+  structuredEndedBy: 'plan',
+  extensionEnd: '2026-11-12T19:12:00.000Z',
+  slots: [
+    {
+      id: 'open',
+      kind: 'opening',
+      ownerId: '',
+      attempt: 1,
+      late: false,
+      plannedMs: 30000,
+      extended: false,
+      status: 'done',
+      start: '2026-11-12T19:00:00.000Z',
+      end: '2026-11-12T19:00:30.000Z',
+      truncated: false,
+      skipReason: '',
+      provisional: false,
+      provisionalUntil: null,
+      final: true,
+    },
+    {
+      id: 'tA',
+      kind: 'turn',
+      ownerId: 'A',
+      attempt: 1,
+      late: false,
+      plannedMs: 200000,
+      extended: false,
+      status: 'current',
+      start: '2026-11-12T19:00:30.000Z',
+      end: '2026-11-12T19:03:50.000Z',
+      truncated: false,
+      skipReason: '',
+      provisional: false,
+      provisionalUntil: null,
+      final: true,
+    },
+    {
+      id: 'tB',
+      kind: 'turn',
+      ownerId: 'B',
+      attempt: 1,
+      late: false,
+      plannedMs: 200000,
+      extended: false,
+      status: 'pending',
+      start: '2026-11-12T19:03:50.000Z',
+      end: '2026-11-12T19:07:10.000Z',
+      truncated: false,
+      skipReason: '',
+      provisional: false,
+      provisionalUntil: null,
+      final: false,
+    },
+    {
+      id: 'close',
+      kind: 'closing',
+      ownerId: '',
+      attempt: 1,
+      late: false,
+      plannedMs: 60000,
+      extended: false,
+      status: 'pending',
+      start: '2026-11-12T19:07:10.000Z',
+      end: '2026-11-12T19:08:10.000Z',
+      truncated: false,
+      skipReason: '',
+      provisional: false,
+      provisionalUntil: null,
+      final: false,
+    },
+  ],
+  pending: [
+    {
+      slotId: 'tB',
+      ownerId: 'B',
+    },
+  ],
+  earlyEnds: [],
+  unscheduled: [],
+  rejected: [],
+  notYetEffective: [2],
+  waitingFor: [],
+  waitingUntil: null,
+  waitingReason: '',
+  expected: [
+    {
+      id: 'A',
+      state: 'connected',
+    },
+    {
+      id: 'B',
+      state: 'connected',
+    },
+  ],
+  observers: [],
+  scheduledEnd: '2026-11-12T19:10:00.000Z',
+  next: 'B',
+  planPinned: true,
+} as const satisfies IMeetingAgendaTimeline;
+
+/** The fields `AGENDA_WIRE_GOLDEN` adds to the pinned bytes. */
+export const AGENDA_WIRE_GOLDEN_ADDED = [
+  'scheduledEnd',
+  'next',
+  'planPinned',
+] as const;

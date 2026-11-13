@@ -109,21 +109,24 @@ sneat-meeting-room,
     sneat-meeting-room,
     sneat-meeting-agenda,
     sneat-meeting-consent,
-    sneat-meeting-recording-status
+    sneat-meeting-recording-status,
+    sneat-meeting-entry-wait
   ),
 .dark
   :is(
     sneat-meeting-room,
     sneat-meeting-agenda,
     sneat-meeting-consent,
-    sneat-meeting-recording-status
+    sneat-meeting-recording-status,
+    sneat-meeting-entry-wait
   ),
 .ion-palette-dark
   :is(
     sneat-meeting-room,
     sneat-meeting-agenda,
     sneat-meeting-consent,
-    sneat-meeting-recording-status
+    sneat-meeting-recording-status,
+    sneat-meeting-entry-wait
   ) {
   --smr-danger-fg: var(
     --sneat-meeting-room-danger-text,

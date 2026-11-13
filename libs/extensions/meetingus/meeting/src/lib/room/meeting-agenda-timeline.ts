@@ -11,139 +11,17 @@
  * the server confirms it. No Angular, no DOM, no clock of its own.
  */
 
-/** `agenda4meetingus.Phase`. */
-export type MeetingAgendaPhase =
-  | 'not_started'
-  | 'structured'
-  | 'waiting'
-  | 'informal'
-  | 'extension'
-  | 'closed';
+import type {
+  IMeetingAgendaAdjustRequest,
+  IMeetingAgendaSlot,
+  IMeetingAgendaTimeline,
+  MeetingAgendaAdjustKind,
+  MeetingAgendaVoteChoice,
+} from './meeting-agenda-wire';
 
-export type MeetingAgendaSlotKind = 'opening' | 'turn' | 'closing';
-
-/** `agenda4meetingus.SlotStatus` at the server's `serverNow`. */
-export type MeetingAgendaSlotStatus =
-  | 'pending'
-  | 'current'
-  | 'done'
-  /** Skipped and moved to the end: a later attempt exists. */
-  | 'skipped'
-  /** Never ran: `skipReason` is `master` (second skip) or `no_time`. */
-  | 'dropped'
-  /** Never started: the structured agenda ended first. */
-  | 'cut';
-
-export type MeetingAgendaWaitReason = '' | 'grace' | 'absent' | 'no_fit';
-export type MeetingAgendaExpectedState = 'absent' | 'connected' | 'left';
-export type MeetingAgendaEarlyEndOutcome = 'pending' | 'approved' | 'lapsed';
-
-/** One slot instance (`agenda4meetingus.TimelineSlot`). Instants are RFC 3339 UTC. */
-export interface IMeetingAgendaSlot {
-  readonly id: string;
-  readonly kind: MeetingAgendaSlotKind;
-  /** The speaker of a turn; empty for the opening and the closing. */
-  readonly ownerId: string;
-  /** 1, then 2 for a turn moved to the end; `(id, attempt)` is unique. */
-  readonly attempt: number;
-  /** A late joiner's turn, appended after the others. */
-  readonly late: boolean;
-  readonly plannedMs: number;
-  readonly extended: boolean;
-  readonly status: MeetingAgendaSlotStatus;
-  readonly start: string | null;
-  readonly end: string | null;
-  readonly truncated: boolean;
-  /** `absent`, `master` or `no_time`. */
-  readonly skipReason: string;
-  readonly provisional: boolean;
-  /** When a provisional slot becomes final. */
-  readonly provisionalUntil: string | null;
-  readonly final: boolean;
-}
-
-/** An end-early request (`agenda4meetingus.TimelineEarlyEnd`). */
-export interface IMeetingAgendaEarlyEnd {
-  readonly requestedAt: string;
-  readonly requestedBy: string;
-  readonly lapsesAt: string;
-  readonly voters: readonly string[];
-  readonly approvals: readonly string[];
-  readonly outcome: MeetingAgendaEarlyEndOutcome;
-  readonly approvedAt: string | null;
-  readonly effectiveAt: string | null;
-}
-
-/**
- * What the viewer may do now, as the server says. Not (yet) part of the
- * `room_agenda` wire shape: a host that knows it adds it. An action whose
- * flag is not `true` is not offered; the client derives none of them.
- */
-export interface IMeetingAgendaAllowed {
-  /** +60 s for the current turn (once per turn). */
-  readonly extend?: boolean;
-  /** The current speaker ends their own turn. */
-  readonly done?: boolean;
-  readonly skip?: boolean;
-  readonly pause?: boolean;
-  readonly resume?: boolean;
-  readonly endEarlyRequest?: boolean;
-  /** Answer the end-early request that is open. */
-  readonly endEarlyVote?: boolean;
-}
-
-/**
- * The `room_agenda` response (`agenda4meetingus.Timeline`), field for field.
- * Instants are RFC 3339 UTC strings (`null` when absent), durations integer
- * milliseconds with an `Ms` suffix, lists never null.
- */
-export interface IMeetingAgendaTimeline {
-  readonly serverNow: string;
-  /** While paused: `pausedAt`, where every projection is frozen. Else `serverNow`. */
-  readonly effectiveNow: string;
-  readonly phase: MeetingAgendaPhase;
-  readonly provisional: boolean;
-  /** Monotonic; a response with a lower one is older and is ignored. */
-  readonly timelineVersion: number;
-  readonly needsReview: boolean;
-  readonly reviewReasons: readonly string[];
-  readonly paused: boolean;
-  readonly pausedAt: string | null;
-  /** The meeting master's participant id, or empty. */
-  readonly master: string;
-  readonly currentIndex: number;
-  readonly speaker: string;
-  readonly slotElapsedMs: number;
-  readonly slotRemainingMs: number;
-  readonly meetingElapsedMs: number;
-  readonly meetingRemainingMs: number;
-  readonly informal: boolean;
-  readonly structuredEnd: string | null;
-  /** `plan`, `early_end` or `scheduled_end`. */
-  readonly structuredEndedBy: string;
-  readonly extensionEnd: string;
-  readonly slots: readonly IMeetingAgendaSlot[];
-  readonly pending: readonly { slotId: string; ownerId: string }[];
-  readonly earlyEnds: readonly IMeetingAgendaEarlyEnd[];
-  readonly unscheduled: readonly string[];
-  readonly rejected: readonly {
-    index: number;
-    seq: number;
-    kind: string;
-    err: string;
-  }[];
-  readonly notYetEffective: readonly number[];
-  readonly waitingFor: readonly string[];
-  readonly waitingUntil: string | null;
-  readonly waitingReason: MeetingAgendaWaitReason;
-  readonly expected: readonly {
-    id: string;
-    state: MeetingAgendaExpectedState;
-  }[];
-  readonly observers: readonly string[];
-  /** Optional, see `IMeetingAgendaAllowed`. */
-  readonly allowed?: IMeetingAgendaAllowed;
-}
+// The wire types keep their names here: everything that imported them from
+// this file still works.
+export * from './meeting-agenda-wire';
 
 export type MeetingAgendaStepKind =
   /** Before the scheduled start. */
@@ -161,16 +39,16 @@ export type MeetingAgendaStepKind =
 
 /** The open end-early vote, or the result of the latest one. */
 export interface IMeetingAgendaVote {
-  /** `open`: answers are being collected; `approved` / `lapsed`: the result. */
-  readonly status: 'open' | 'approved' | 'lapsed';
+  /** `open`: answers are being collected; else the result (never who declined). */
+  readonly status: 'open' | 'approved' | 'lapsed' | 'declined';
   readonly requestedBy: string;
-  /** Identifies the request (its `requestedAt`), for the answer. */
+  /** The request's `requestedAt`: an answer echoes it. */
   readonly key: string;
   readonly voters: number;
   readonly approvals: number;
   readonly iAmVoter: boolean;
   readonly iApproved: boolean;
-  /** Until it lapses, while open. */
+  /** Until it lapses, while open (on wall time: a pause does not hold it). */
   readonly lapsesInMs: number;
 }
 
@@ -185,7 +63,7 @@ export interface IMeetingAgendaStep {
   readonly slotKey?: string;
   /** The speaker of a current turn. */
   readonly speaker?: string;
-  /** Time left of the current slot, never below 0. */
+  /** Time left of the current slot, never below 0 (held while paused). */
   readonly remainingMs: number;
   readonly elapsedMs: number;
   /** Before the start: how long until it. */
@@ -195,7 +73,7 @@ export interface IMeetingAgendaStep {
   readonly paused: boolean;
   /** What is shown is not final yet (a boundary inside its grace). */
   readonly provisional: boolean;
-  /** The speaker of the next turn. */
+  /** The speaker of the next turn, from the server's `next` / `pending`. */
   readonly next?: string;
   /** The structured agenda was ended early by a vote. */
   readonly endedEarly: boolean;
@@ -230,36 +108,20 @@ function live(slot: IMeetingAgendaSlot): boolean {
 }
 
 /**
- * The clock offset to add to the device's time to read the server's: the
- * server's `serverNow` less the device time when the response arrived.
+ * The clock offset to add to the device's time to read the server's. With
+ * `sentAt`, the server's `serverNow` is taken to be the midpoint of the
+ * round trip (`sentAt`..`receivedAt`); without it, the arrival.
  */
 export function meetingClockOffset(
   timeline: Pick<IMeetingAgendaTimeline, 'serverNow'>,
   receivedAt: number | Date,
+  sentAt?: number | Date,
 ): number {
   const server = ms(timeline.serverNow);
-  return server === undefined ? 0 : server - toMs(receivedAt);
-}
-
-/**
- * The timeline to keep: the incoming one unless it is older (lower
- * `timelineVersion`, or the same version from an earlier server instant).
- * A late response to an earlier poll never rewinds the screen.
- */
-export function newerTimeline(
-  current: IMeetingAgendaTimeline | undefined,
-  incoming: IMeetingAgendaTimeline | undefined,
-): IMeetingAgendaTimeline | undefined {
-  if (!incoming) return current;
-  if (!current) return incoming;
-  if (incoming.timelineVersion !== current.timelineVersion) {
-    return incoming.timelineVersion > current.timelineVersion
-      ? incoming
-      : current;
-  }
-  return (ms(incoming.serverNow) ?? 0) >= (ms(current.serverNow) ?? 0)
-    ? incoming
-    : current;
+  if (server === undefined) return 0;
+  const received = toMs(receivedAt);
+  const sent = sentAt === undefined ? received : toMs(sentAt);
+  return Math.round(server - (Math.min(sent, received) + received) / 2);
 }
 
 function voteAt(
@@ -268,7 +130,7 @@ function voteAt(
   me: string | undefined,
 ): IMeetingAgendaVote | undefined {
   const last = timeline.earlyEnds[timeline.earlyEnds.length - 1];
-  if (!last) return undefined;
+  if (!last || last.outcome === 'moot') return undefined;
   const lapses = ms(last.lapsesAt) ?? 0;
   const base = {
     requestedBy: last.requestedBy,
@@ -288,7 +150,9 @@ function voteAt(
   const known =
     last.outcome === 'approved'
       ? (ms(last.effectiveAt) ?? ms(last.approvedAt) ?? lapses)
-      : lapses;
+      : last.outcome === 'declined'
+        ? (ms(last.declinedAt) ?? lapses)
+        : lapses;
   return t - known < RESULT_SHOWN_MS
     ? { ...base, status: last.outcome, lapsesInMs: 0 }
     : undefined;
@@ -303,9 +167,11 @@ export const RESULT_SHOWN_MS = 30000;
  * the server's projected next slot as its start passes. A projected turn
  * whose owner the server last saw disconnected shows as "Waiting for
  * {owner}" until a newer timeline confirms it: the screen never names a
- * speaker the server may still skip. While paused it is frozen at
- * `effectiveNow`. It never reads an instant earlier than the server's own
- * (a device clock running behind cannot add time back).
+ * speaker the server may still skip. While paused the slot clock is frozen
+ * at `effectiveNow`; an open vote still runs on wall time. It never reads an
+ * instant earlier than the server's own (a device clock running behind
+ * cannot add time back). Who is next is the server's (`next`, `pending`),
+ * never a scan of the slots.
  */
 export function agendaStep(
   timeline: IMeetingAgendaTimeline,
@@ -313,13 +179,14 @@ export function agendaStep(
   clockOffsetMs = 0,
   me?: string,
 ): IMeetingAgendaStep {
-  const eff = ms(timeline.effectiveNow) ?? ms(timeline.serverNow) ?? 0;
-  const t = timeline.paused
-    ? eff
-    : Math.max(toMs(now) + clockOffsetMs, ms(timeline.serverNow) ?? eff);
+  const serverNow = ms(timeline.serverNow) ?? 0;
+  const eff = ms(timeline.effectiveNow) ?? serverNow;
+  const wall = Math.max(toMs(now) + clockOffsetMs, serverNow);
+  const t = timeline.paused ? eff : wall;
   const slots = timeline.slots;
-  const vote = voteAt(timeline, t, me);
+  const vote = voteAt(timeline, wall, me);
   const endedEarly = timeline.structuredEndedBy === 'early_end';
+  const serverNext = timeline.next || undefined;
   const base = {
     at: t,
     index: -1,
@@ -331,13 +198,14 @@ export function agendaStep(
     endedEarly: false,
     vote,
   };
-  const nextAfter = (from: number, skip: number): string | undefined => {
-    for (let i = 0; i < slots.length; i++) {
-      const s = slots[i];
-      if (i === skip || s.kind !== 'turn' || !live(s)) continue;
-      if ((ms(s.start) ?? 0) >= from) return s.ownerId;
-    }
-    return undefined;
+  /** The next turn after a slot the server has not made current yet. */
+  const nextAfter = (slot: IMeetingAgendaSlot): string | undefined => {
+    const end = ms(slot.end) ?? t;
+    return timeline.pending.find((p) => {
+      if (p.slotId === slot.id) return false;
+      const s = slots.find((x) => x.id === p.slotId && live(x));
+      return !!s && (ms(s.start) ?? 0) >= end;
+    })?.ownerId;
   };
   const extEnd = ms(timeline.extensionEnd);
   if (timeline.phase === 'closed' || (extEnd !== undefined && t >= extEnd)) {
@@ -351,22 +219,20 @@ export function agendaStep(
         ...base,
         kind: 'before',
         startsInMs: first === undefined ? undefined : first - t,
-        next: nextAfter(-Infinity, -1),
+        next: serverNext,
       };
     }
   }
   const containing = liveIdx.find(
     (i) => (ms(slots[i].start) ?? 0) <= t && t < (ms(slots[i].end) ?? 0),
   );
-  const serverNow = ms(timeline.serverNow) ?? eff;
-  // The meeting's scheduled end, by the server's wall clock.
-  const end =
-    timeline.phase === 'not_started'
-      ? undefined
-      : serverNow + timeline.meetingRemainingMs;
+  const scheduledEnd = ms(timeline.scheduledEnd);
   const afterAgenda = (): IMeetingAgendaStep => ({
     ...base,
-    kind: end !== undefined && t >= end ? 'extension' : 'informal',
+    kind:
+      scheduledEnd !== undefined && t >= scheduledEnd
+        ? 'extension'
+        : 'informal',
     endedEarly,
   });
   if (containing === undefined) {
@@ -387,7 +253,7 @@ export function agendaStep(
         kind: 'waiting',
         waitingFor: timeline.waitingFor,
         provisional: timeline.waitingReason === 'grace',
-        next: nextAfter(t, -1),
+        next: serverNext,
       };
     }
     // Between the server's slots (an older timeline outrun): hold the
@@ -401,21 +267,21 @@ export function agendaStep(
       speaker: cur.kind === 'turn' ? cur.ownerId : undefined,
       elapsedMs: (ms(cur.end) ?? t) - (ms(cur.start) ?? t),
       provisional: true,
-      next: nextAfter(t, timeline.currentIndex),
+      next: serverNext,
     };
   }
   const slot = slots[containing];
   const start = ms(slot.start) ?? t;
   const slotEnd = ms(slot.end) ?? t;
   const isServerCurrent = containing === timeline.currentIndex;
-  const next = nextAfter(slotEnd, containing);
+  const next = isServerCurrent ? serverNext : nextAfter(slot);
   if (timeline.phase === 'waiting' && start < serverNow) {
     return {
       ...base,
       kind: 'waiting',
       waitingFor: timeline.waitingFor,
       provisional: timeline.waitingReason === 'grace',
-      next,
+      next: serverNext,
     };
   }
   if (!isServerCurrent && slot.kind === 'turn') {
@@ -449,7 +315,12 @@ export function agendaStep(
   };
 }
 
-/** Every slot as the list shows it at the step's instant. */
+/**
+ * Every slot as the list shows it at the step's instant: the server's
+ * `status`, except that the slot the step shows is current, a turn it waits
+ * for is waiting, and a pending or current slot whose end the step has
+ * passed is done (the projection between two reads).
+ */
 export function agendaRows(
   timeline: IMeetingAgendaTimeline,
   step: IMeetingAgendaStep,
@@ -460,10 +331,8 @@ export function agendaRows(
       case 'skipped':
       case 'dropped':
       case 'cut':
-        state = slot.status;
-        break;
       case 'done':
-        state = 'done';
+        state = slot.status;
         break;
       default: {
         const end = ms(slot.end);
@@ -476,9 +345,6 @@ export function agendaRows(
         ) {
           state = 'waiting';
         } else if (end !== undefined && end <= step.at) state = 'done';
-        else if (step.kind === 'informal' || step.kind === 'extension') {
-          state = step.endedEarly ? 'cut' : 'done';
-        } else if (step.kind === 'ended') state = 'done';
         else state = 'upcoming';
       }
     }
@@ -510,5 +376,59 @@ export function agendaStepKey(step: IMeetingAgendaStep): string {
       return `${step.kind}:${step.slotKey ?? ''}`;
     default:
       return step.kind;
+  }
+}
+
+/** An adjustment the person asked for, without its request id (the client adds it). */
+export type IMeetingAgendaIntent = Omit<
+  IMeetingAgendaAdjustRequest,
+  'requestID'
+>;
+
+/** The action in flight, as a host or `MeetingAgendaClient.pending` reports it. */
+export interface IMeetingAgendaPending {
+  readonly kind: MeetingAgendaAdjustKind;
+  readonly vote?: MeetingAgendaVoteChoice;
+}
+
+/**
+ * The request for `kind` about what the person saw: the shown slot for
+ * `skip | extend_60 | done`, the version for `reorder | early_end_propose`,
+ * the shown request and the answer for `early_end_vote`, nothing more for
+ * `pause | resume | master_set | master_release` (the server checks the
+ * current state).
+ */
+export function agendaIntent(
+  kind: MeetingAgendaAdjustKind,
+  timeline: IMeetingAgendaTimeline,
+  step: IMeetingAgendaStep,
+  vote?: MeetingAgendaVoteChoice,
+  order?: readonly string[],
+): IMeetingAgendaIntent {
+  switch (kind) {
+    case 'skip':
+    case 'extend_60':
+    case 'done': {
+      const slot = step.index >= 0 ? timeline.slots[step.index] : undefined;
+      return slot
+        ? { kind, basedOnSlot: { id: slot.id, attempt: slot.attempt } }
+        : { kind };
+    }
+    case 'reorder':
+      return {
+        kind,
+        basedOnVersion: timeline.timelineVersion,
+        order: order ?? timeline.pending.map((p) => p.ownerId),
+      };
+    case 'early_end_propose':
+      return { kind, basedOnVersion: timeline.timelineVersion };
+    case 'early_end_vote':
+      return {
+        kind,
+        vote: vote ?? 'approve',
+        ...(step.vote ? { requestedAt: step.vote.key } : {}),
+      };
+    default:
+      return { kind };
   }
 }

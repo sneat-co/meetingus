@@ -55,13 +55,44 @@ describe('agenda labels', () => {
         set.skipShort,
         set.pauseShort,
         set.resumeShort,
-        set.approve,
-        set.decline,
       ]) {
         expect(Array.from(w).length, `${set.lang} "${w}"`).toBeLessThanOrEqual(
           MEETING_CONTROL_LABEL_BUDGET,
         );
       }
+      // The vote's two answers have a row of their own.
+      for (const w of [set.approve, set.decline]) {
+        expect(Array.from(w).length, `${set.lang} "${w}"`).toBeLessThanOrEqual(
+          16,
+        );
+      }
+      // "Keep going" is never the resume word (review minor 3, 4).
+      expect(set.decline).not.toBe(set.resumeShort);
+    }
+  });
+
+  it('words the vote as "End agenda now" / "Keep going" (design 5)', () => {
+    expect([L.approve, L.decline]).toEqual(['End agenda now', 'Keep going']);
+    expect([
+      MEETING_AGENDA_LABELS_DE.approve,
+      MEETING_AGENDA_LABELS_DE.decline,
+    ]).toEqual(['Jetzt beenden', 'Weitermachen']);
+    expect([
+      MEETING_AGENDA_LABELS_RU.approve,
+      MEETING_AGENDA_LABELS_RU.decline,
+    ]).toEqual(['Закончить сейчас', 'Продолжить']);
+  });
+
+  it('takes the review’s Russian and German fixes (minor 3, 4)', () => {
+    const ru = MEETING_AGENDA_LABELS_RU;
+    expect(ru.nextUp('Мария')).toBe('Дальше: Мария');
+    expect(ru.master('Мария')).toBe('Ведёт встречу: Мария');
+    expect(ru.rowLate).toBe('Позднее подключение');
+    expect(ru.waitingForSpeaker).toBe('Ждём следующего выступающего…');
+    const de = MEETING_AGENDA_LABELS_DE;
+    expect(de.waitingFor(['Maria'])).toBe('Warten auf Maria…');
+    for (const w of [de.waitingForSpeaker, de.rowWaiting]) {
+      expect(w).not.toMatch(/^Warte\b/);
     }
   });
 
@@ -70,7 +101,7 @@ describe('agenda labels', () => {
       'Waiting for Maria and Daniel…',
     );
     expect(MEETING_AGENDA_LABELS_DE.waitingFor(['Maria', 'Daniel'])).toBe(
-      'Warte auf Maria und Daniel…',
+      'Warten auf Maria und Daniel…',
     );
     expect(MEETING_AGENDA_LABELS_RU.waitingFor(['Мария', 'Даниил'])).toBe(
       'Ждём: Мария и Даниил…',
@@ -100,9 +131,9 @@ describe('agendaHeadline and agendaSummary', () => {
     expect(agendaSummary(text(s, 'A'))).toBe('Your turn · 1:45 left');
   });
 
-  it('puts Paused first while paused', () => {
+  it('puts Paused first while paused, and keeps the time (minor 15)', () => {
     const paused = agendaStep(running(100, { paused: true }), at(100));
-    expect(agendaSummary(text(paused))).toBe("Paused · Maria's turn");
+    expect(agendaSummary(text(paused))).toBe('Paused · 3:35 left');
   });
 
   it('waits by name, or for "the next speaker" when the server names nobody', () => {
@@ -125,6 +156,9 @@ describe('agendaHeadline and agendaSummary', () => {
       at(-170),
     );
     expect(agendaSummary(text(before, undefined, '19:00'))).toBe(
+      'Starts at 19:00 · in 3 min',
+    );
+    expect(agendaHeadline(text(before, undefined, '19:00'))).toBe(
       'Starts at 19:00 · in 3 min',
     );
     expect(agendaSummary(text(before))).toBe('Starts in 3 min');

@@ -50,6 +50,7 @@ import { MeetingRoomControlsComponent } from './meeting-room-controls.component'
 import { MeetingRoomPeopleComponent } from './meeting-room-people.component';
 import { MeetingRoomRosterComponent } from './meeting-room-roster.component';
 import { MeetingSpinnerComponent } from './meeting-spinner.component';
+import { MeetingRoomConsentSlotComponent } from './meeting-room-consent-slot.component';
 
 let nextId = 0;
 
@@ -166,6 +167,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
   selector: 'sneat-meeting-room',
   imports: [
     MeetingSpinnerComponent,
+    MeetingRoomConsentSlotComponent,
     MeetingRoomActionsComponent,
     MeetingRoomBadgesComponent,
     MeetingRoomControlsComponent,
@@ -231,6 +233,8 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
             [state]="recording()?.state"
             [test]="testLabel()"
             [pulse]="effects().recordingPulse"
+            [action]="recordingAction()"
+            (pressed)="recordingPressed.emit()"
           />
           @if (view() === 'invite') {
             <div class="overlay" data-testid="invite">
@@ -285,12 +289,6 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
               }
             </div>
           }
-          <!-- The same element before and in the call: joining never
-               dismisses what it asks. In the invitation it is a section of
-               it; in the call a sheet over the bottom of the stage. -->
-          <div class="consent" data-testid="room-consent">
-            <ng-content select="[roomConsent]" />
-          </div>
           @if (rosterOpen() && view() === 'call') {
             <sneat-meeting-room-roster
               [id]="rosterId"
@@ -384,6 +382,17 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
             />
           </div>
         }
+        <!-- The same element before and in the call: joining never
+             dismisses what it asks. Before joining the invitation's last
+             section; in the call a panel over the lower part of the video
+             (wide) or a section under the controls (narrow). Never over
+             the controls. -->
+        <sneat-meeting-room-consent-slot
+          class="consent"
+          data-testid="room-consent"
+        >
+          <ng-content select="[roomConsent]" />
+        </sneat-meeting-room-consent-slot>
       </div>
       <div class="aside"><ng-content /></div>
     </div>
@@ -438,6 +447,11 @@ export class MeetingRoomComponent {
   /** A prominent label such as "TEST" for simulated media. */
   readonly testLabel = input<string | undefined>(undefined);
   readonly recording = input<IMeetingRecording | undefined>(undefined);
+  /**
+   * When set, the recording pill is a button with this action (e.g.
+   * "Change my answer"); pressing it emits `recordingPressed`.
+   */
+  readonly recordingAction = input('');
   /** Offer audio-only when the camera is missing or blocked. */
   readonly allowAudioOnly = input(true);
   /** `auto`: the list of people is hidden when the provider writes names on tiles. */
@@ -470,6 +484,8 @@ export class MeetingRoomComponent {
   readonly failed = output<IMeetingFailure>();
   /** "Back to session" was pressed; the host decides where that goes. */
   readonly back = output<void>();
+  /** The recording pill was pressed (see `recordingAction`). */
+  readonly recordingPressed = output<void>();
 
   private readonly media = viewChild.required<ElementRef<HTMLElement>>('media');
   private readonly previewBox = viewChild<ElementRef<HTMLElement>>('preview');
@@ -620,7 +636,7 @@ export class MeetingRoomComponent {
       if (!missing) add(a.primary, false);
     } else if (this.requesting() && this.withoutCamera() && a.primary?.busy) {
       // Busy, it keeps the words that were pressed.
-      add({ ...a.primary!, label: t.joinWithoutCamera }, true);
+      add({ ...a.primary, label: t.joinWithoutCamera }, true);
     } else {
       add(a.primary, true);
     }

@@ -1,5 +1,7 @@
-/* No border or fill of its own: in the invitation it is a section of it,
-   over the stage the room gives it the sheet. */
+/* No border or fill of its own outside the call's panel: in the invitation
+   it is a section of it, under the controls a section of the page. The room
+   gives the slot its colours and, as a panel over the video, its height
+   (--smc-max-h): then only the text scrolls, the choices stay in view. */
 :host {
   display: block;
   color: var(--smr-text, inherit);
@@ -8,21 +10,24 @@
 :host([hidden]) {
   display: none;
 }
-/* In the room's consent slot: a section of the invitation, then the stage. */
-:host-context(sneat-meeting-room) {
-  padding: 0 16px 24px;
-}
-:host-context(sneat-meeting-room:not([data-view='invite'])) {
-  min-height: 220px;
-  padding-top: 48px;
-  background: var(--smr-stage, #0e0f12);
-}
 section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  max-width: 60ch;
+  gap: 12px;
+  box-sizing: border-box;
+  max-width: var(--smc-max-w, 64ch);
+  max-height: var(--smc-max-h, none);
   margin-inline: auto;
+}
+.text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  /* The title and the first lines always show; the rest scrolls. */
+  min-height: 3.5em;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 p,
 h2,
@@ -50,15 +55,23 @@ ul {
   padding-inline-start: 1.25em;
   font-size: 0.9375rem;
 }
-.choices {
+.foot {
   display: flex;
+  flex: none;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 4px;
+  gap: 10px;
 }
-.choices button {
+/* Every answer, "Decide later" and "Keep my answer" weigh the same. */
+.choices {
+  display: grid;
+  grid-template-columns: var(--smc-grid, minmax(0, 1fr));
+  gap: 8px;
+}
+.choices button,
+.chip {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 2px;
   min-height: 48px;
   padding: 10px 14px;
@@ -74,7 +87,8 @@ ul {
   text-align: start;
   cursor: pointer;
 }
-.c {
+.c,
+.a {
   font-weight: 700;
 }
 .n,
@@ -82,14 +96,8 @@ ul {
   font-size: 0.875rem;
   opacity: 0.85;
 }
-.choices .keep {
-  align-items: center;
-  justify-content: center;
-  background: none;
-  font-weight: 600;
-}
 .link {
-  min-height: 0;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: none;
@@ -97,6 +105,28 @@ ul {
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+.chip {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 0.875rem;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+/* A plain line of the section it sits in, never a box in a box. */
+.problem {
+  max-width: 64ch;
+  margin: 0 auto;
+  font-weight: 600;
 }
 button:disabled {
   opacity: 0.6;
