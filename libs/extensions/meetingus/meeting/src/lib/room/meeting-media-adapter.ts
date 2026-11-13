@@ -1,0 +1,175 @@
+import { InjectionToken, Signal } from '@angular/core';
+
+/**
+ * The provider-neutral seam between the room surface and whatever carries
+ * the call (a hosted prebuilt frame, a call object, a test fake). The
+ * surface knows nothing about the provider; an adapter knows nothing about
+ * the surface beyond the container it is given to draw into.
+ *
+ * Rules every adapter follows:
+ * - `join` after `destroy` rejects without touching a camera or microphone.
+ * - `failed` means the media has been released: nothing is capturing.
+ * - Do not touch `window`, devices or the network before `join`: the surface
+ *   creates the adapter only in the browser, after its first render, but a
+ *   host-provided instance may be built earlier.
+ * - If `leave` rejects, release the media anyway: the surface cannot tell.
+ * - A failure that arrives after `join` resolved is shown as it is; one that
+ *   `join` itself resolves with (`entry-expired`) may be retried once.
+ * - Draw ONE root element that fills the container and give it the class
+ *   `sneat-meeting-media-root` (the surface also sizes a bare `iframe` or
+ *   `video`). The surface sizes nothing else.
+ */
+
+/**
+ * Why a join failed or the connection was lost for good. Open for growth:
+ * a host may pass `other` together with its own message, and the surface
+ * maps any reason it does not know to a calm generic message.
+ */
+export type MeetingMediaFailureReason =
+  | 'permission-denied-camera'
+  | 'permission-denied-microphone'
+  | 'no-camera'
+  | 'no-microphone'
+  | 'room-full'
+  | 'room-closed'
+  /** The short-lived entry expired; the surface retries once, silently. */
+  | 'entry-expired'
+  | 'network'
+  | 'offline'
+  | 'timeout'
+  | 'provider-unavailable'
+  | 'authority-unavailable'
+  /** The host app refused entry before any media was attempted. */
+  | 'entry-refused'
+  /** Anything else; `message` carries the host's own words. */
+  | 'other';
+
+/** A failure as the surface reports and shows it. */
+export interface IMeetingFailure {
+  readonly reason: MeetingMediaFailureReason;
+  /** The words to show, as given. Left out: the surface's own text for `reason`. */
+  readonly message?: string;
+  /** Whether trying again can help. Left out: the usual answer for `reason`. */
+  readonly retryable?: boolean;
+}
+
+/** What `requestEntry` may reject with to say exactly why entry was refused. */
+export type IMeetingEntryRefusal = IMeetingFailure;
+
+/** Convenience error class carrying a typed refusal. */
+export class MeetingEntryError extends Error implements IMeetingFailure {
+  constructor(
+    readonly reason: MeetingMediaFailureReason,
+    override readonly message: string,
+    readonly retryable?: boolean,
+  ) {
+    super(message);
+    this.name = 'MeetingEntryError';
+  }
+}
+
+export type MeetingConnectionStatus =
+  'idle' | 'joining' | 'joined' | 'reconnecting' | 'left' | 'failed';
+
+/** Why the call ended without the person pressing Exit. */
+export type MeetingLeftCause = 'ended' | 'removed';
+
+export type MeetingConnectionState =
+  | {
+      readonly status: Exclude<MeetingConnectionStatus, 'failed' | 'left'>;
+    }
+  | {
+      readonly status: 'left';
+      /** Left out: `ended`. */
+      readonly cause?: MeetingLeftCause;
+    }
+  | ({
+      readonly status: 'failed';
+    } & IMeetingFailure);
+
+export interface IMeetingMediaParticipant {
+  /** Opaque per-room alias: the stable key of a participant. */
+  readonly alias: string;
+  readonly displayName: string;
+  readonly isLocal: boolean;
+  readonly audioOn: boolean;
+  readonly videoOn: boolean;
+  readonly isActiveSpeaker: boolean;
+}
+
+export interface IMeetingMediaDevice {
+  readonly id: string;
+  readonly label: string;
+}
+
+export type MeetingDeviceKind = 'camera' | 'microphone' | 'speaker';
+
+export interface IMeetingMediaDevices {
+  readonly cameras: readonly IMeetingMediaDevice[];
+  readonly microphones: readonly IMeetingMediaDevice[];
+  readonly speakers: readonly IMeetingMediaDevice[];
+  readonly selectedCameraId?: string;
+  readonly selectedMicrophoneId?: string;
+  readonly selectedSpeakerId?: string;
+}
+
+export interface IMeetingJoinRequest {
+  /**
+   * The short-lived entry credential. It goes straight to the provider: it
+   * is never put in a signal a template reads, in a URL, in storage or in a
+   * log. An adapter must treat it the same way.
+   */
+  readonly credential: string;
+  /** Where the room is: a URL, or a provider-specific reference. */
+  readonly roomUrl?: string;
+  readonly roomRef?: string;
+  readonly startCameraOn: boolean;
+  readonly startMicOn: boolean;
+  /** The element to draw into. The surface never re-creates it. */
+  readonly container: HTMLElement;
+}
+
+export interface MeetingMediaAdapter {
+  readonly connection: Signal<MeetingConnectionState>;
+  readonly participants: Signal<readonly IMeetingMediaParticipant[]>;
+  readonly cameraOn: Signal<boolean>;
+  readonly micOn: Signal<boolean>;
+  readonly devices: Signal<IMeetingMediaDevices>;
+  /** The provider already writes each person's name on their tile. */
+  readonly drawsParticipantNames?: boolean;
+  /** The provider draws its own microphone, camera and leave controls. */
+  readonly drawsOwnControls?: boolean;
+
+  /** Resolves once the attempt has started; progress and failure arrive in `connection`. */
+  join(request: IMeetingJoinRequest): Promise<void>;
+  leave(): Promise<void>;
+  /** Releases everything, for good. Safe to call more than once. */
+  destroy(): void;
+
+  setCameraOn(on: boolean): void;
+  setMicOn(on: boolean): void;
+  selectDevice(kind: MeetingDeviceKind, id: string): void;
+  /** Optional: show this participant large in the provider's own layout. */
+  focusParticipant?(alias: string | undefined): void;
+}
+
+/**
+ * Recommended: provide a factory where the room is hosted. The surface then
+ * creates its own adapter for each mount and destroys it with the surface,
+ * so a re-rendered room never receives an adapter that was destroyed.
+ */
+export const MEETING_MEDIA_ADAPTER_FACTORY = new InjectionToken<
+  () => MeetingMediaAdapter
+>('MEETING_MEDIA_ADAPTER_FACTORY');
+
+/**
+ * An adapter the host owns and keeps alive: the surface leaves the call when
+ * it is destroyed but never destroys the adapter. The factory wins when both
+ * are provided.
+ */
+export const MEETING_MEDIA_ADAPTER = new InjectionToken<MeetingMediaAdapter>(
+  'MEETING_MEDIA_ADAPTER',
+);
+
+/** Class the adapter gives its one root element inside the container. */
+export const MEETING_MEDIA_ROOT_CLASS = 'sneat-meeting-media-root';

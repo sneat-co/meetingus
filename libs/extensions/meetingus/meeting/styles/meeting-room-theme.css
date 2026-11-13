@@ -1,0 +1,68 @@
+/*
+ * Theme tokens for <sneat-meeting-room>. Include this file once in the host
+ * app's global styles, for example in angular.json:
+ *   "styles": ["node_modules/@sneat/ext-meeting/styles/meeting-room-theme.css"]
+ * (inside this monorepo: libs/meeting/styles/meeting-room-theme.css).
+ *
+ * Each token reads --sneat-meeting-room-<name> first, then Ionic's variable,
+ * then a default. Without this file the room still works: it takes the
+ * page's own text colour and tints from it, so it stays readable on a dark
+ * host too.
+ *
+ * Dark mode: the danger text default follows the host's `color-scheme`
+ * (light-dark()), or a host toggle that sets data-theme="dark", class="dark"
+ * or Ionic's class="ion-palette-dark" on <html> or <body>. Ionic's own dark
+ * palette supplies its danger colours, which are used as they are.
+ */
+sneat-meeting-room {
+  --smr-text: var(
+    --sneat-meeting-room-color,
+    var(--ion-text-color, currentColor)
+  );
+  --smr-muted: var(
+    --sneat-meeting-room-muted,
+    var(--ion-color-medium, GrayText)
+  );
+  --smr-surface: var(
+    --sneat-meeting-room-surface,
+    var(--ion-item-background, Canvas)
+  );
+  --smr-line: var(
+    --sneat-meeting-room-line,
+    var(--ion-border-color, color-mix(in srgb, currentColor 35%, transparent))
+  );
+  --smr-accent: var(
+    --sneat-meeting-room-accent,
+    var(--ion-color-primary, Highlight)
+  );
+  --smr-accent-text: var(
+    --sneat-meeting-room-accent-contrast,
+    var(--ion-color-primary-contrast, HighlightText)
+  );
+  /* Solid danger (Exit, the recording pill) with the text that sits on it. */
+  --smr-danger: var(
+    --sneat-meeting-room-danger,
+    var(--ion-color-danger-shade, #c5221f)
+  );
+  --smr-danger-contrast: var(
+    --sneat-meeting-room-danger-contrast,
+    var(--ion-color-danger-contrast, #fff)
+  );
+  /* Danger as an icon or text colour on the page itself. */
+  --smr-danger-fg: var(
+    --sneat-meeting-room-danger-text,
+    var(--ion-color-danger, light-dark(#c5221f, #ff8a80))
+  );
+  --smr-radius: var(--sneat-meeting-room-radius, 12px);
+  --smr-gap: var(--sneat-meeting-room-gap, 16px);
+  --smr-stage: var(--sneat-meeting-room-stage, #0e0f12);
+  --smr-stage-text: var(--sneat-meeting-room-stage-color, #e9eaee);
+}
+:root[data-theme='dark'] sneat-meeting-room,
+.dark sneat-meeting-room,
+.ion-palette-dark sneat-meeting-room {
+  --smr-danger-fg: var(
+    --sneat-meeting-room-danger-text,
+    var(--ion-color-danger, #ff8a80)
+  );
+}

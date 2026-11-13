@@ -1,0 +1,65 @@
+:host {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+button {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 160px;
+  min-height: 56px;
+  padding: 6px 8px;
+  border: 1px solid
+    var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
+  border-radius: var(--smr-radius, 12px);
+  background: var(
+    --smr-surface,
+    color-mix(in srgb, currentColor 6%, transparent)
+  );
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.off {
+  border-color: transparent;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+.exit {
+  border-color: transparent;
+  background: var(--smr-danger, #c5221f);
+  color: var(--smr-danger-contrast, #fff);
+}
+button:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+button:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+@container (max-width: 600px) {
+  :host {
+    gap: 8px;
+  }
+  button {
+    max-width: none;
+  }
+}
+.exit:focus-visible {
+  outline-color: var(--smr-danger, #c5221f);
+}

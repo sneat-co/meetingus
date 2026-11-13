@@ -1,0 +1,70 @@
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 18px;
+  border: 1px solid
+    var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
+  border-radius: var(--smr-radius, 12px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+:host {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+}
+label {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.875rem;
+  opacity: 0.85;
+}
+select {
+  min-height: 48px;
+  padding: 0 40px 0 12px;
+  border: 1px solid
+    var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
+  border-radius: var(--smr-radius, 12px);
+  appearance: none;
+  background-color: var(--smr-surface, Canvas);
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    calc(100% - 20px) 50%,
+    calc(100% - 14px) 50%;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+  color: var(--smr-text, CanvasText);
+  font: inherit;
+}
+.toggle:focus-visible,
+select:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}

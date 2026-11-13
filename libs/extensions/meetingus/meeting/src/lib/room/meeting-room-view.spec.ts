@@ -1,0 +1,344 @@
+import { IMeetingMediaParticipant } from './meeting-media-adapter';
+import {
+  MEETING_ROOM_LABELS_EN as L,
+  defaultRetryable,
+  formatMeetingTime,
+  meetingActions,
+  meetingFailureText,
+  meetingNamesLine,
+  meetingPeople,
+  meetingRecordingText,
+  meetingStatus,
+  minutesUntilOpen,
+  withMeetingLabels,
+  IMeetingStatusInput,
+} from './meeting-room-view';
+
+const NOW = new Date('2027-03-24T18:40:00Z');
+const base = (
+  over: Partial<IMeetingStatusInput> = {},
+): IMeetingStatusInput => ({
+  connection: { status: 'idle' },
+  now: NOW,
+  time: { timeZone: 'UTC', locale: 'en-GB', hourCycle: 'h23' },
+  labels: L,
+  ...over,
+});
+
+describe('time', () => {
+  it('formats in the zone, locale and hour cycle given', () => {
+    const t = '2027-03-24T18:55:00Z';
+    expect(
+      formatMeetingTime(t, {
+        timeZone: 'UTC',
+        locale: 'en-GB',
+        hourCycle: 'h23',
+      }),
+    ).toBe('18:55');
+    expect(
+      formatMeetingTime(new Date(t), {
+        timeZone: 'UTC',
+        locale: 'en-US',
+        hourCycle: 'h12',
+      }).replace(/\s/g, ' '),
+    ).toMatch(/^6:55 PM$/);
+    expect(
+      formatMeetingTime(t, {
+        timeZone: 'Asia/Tokyo',
+        locale: 'en-GB',
+        hourCycle: 'h23',
+      }),
+    ).toBe('03:55');
+    expect(formatMeetingTime(t)).toMatch(/\d/);
+  });
+
+  it('counts whole minutes up, and is undefined once open', () => {
+    expect(minutesUntilOpen('2027-03-24T18:40:01Z', NOW)).toBe(1);
+    expect(minutesUntilOpen('2027-03-24T18:55:00Z', NOW)).toBe(15);
+    expect(minutesUntilOpen('2027-03-24T18:40:00Z', NOW)).toBeUndefined();
+    expect(
+      minutesUntilOpen(new Date('2027-03-24T18:00:00Z'), NOW),
+    ).toBeUndefined();
+  });
+});
+
+describe('labels', () => {
+  it('words counts and lists through functions', () => {
+    expect(L.opensIn(5)).toBe('in 5 min');
+    expect(L.opensIn(120)).toBe('in 2 h');
+    expect(L.opensIn(125)).toBe('in 2 h 5 min');
+    expect(L.peopleHere(1)).toBe('1 person is here');
+    expect(L.peopleHere(4)).toBe('4 people are here');
+    expect(L.peopleHereNamed(['Maria'], 0)).toBe('Maria is here');
+    expect(L.peopleHereNamed(['Maria', 'Daniel'], 0)).toBe(
+      'Maria and Daniel are here',
+    );
+    expect(L.peopleHereNamed(['Maria', 'Daniel'], 1)).toBe(
+      'Maria, Daniel and 1 more are here',
+    );
+    expect(
+      L.tileDescription({
+        name: 'A',
+        speaking: true,
+        micOff: true,
+        cameraOff: true,
+        pinned: true,
+      }),
+    ).toBe('A, speaking, microphone off, camera off, pinned');
+    expect(L.recordingWaiting(3)).toBe('Waiting for 3 to answer');
+  });
+
+  it('builds a full set from another on purpose', () => {
+    const de = withMeetingLabels(L, { lang: 'de', exit: 'Verlassen' });
+    expect(de.exit).toBe('Verlassen');
+    expect(de.start).toBe('Start');
+  });
+});
+
+describe('meetingStatus', () => {
+  it('says nothing about a count that is not known, and names the known ones', () => {
+    expect(meetingStatus(base())).toEqual({ text: '', tone: 'calm' });
+    expect(meetingStatus(base({ presentCount: 0 })).text).toBe(
+      'Nobody is here yet',
+    );
+    expect(meetingStatus(base({ presentCount: 1 })).text).toBe(
+      '1 person is here',
+    );
+    expect(meetingStatus(base({ presentCount: 3 })).text).toBe(
+      '3 people are here',
+    );
+  });
+
+  it('shows the opening time without the countdown, and nothing once open', () => {
+    const s = meetingStatus(
+      base({ opensAt: '2027-03-24T18:55:00Z', presentCount: 2 }),
+    );
+    expect(s.text).toBe('Opens at 18:55');
+    expect(
+      meetingStatus(base({ opensAt: '2027-03-24T18:30:00Z', presentCount: 2 }))
+        .text,
+    ).toBe('2 people are here');
+  });
+
+  it('follows the connection', () => {
+    expect(meetingStatus(base({ connection: { status: 'joining' } }))).toEqual({
+      text: 'Joining…',
+      tone: 'busy',
+    });
+    expect(
+      meetingStatus(base({ connection: { status: 'reconnecting' } })).tone,
+    ).toBe('busy');
+    expect(meetingStatus(base({ connection: { status: 'joined' } })).text).toBe(
+      'Connected · you are the only one here',
+    );
+    expect(
+      meetingStatus(base({ connection: { status: 'joined' }, joinedCount: 5 }))
+        .text,
+    ).toBe('Connected · 5 people here');
+    expect(meetingStatus(base({ connection: { status: 'left' } })).text).toBe(
+      'You left the room',
+    );
+    expect(meetingStatus(base({ requesting: true })).text).toBe('Connecting…');
+  });
+
+  it('puts the host refusal and every failure in words', () => {
+    expect(meetingStatus(base({ refusal: 'No, sorry' }))).toEqual({
+      text: 'No, sorry',
+      tone: 'problem',
+    });
+    expect(
+      meetingStatus(
+        base({ connection: { status: 'failed', reason: 'room-full' } }),
+      ),
+    ).toEqual({ text: 'This room is full.', tone: 'problem' });
+  });
+
+  it('shows a failure message as given, and falls back calmly for an unknown reason', () => {
+    expect(
+      meetingFailureText({ reason: 'other', message: 'Closed by host' }, L),
+    ).toBe('Closed by host');
+    expect(meetingFailureText({ reason: 'other' }, L)).toBe(
+      'Something went wrong.',
+    );
+    expect(meetingFailureText({ reason: 'brand-new' as never }, L)).toBe(
+      'Something went wrong.',
+    );
+  });
+});
+
+describe('meetingActions', () => {
+  it('offers Start only for a known empty room, else Join', () => {
+    expect(meetingActions(base({ presentCount: 0 })).primary?.label).toBe(
+      'Start',
+    );
+    expect(meetingActions(base({ presentCount: 2 })).primary?.label).toBe(
+      'Join',
+    );
+    expect(meetingActions(base()).primary?.label).toBe('Join');
+  });
+
+  it('is busy and cancellable while the entry is requested', () => {
+    const a = meetingActions(base({ presentCount: 0, requesting: true }));
+    expect(a.primary).toMatchObject({
+      label: 'Start',
+      busy: true,
+      disabled: true,
+    });
+    expect(a.cancel).toBe(true);
+  });
+
+  it('has nothing to offer in the call, and a way back after leaving', () => {
+    for (const status of ['joining', 'joined', 'reconnecting'] as const) {
+      expect(meetingActions(base({ connection: { status } }))).toEqual({
+        cancel: false,
+        back: false,
+      });
+    }
+    const left = meetingActions(base({ connection: { status: 'left' } }));
+    expect(left.primary).toMatchObject({
+      kind: 'back',
+      label: 'Back to session',
+    });
+    expect(left.secondary).toMatchObject({ kind: 'rejoin', label: 'Rejoin' });
+    const noBack = meetingActions(
+      base({ connection: { status: 'left' }, showBack: false }),
+    );
+    expect(noBack.primary?.label).toBe('Rejoin');
+    expect(noBack.secondary).toBeUndefined();
+  });
+
+  it('says it could not confirm the leave when the adapter would not let go', () => {
+    const s = meetingStatus(
+      base({ connection: { status: 'left' }, leaveUnconfirmed: true }),
+    );
+    expect(s).toEqual({
+      text: 'We could not confirm you left. Close this tab to be sure.',
+      tone: 'problem',
+    });
+  });
+
+  it('disables the entry before opening, with the countdown as a hint', () => {
+    const a = meetingActions(base({ opensAt: '2027-03-24T18:55:00Z' }));
+    expect(a.primary).toMatchObject({
+      kind: 'opens-later',
+      label: 'Opens at 18:55',
+      disabled: true,
+    });
+    expect(a.hint).toBe('in 15 min');
+  });
+
+  it('refuses without a button but with a way back', () => {
+    expect(meetingActions(base({ refusal: 'No' }))).toEqual({
+      cancel: false,
+      back: true,
+    });
+  });
+
+  it('chooses the primary action for each failure', () => {
+    const fail = (
+      reason:
+        'no-camera' | 'permission-denied-camera' | 'room-closed' | 'network',
+      extra = {},
+    ) =>
+      meetingActions(
+        base({ connection: { status: 'failed', reason, ...extra } }),
+      );
+    expect(fail('no-camera').primary?.kind).toBe('audio-only');
+    expect(fail('no-camera').secondary?.kind).toBe('retry');
+    expect(fail('permission-denied-camera').primary?.kind).toBe('retry');
+    expect(fail('permission-denied-camera').secondary?.kind).toBe('audio-only');
+    expect(fail('network').secondary).toBeUndefined();
+    expect(fail('room-closed').primary).toBeUndefined();
+    expect(fail('network', { retryable: false }).primary).toBeUndefined();
+    expect(fail('room-closed', { retryable: true }).primary?.kind).toBe(
+      'retry',
+    );
+    expect(fail('network').back).toBe(true);
+    const off = meetingActions(
+      base({
+        allowAudioOnly: false,
+        connection: { status: 'failed', reason: 'no-camera' },
+      }),
+    );
+    expect(off.primary?.kind).toBe('retry');
+    expect(off.secondary).toBeUndefined();
+  });
+
+  it('knows which reasons are worth retrying', () => {
+    expect(defaultRetryable('network')).toBe(true);
+    expect(defaultRetryable('room-closed')).toBe(false);
+    expect(defaultRetryable('entry-refused')).toBe(false);
+  });
+});
+
+describe('names and recording', () => {
+  it('names at most two people and counts the rest, never inventing any', () => {
+    expect(meetingNamesLine(undefined, 3, L)).toBe('');
+    expect(meetingNamesLine([], 3, L)).toBe('');
+    expect(meetingNamesLine(['A', 'B', 'C'], 5, L)).toBe(
+      'A, B and 3 more are here',
+    );
+    expect(meetingNamesLine(['A'], undefined, L)).toBe('A is here');
+  });
+
+  it('words every recording state, and nothing when off', () => {
+    expect(meetingRecordingText(undefined, L)).toBe('');
+    expect(meetingRecordingText({ state: 'off' }, L)).toBe('');
+    expect(meetingRecordingText({ state: 'waiting' }, L)).toBe(
+      'Waiting for 0 to answer',
+    );
+    expect(meetingRecordingText({ state: 'stopping' }, L)).toBe(
+      'Recording is stopping…',
+    );
+  });
+});
+
+describe('meetingPeople', () => {
+  const p = (
+    alias: string,
+    o: Partial<IMeetingMediaParticipant> = {},
+  ): IMeetingMediaParticipant => ({
+    alias,
+    displayName: alias === 'me' ? 'Sam Hughes' : `${alias} Person`,
+    isLocal: alias === 'me',
+    audioOn: true,
+    videoOn: true,
+    isActiveSpeaker: false,
+    ...o,
+  });
+
+  it('keeps order, names you "You", and describes state in words', () => {
+    const tiles = meetingPeople({
+      participants: [
+        p('me'),
+        p('ann', { isActiveSpeaker: true, audioOn: false }),
+        p('bob', { videoOn: false }),
+      ],
+      pinnedAlias: 'bob',
+      labels: L,
+    });
+    expect(tiles.map((t) => t.name)).toEqual([
+      'You',
+      'ann Person',
+      'bob Person',
+    ]);
+    expect(tiles.map((t) => t.initials)).toEqual(['SH', 'AP', 'BP']);
+    expect(tiles[1].description).toBe('ann Person, speaking, microphone off');
+    expect(tiles[2]).toMatchObject({
+      pinned: true,
+      description: 'bob Person, camera off, pinned',
+    });
+  });
+
+  it('makes initials from the first letters, however odd the name', () => {
+    const one = (name: string) =>
+      meetingPeople({
+        participants: [p('x', { displayName: name })],
+        labels: L,
+      })[0].initials;
+    expect(one('  ')).toBe('?');
+    expect(one('madonna')).toBe('M');
+    expect(one('Игорь Петров')).toBe('ИП');
+    expect(one('Ann B. Cee')).toBe('AC');
+  });
+});

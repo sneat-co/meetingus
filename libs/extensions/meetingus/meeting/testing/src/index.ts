@@ -1,0 +1,2 @@
+// Test and demo helpers; never import from the main entry.
+export * from './fake-meeting-media-adapter';

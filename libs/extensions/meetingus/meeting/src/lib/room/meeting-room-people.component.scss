@@ -1,0 +1,82 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+ul {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  justify-content: safe center;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+li {
+  flex: none;
+  scroll-snap-align: start;
+}
+button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  min-height: 48px;
+  padding: 6px 14px 6px 6px;
+  border: 1px solid
+    var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
+  border-radius: 999px;
+  background: var(
+    --smr-surface,
+    color-mix(in srgb, currentColor 6%, transparent)
+  );
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+button[aria-pressed='true'] {
+  border-color: currentColor;
+}
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.initials {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+.speaking .initials {
+  background: var(--smr-accent, Highlight);
+  color: var(--smr-accent-text, HighlightText);
+  box-shadow:
+    0 0 0 2px transparent,
+    0 0 0 4px var(--smr-accent, Highlight);
+}
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--smr-danger-fg, currentColor);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pin {
+  stroke: currentColor;
+}
+button:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
