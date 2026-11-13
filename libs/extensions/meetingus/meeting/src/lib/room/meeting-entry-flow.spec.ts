@@ -535,6 +535,8 @@ describe('MeetingEntryFlow', () => {
     await expect(p).resolves.toEqual({
       credential: 'TOKEN-XYZ',
       roomUrl: 'https://r/1',
+      // When it arrived: the adapter logs a refused join with its age.
+      issuedAt: Date.now(),
     });
     states.push(JSON.stringify(flow.state()));
     expect(flow.state()).toEqual({ step: 'admitted' });

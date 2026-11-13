@@ -4,6 +4,8 @@ import {
   MEETING_ROOM_LABELS_EN as L,
   MEETING_ROOM_SHORT_LABELS_DE,
   MEETING_ROOM_SHORT_LABELS_RU,
+  MEETING_ROOM_RECONNECT_LABELS_DE,
+  MEETING_ROOM_RECONNECT_LABELS_RU,
   meetingControlLabelProblems,
   defaultRetryable,
   formatMeetingTime,
@@ -508,6 +510,78 @@ describe('meetingActions', () => {
     expect(defaultRetryable('network')).toBe(true);
     expect(defaultRetryable('room-closed')).toBe(false);
     expect(defaultRetryable('entry-refused')).toBe(false);
+  });
+});
+
+describe('a call lost to the network', () => {
+  it('says "You\'re offline. Reconnecting…" while the browser is offline, the usual words otherwise, busy both ways', () => {
+    const reconnecting = { status: 'reconnecting' } as const;
+    expect(meetingStatus(base({ connection: reconnecting }))).toEqual({
+      text: 'Connection lost. Reconnecting…',
+      tone: 'busy',
+    });
+    expect(
+      meetingStatus(base({ connection: reconnecting, offline: true })),
+    ).toEqual({ text: "You're offline. Reconnecting…", tone: 'busy' });
+    // Only while reconnecting: the offline ending keeps its own words.
+    expect(
+      meetingStatus(
+        base({
+          connection: { status: 'failed', reason: 'offline' },
+          offline: true,
+        }),
+      ).text,
+    ).toBe('You are offline. Reconnect to the internet.');
+    // A set without the word gets the English one.
+    const older: IMeetingRoomLabels = { ...L };
+    delete older.offlineReconnecting;
+    expect(
+      meetingStatus(
+        base({ connection: reconnecting, offline: true, labels: older }),
+      ).text,
+    ).toBe("You're offline. Reconnecting…");
+  });
+
+  it('offers no button while it reconnects by itself', () => {
+    expect(
+      meetingActions(
+        base({ connection: { status: 'reconnecting' }, offline: true }),
+      ),
+    ).toEqual({ cancel: false, back: false });
+  });
+
+  it('after giving up: the offline ending with Rejoin (not Try again) and Back to session', () => {
+    const a = meetingActions(
+      base({
+        connection: { status: 'failed', reason: 'offline', retryable: true },
+        lostCall: true,
+      }),
+    );
+    expect(a.primary).toMatchObject({ kind: 'retry', label: 'Rejoin' });
+    expect(a.back).toBe(true);
+    // A failure before the call ever started keeps Try again.
+    expect(
+      meetingActions(
+        base({ connection: { status: 'failed', reason: 'offline' } }),
+      ).primary?.label,
+    ).toBe('Try again');
+  });
+
+  it('ships German and Russian words for both reconnecting lines', () => {
+    for (const set of [
+      MEETING_ROOM_RECONNECT_LABELS_DE,
+      MEETING_ROOM_RECONNECT_LABELS_RU,
+    ]) {
+      expect(set.reconnecting).toMatch(/…$/);
+      expect(set.offlineReconnecting).toMatch(/…$/);
+      expect(set.offlineReconnecting).not.toBe(set.reconnecting);
+    }
+    expect(MEETING_ROOM_RECONNECT_LABELS_DE.offlineReconnecting).toBe(
+      'Du bist offline. Verbindung wird wiederhergestellt…',
+    );
+    expect(MEETING_ROOM_RECONNECT_LABELS_RU.offlineReconnecting).toBe(
+      'Вы не в сети. Переподключаемся…',
+    );
   });
 });
 

@@ -32,5 +32,8 @@ export default defineConfig({
   plugins: [
     angular({ tsconfig: resolve(import.meta.dirname, 'tsconfig.json') }),
   ],
-  server: { host: '127.0.0.1', port: 4291, strictPort: true },
+  // No dev websocket: when it drops (a laptop lid closed, the network
+  // off), Vite's client reloads the page once the server answers again,
+  // which ends a call under test for reasons of its own.
+  server: { host: '127.0.0.1', port: 4291, strictPort: true, ws: false },
 });

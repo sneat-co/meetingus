@@ -308,3 +308,92 @@ for (const [query, text, name] of [
     await shots(page, name);
   });
 }
+
+/** Calls one of the harness's `window.__…` hooks. */
+const call = (p: Page, fn: string, ...args: (string | number)[]) =>
+  p.evaluate(
+    ({ fn, args }) =>
+      (window as unknown as Record<string, (...a: unknown[]) => void>)[fn](
+        ...args,
+      ),
+    { fn, args },
+  );
+/** What the room told the host (the fake server's requests left out). */
+const told = async (p: Page) =>
+  (
+    await p.evaluate(
+      () => (window as unknown as { __events: string[] }).__events,
+    )
+  ).filter((e) => !e.startsWith('room_enter:'));
+const rejoining = (p: Page) => p.locator('[data-testid="rejoining"]');
+
+test('network loss mid-call: "You\'re offline. Reconnecting…", no ending, then back in by itself through the entry flow (checking_devices first)', async ({
+  page,
+  context,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto('/endings.html?enter=checking&checks=0');
+  await page.click('[data-testid="entry"]');
+  await page.waitForSelector('sneat-meeting-room[data-state="joined"]');
+  // Wi-Fi off: Daily first reconnects by itself…
+  await context.setOffline(true);
+  await call(page, '__interrupt');
+  await expect(page.locator('[data-testid="status"]')).toHaveText(
+    "You're offline. Reconnecting…",
+  );
+  // …then gives up ("signaling connection failed", on reconnect).
+  await call(page, '__end', 'connectionLost');
+  await expect(rejoining(page)).toHaveText("You're offline. Reconnecting…");
+  await expect(page.locator('sneat-meeting-room')).toHaveAttribute(
+    'data-state',
+    'reconnecting',
+  );
+  await expect(page.locator('[data-testid="exit"]')).toBeVisible();
+  await page.waitForTimeout(1500);
+  // Nothing asked while offline, nothing told to the host.
+  expect(await roomEnters(page)).toHaveLength(1);
+  expect(await told(page)).toEqual(['entered']);
+  await shots(page, 'network-offline-reconnecting');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  // The departed slot still looks connected for a moment: one check first.
+  await call(page, '__checks', 1);
+  await context.setOffline(false);
+  await page.waitForSelector('sneat-meeting-room[data-state="joined"]', {
+    timeout: 15000,
+  });
+  const asked = await roomEnters(page);
+  expect(asked).toHaveLength(3);
+  expect(new Set(asked).size).toBe(3);
+  expect(await told(page)).toEqual(['entered']);
+  await expect(rejoining(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('network loss mid-call, for longer than the room waits: the offline ending with Rejoin, and Rejoin gets back in', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/endings.html?rejoin=3000');
+  await page.click('[data-testid="entry"]');
+  await page.waitForSelector('sneat-meeting-room[data-state="joined"]');
+  await context.setOffline(true);
+  await call(page, '__end', 'connectionLost');
+  await expect(rejoining(page)).toBeVisible();
+  await ended(page);
+  expect(await shown(page)).toEqual({
+    text: 'You are offline. Reconnect to the internet.',
+    buttons: ['retry:Rejoin', BACK],
+  });
+  expect(await told(page)).toEqual([
+    'entered',
+    'failed:offline',
+    'exited:failed',
+  ]);
+  await expect(page.locator('.notice')).toBeFocused();
+  await shots(page, 'network-gave-up');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await context.setOffline(false);
+  await page.click('[data-kind="retry"]');
+  await page.waitForSelector('sneat-meeting-room[data-state="joined"]');
+});

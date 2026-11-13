@@ -18,8 +18,16 @@ import {
   MEETING_ROOM_SHORT_LABELS_RU,
   withMeetingLabels,
 } from './meeting-room-view';
-import { IMeetingRoomEntry } from './meeting-room.component';
-import { MeetingRoomComponent } from './meeting-room.component';
+import {
+  IMeetingRoomEntry,
+  MEETING_REJOIN_WITHIN_MS,
+  MeetingRoomComponent,
+} from './meeting-room.component';
+import {
+  IMeetingRoomEnterResponse,
+  MEETING_ENTRY_LABELS_EN,
+  MeetingEntryFlow,
+} from './meeting-entry-flow';
 
 const SECRET = 'SECRET-ENTRY-TOKEN-123';
 
@@ -48,6 +56,7 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       [labels]="labels()"
       [delight]="delight()"
       [previewTimeoutMs]="previewTimeoutMs()"
+      [rejoinWithinMs]="rejoinWithinMs()"
       (entered)="events.push('entered')"
       (cancelled)="events.push('cancelled:' + $event.stage)"
       (exited)="events.push('exited:' + $event.cause)"
@@ -84,17 +93,19 @@ class HostComponent {
   readonly recordingAction = signal('');
   readonly delight = signal<IMeetingRoomDelight>({});
   readonly previewTimeoutMs = signal(20000);
+  readonly rejoinWithinMs = signal(MEETING_REJOIN_WITHIN_MS);
   readonly events: string[] = [];
   entryCalls = 0;
   lastSignal: AbortSignal | undefined;
-  entryResult: () => Promise<IMeetingRoomEntry> = async () => ({
-    credential: SECRET,
-    roomRef: 'room-1',
-  });
+  entryResult: (signal: AbortSignal) => Promise<IMeetingRoomEntry> =
+    async () => ({
+      credential: SECRET,
+      roomRef: 'room-1',
+    });
   readonly requestEntry = (signal: AbortSignal) => {
     this.entryCalls++;
     this.lastSignal = signal;
-    return this.entryResult();
+    return this.entryResult(signal);
   };
 }
 
@@ -1194,6 +1205,9 @@ describe('MeetingRoomComponent', () => {
     it('announces through the live region when focus is elsewhere, and leaves it there', async () => {
       document.body.appendChild(el);
       await enter();
+      // The plain ending (no reconnecting by itself), so it is announced.
+      host.rejoinWithinMs.set(0);
+      fixture.detectChanges();
       const elsewhere = q<HTMLButtonElement>('.elsewhere');
       elsewhere?.focus();
       adapter.failConnection('network');
@@ -1201,6 +1215,426 @@ describe('MeetingRoomComponent', () => {
       expect(document.activeElement).toBe(elsewhere);
       expect(live()).toBe('Connection problem. Check your network.');
       el.remove();
+    });
+  });
+
+  describe('the network goes away mid-call', () => {
+    // Real device, 2026-11-13: Wi-Fi off 20 s → "reconnecting", then Daily
+    // gave up (`connection-error` "signaling connection failed (on
+    // reconnect)") and the room ended as failed. Now it comes back by itself.
+    let online = true;
+    const goOffline = () => {
+      online = false;
+      window.dispatchEvent(new Event('offline'));
+    };
+    const goOnline = () => {
+      online = true;
+      window.dispatchEvent(new Event('online'));
+    };
+    const tick = async (ms = 0) => {
+      for (let i = 0; i < 4; i++) {
+        await vi.advanceTimersByTimeAsync(i === 0 ? ms : 0);
+        fixture.detectChanges();
+      }
+    };
+    const shown = () =>
+      q('[data-testid="rejoining"]')?.textContent?.replace(/\s+/g, ' ').trim();
+    const buttons = () =>
+      all('sneat-meeting-room-actions button').map(
+        (b) => `${b.getAttribute('data-kind')}:${b.textContent?.trim()}`,
+      );
+    const state = () =>
+      el.querySelector('sneat-meeting-room')?.getAttribute('data-state');
+    const press = async (testId: string) => {
+      q(`[data-testid="${testId}"]`)?.click();
+      await tick();
+    };
+    const inCall = async () => {
+      await press('entry');
+      expect(state()).toBe('joined');
+      expect(host.events).toEqual(['entered']);
+    };
+
+    beforeEach(() => {
+      online = true;
+      vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online);
+      vi.useFakeTimers();
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it('offline: says "You\'re offline. Reconnecting…", asks nothing while offline, then re-enters through requestEntry by itself, with no ending told', async () => {
+      await inCall();
+      goOffline();
+      adapter.dropConnection();
+      await tick();
+      // Daily's own reconnecting, in the offline words.
+      expect(live()).toBe("You're offline. Reconnecting…");
+      adapter.failConnection('offline');
+      await tick();
+      expect(state()).toBe('reconnecting');
+      expect(shown()).toBe("You're offline. Reconnecting…");
+      expect(live()).toBe("You're offline. Reconnecting…");
+      // Exit stays; no ending, no Try again.
+      expect(q('[data-testid="exit"]')).not.toBeNull();
+      expect(buttons()).toEqual([]);
+      await tick(60000);
+      expect(host.entryCalls).toBe(1);
+      expect(host.events).toEqual(['entered']);
+      goOnline();
+      await tick();
+      expect(host.entryCalls).toBe(2);
+      expect(adapter.joinRequests.length).toBe(2);
+      expect(state()).toBe('joined');
+      expect(shown()).toBeUndefined();
+      // The same call, told once: no failed, no exited, no second entered.
+      expect(host.events).toEqual(['entered']);
+    });
+
+    it('online (Daily gave up, the network is back): tries at once, backs off after a failed try, and gets in', async () => {
+      await inCall();
+      let n = 0;
+      host.entryResult = async () => {
+        if (++n === 1) throw new Error('fetch failed');
+        return { credential: SECRET, roomRef: 'room-1' };
+      };
+      adapter.failConnection('network');
+      await tick();
+      expect(host.entryCalls).toBe(2);
+      expect(state()).toBe('reconnecting');
+      expect(shown()).toBe('Connection lost. Reconnecting…');
+      await tick(1500);
+      expect(host.entryCalls).toBe(2);
+      await tick(1500);
+      expect(host.entryCalls).toBe(3);
+      expect(state()).toBe('joined');
+      expect(host.events).toEqual(['entered']);
+    });
+
+    it('the browser coming back online cuts a back-off short', async () => {
+      await inCall();
+      host.entryResult = async () => {
+        throw new Error('fetch failed');
+      };
+      adapter.failConnection('network');
+      await tick();
+      await tick(3000);
+      await tick(5000);
+      const asked = host.entryCalls;
+      host.entryResult = async () => ({ credential: SECRET, roomRef: 'r' });
+      goOffline();
+      goOnline();
+      await tick();
+      expect(host.entryCalls).toBe(asked + 1);
+      expect(state()).toBe('joined');
+    });
+
+    it('gives up after rejoinWithinMs (3 min): the offline ending with Rejoin and Back, told once as failed; Rejoin works', async () => {
+      await inCall();
+      goOffline();
+      adapter.failConnection('offline');
+      await tick(MEETING_REJOIN_WITHIN_MS - 1000);
+      expect(state()).toBe('reconnecting');
+      await tick(1000);
+      expect(state()).toBe('failed');
+      expect(spoken()).toBe('You are offline. Reconnect to the internet.');
+      expect(buttons()).toEqual(['retry:Rejoin', 'back:Back to session']);
+      expect(host.events).toEqual([
+        'entered',
+        'failed:offline',
+        'exited:failed',
+      ]);
+      expect(host.entryCalls).toBe(1);
+      goOnline();
+      await tick(60000);
+      expect(host.entryCalls).toBe(1);
+      await press('entry');
+      await tick();
+      expect(host.entryCalls).toBe(2);
+      expect(state()).toBe('joined');
+    });
+
+    it("rejoinWithinMs is the host's: 0 keeps the plain ending", async () => {
+      host.rejoinWithinMs.set(0);
+      fixture.detectChanges();
+      await inCall();
+      adapter.failConnection('network');
+      await tick(10000);
+      expect(state()).toBe('failed');
+      expect(spoken()).toBe('Connection problem. Check your network.');
+      expect(buttons()).toEqual(['retry:Try again', 'back:Back to session']);
+      expect(host.entryCalls).toBe(1);
+      expect(host.events).toEqual([
+        'entered',
+        'failed:network',
+        'exited:failed',
+      ]);
+    });
+
+    it('an expired credential on the reconnect comes back with a fresh entry too', async () => {
+      await inCall();
+      adapter.failConnection('entry-expired', { retryable: true });
+      await tick();
+      expect(host.entryCalls).toBe(2);
+      expect(state()).toBe('joined');
+      expect(host.events).toEqual(['entered']);
+    });
+
+    for (const cause of ['removed', 'ended', 'displaced'] as const) {
+      it(`never turns a deliberate ending (${cause}) into a rejoin`, async () => {
+        await inCall();
+        adapter.kick(cause);
+        await tick(10000);
+        expect(host.entryCalls).toBe(1);
+        expect(host.events).toEqual(['entered', `exited:${cause}`]);
+      });
+    }
+
+    it('never turns a failure that is not the network into a rejoin', async () => {
+      await inCall();
+      adapter.failConnection('provider-unavailable');
+      await tick(10000);
+      expect(host.entryCalls).toBe(1);
+      expect(state()).toBe('failed');
+    });
+
+    it('Exit while it reconnects stops it: left, exited as user, nothing asked afterwards', async () => {
+      await inCall();
+      goOffline();
+      adapter.failConnection('offline');
+      await tick();
+      await press('exit');
+      await tick();
+      expect(state()).toBe('left');
+      expect(spoken()).toBe('You left the room');
+      expect(host.events).toEqual(['entered', 'exited:user']);
+      goOnline();
+      await tick(60000);
+      expect(host.entryCalls).toBe(1);
+    });
+
+    it('Exit while the rejoin is being asked for stops it too: the entry is aborted and never joined', async () => {
+      await inCall();
+      let release!: (e: IMeetingRoomEntry) => void;
+      host.entryResult = () => new Promise((r) => (release = r));
+      adapter.failConnection('network');
+      await tick();
+      expect(host.entryCalls).toBe(2);
+      const asked = host.lastSignal;
+      await press('exit');
+      await tick();
+      expect(asked?.aborted).toBe(true);
+      release({ credential: SECRET, roomRef: 'r' });
+      await tick(60000);
+      expect(adapter.joinRequests.length).toBe(1);
+      expect(state()).toBe('left');
+      expect(host.events).toEqual(['entered', 'exited:user']);
+    });
+
+    it('leaving the page stops it', async () => {
+      await inCall();
+      goOffline();
+      adapter.failConnection('offline');
+      await tick();
+      fixture.destroy();
+      goOnline();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(host.entryCalls).toBe(1);
+    });
+
+    it('runs one entry at a time: online events while one is in flight start no second', async () => {
+      await inCall();
+      host.entryResult = () => new Promise(() => undefined);
+      adapter.failConnection('network');
+      await tick();
+      for (let i = 0; i < 3; i++) {
+        goOffline();
+        goOnline();
+        await tick(1000);
+      }
+      expect(host.entryCalls).toBe(2);
+    });
+
+    it('waits for a join that is slow to connect before deciding, and lets one that never connects go at the limit', async () => {
+      await inCall();
+      adapter.holdJoin();
+      adapter.failConnection('network');
+      await tick();
+      expect(adapter.joinRequests.length).toBe(2);
+      expect(state()).toBe('reconnecting');
+      await tick(30000);
+      // No second try while one is connecting.
+      expect(host.entryCalls).toBe(2);
+      adapter.completeJoin();
+      await tick();
+      expect(state()).toBe('joined');
+      expect(host.events).toEqual(['entered']);
+      const leaves = adapter.leaveCount;
+      adapter.failConnection('network');
+      await tick(MEETING_REJOIN_WITHIN_MS);
+      expect(adapter.leaveCount).toBe(leaves + 1);
+      expect(state()).toBe('failed');
+      expect(buttons()).toEqual(['retry:Rejoin', 'back:Back to session']);
+      expect(host.events).toEqual([
+        'entered',
+        'failed:network',
+        'exited:failed',
+      ]);
+    });
+
+    it('keeps mute and camera as they were, and lets them change while offline', async () => {
+      await inCall();
+      await press('mic-toggle');
+      expect(adapter.micOn()).toBe(false);
+      goOffline();
+      adapter.failConnection('offline');
+      await tick();
+      // Shown as chosen, not as the released media.
+      expect(q('[data-testid="mic-toggle"]')?.classList).toContain('off');
+      expect(q('[data-testid="camera-toggle"]')?.classList).not.toContain(
+        'off',
+      );
+      await press('camera-toggle');
+      expect(q('[data-testid="camera-toggle"]')?.classList).toContain('off');
+      goOnline();
+      await tick();
+      expect(adapter.joinRequests[1]).toMatchObject({
+        startMicOn: false,
+        startCameraOn: false,
+      });
+    });
+
+    describe('with the entry flow (room_enter)', () => {
+      let sends: string[];
+      let inFlight: number;
+      let most: number;
+      const flowWith = (answers: IMeetingRoomEnterResponse[]) => {
+        sends = [];
+        inFlight = 0;
+        most = 0;
+        const flow = new MeetingEntryFlow({
+          labels: MEETING_ENTRY_LABELS_EN,
+          random: () => 0.5,
+          maxDevices: 2,
+          send: async (body) => {
+            sends.push(body.requestID);
+            inFlight++;
+            most = Math.max(most, inFlight);
+            await Promise.resolve();
+            inFlight--;
+            return (
+              answers.shift() ?? {
+                outcome: 'admitted',
+                token: `T${sends.length}`,
+                roomURL: 'https://example.daily.co/r',
+              }
+            );
+          },
+        });
+        host.timeoutMs.set(flow.entryTimeoutMs);
+        host.entryResult = (signal) => flow.request(signal);
+        fixture.detectChanges();
+        return flow;
+      };
+      const admitted: IMeetingRoomEnterResponse = {
+        outcome: 'admitted',
+        token: 'T',
+        roomURL: 'https://example.daily.co/r',
+      };
+
+      it("composes: an immediate rejoin gets checking_devices (the departed slot not yet freed), the flow's own wait retries, one entry at a time, and it gets in", async () => {
+        flowWith([
+          admitted,
+          {
+            outcome: 'refused',
+            reason: 'checking_devices',
+            class: 'retry',
+            retryAfter: 20,
+          },
+          {
+            outcome: 'refused',
+            reason: 'checking_devices',
+            class: 'retry',
+            retryAfter: 20,
+          },
+        ]);
+        await inCall();
+        adapter.failConnection('network');
+        await tick();
+        expect(sends.length).toBe(2);
+        await tick(22000);
+        expect(sends.length).toBe(3);
+        expect(state()).toBe('reconnecting');
+        await tick(22000);
+        expect(sends.length).toBe(4);
+        expect(state()).toBe('joined');
+        // The room started one entry; the flow asked again inside it.
+        expect(host.entryCalls).toBe(2);
+        expect(most).toBe(1);
+        expect(new Set(sends).size).toBe(4);
+        expect(host.events).toEqual(['entered']);
+      });
+
+      it('too many devices on the way back: the normal ending (Back first, Try again), no more tries', async () => {
+        flowWith([
+          admitted,
+          { outcome: 'refused', reason: 'too_many_devices', class: 'policy' },
+        ]);
+        await inCall();
+        adapter.failConnection('network');
+        await tick();
+        expect(state()).toBe('failed');
+        expect(spoken()).toBe(
+          "You're already in this call on 2 devices. Leave the call on one of them to join here.",
+        );
+        expect(buttons()).toEqual(['back:Back to session', 'retry:Try again']);
+        await tick(MEETING_REJOIN_WITHIN_MS);
+        expect(sends.length).toBe(2);
+        expect(host.events).toEqual([
+          'entered',
+          'failed:entry-refused',
+          'exited:failed',
+        ]);
+      });
+
+      it('the session closed meanwhile: its own ending, only Back, no more tries', async () => {
+        flowWith([
+          admitted,
+          { outcome: 'refused', reason: 'ended', class: 'policy' },
+        ]);
+        await inCall();
+        goOffline();
+        adapter.failConnection('offline');
+        await tick(30000);
+        expect(sends.length).toBe(1);
+        goOnline();
+        await tick();
+        expect(spoken()).toBe('This session has ended.');
+        expect(buttons()).toEqual(['back:Back to session']);
+        await tick(MEETING_REJOIN_WITHIN_MS);
+        expect(sends.length).toBe(2);
+      });
+
+      it("the flow's own limit ends it as the flow's service refusal, not another loop", async () => {
+        const waits: IMeetingRoomEnterResponse[] = Array.from(
+          { length: 60 },
+          () => ({
+            outcome: 'refused',
+            reason: 'checking_devices',
+            class: 'retry',
+            retryAfter: 5,
+          }),
+        );
+        flowWith([admitted, ...waits]);
+        await inCall();
+        adapter.failConnection('network');
+        for (let i = 0; i < 30; i++) await tick(6000);
+        expect(state()).toBe('failed');
+        expect(spoken()).toBe("We couldn't check your entry.");
+        const asked = sends.length;
+        await tick(MEETING_REJOIN_WITHIN_MS);
+        expect(sends.length).toBe(asked);
+        expect(host.entryCalls).toBe(2);
+      });
     });
   });
 

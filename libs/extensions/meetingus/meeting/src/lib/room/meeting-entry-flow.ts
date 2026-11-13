@@ -507,7 +507,13 @@ export class MeetingEntryFlow {
               );
             }
             this.opensAt.set(undefined);
-            return { credential: token, roomUrl: response.roomURL };
+            // When it arrived (the server minted it a round trip earlier),
+            // for the age the adapter logs with a refused join.
+            return {
+              credential: token,
+              roomUrl: response.roomURL,
+              issuedAt: this.now(),
+            };
           case 'waiting':
             await sleep(state.retryAt - this.now(), signal);
             if (
