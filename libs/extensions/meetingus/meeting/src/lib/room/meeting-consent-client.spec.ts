@@ -1,0 +1,1190 @@
+import { createHash } from 'node:crypto';
+import answerGolden from './testdata/consent-answer-wire.json';
+import viewGolden from './testdata/consent-view-wire.json';
+import { IMeetingAgendaVisibility } from './meeting-agenda-client';
+import {
+  IMeetingConsentAnswer,
+  IMeetingConsentWithdrawal,
+  MEETING_CONSENT_LABELS_DE,
+  MEETING_CONSENT_LABELS_EN,
+  consentChoiceResult,
+  consentNoticeText,
+  consentProblem,
+  consentPrompt,
+  consentText,
+} from './meeting-consent';
+import {
+  IMeetingConsentClientOptions,
+  IMeetingConsentPageHide,
+  IMeetingConsentStorage,
+  MEETING_CONSENT_PENDING_TTL_MS,
+  localMeetingConsentStorage,
+  meetingConsentPendingKey,
+  MeetingConsentClient,
+  meetingConsentWireChoice,
+} from './meeting-consent-client';
+import {
+  IMeetingConsentAnswerRequest,
+  IMeetingConsentAnswerResponse,
+  IMeetingConsentAskRequest,
+  IMeetingConsentAskResponse,
+  IMeetingConsentReadRequest,
+  IMeetingConsentTransportError,
+  IMeetingConsentView,
+  MeetingConsentReadResponse,
+  MeetingConsentWireMine,
+  meetingConsentDisclosureHash,
+} from './meeting-consent-wire';
+
+/** A promise the test resolves or rejects by hand. */
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+interface ICall<Req, Res> {
+  req: Req;
+  signal?: AbortSignal;
+  answer: ReturnType<typeof deferred<Res>>;
+}
+
+/** SHA-256 without WebCrypto's thread pool (resolves in a microtask, under fake timers). */
+const subtle = {
+  digest: async (_alg: AlgorithmIdentifier, data: BufferSource) =>
+    new Uint8Array(
+      createHash('sha256')
+        .update(new Uint8Array(data as ArrayBuffer))
+        .digest(),
+    ).buffer,
+} as Pick<SubtleCrypto, 'digest'>;
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+const V = viewGolden as unknown as Record<string, MeetingConsentReadResponse>;
+const A = answerGolden as unknown as Record<string, unknown>;
+const view = (k: keyof typeof viewGolden): IMeetingConsentView =>
+  clone(V[k] as IMeetingConsentView);
+const answerRes = (k: keyof typeof answerGolden) =>
+  clone(A[k] as IMeetingConsentAnswerResponse);
+/** A golden answer body without the location (the host's). */
+const body = (k: keyof typeof answerGolden): IMeetingConsentAnswerRequest => {
+  const { product, spaceID, meetingID, ...rest } = A[k] as Record<
+    string,
+    unknown
+  >;
+  void product;
+  void spaceID;
+  void meetingID;
+  return rest as unknown as IMeetingConsentAnswerRequest;
+};
+const err = (
+  status: number,
+  over: Partial<IMeetingConsentTransportError> = {},
+): IMeetingConsentTransportError => ({ status, ...over });
+const notPersisted = (held: boolean) =>
+  err(503, { error: 'not_persisted', held, retryAfter: 2 });
+
+class FakeVisibility implements IMeetingAgendaVisibility {
+  isHidden = false;
+  private cb?: () => void;
+  hidden() {
+    return this.isHidden;
+  }
+  subscribe(cb: () => void) {
+    this.cb = cb;
+    return () => undefined;
+  }
+  set(hidden: boolean) {
+    this.isHidden = hidden;
+    this.cb?.();
+  }
+}
+
+describe('MeetingConsentClient', () => {
+  let reads: ICall<IMeetingConsentReadRequest, MeetingConsentReadResponse>[];
+  let asks: ICall<IMeetingConsentAskRequest, IMeetingConsentAskResponse>[];
+  let answers: ICall<
+    IMeetingConsentAnswerRequest,
+    IMeetingConsentAnswerResponse
+  >[];
+  let ids: number;
+  let names: Record<string, string>;
+  let vis: FakeVisibility;
+  let client: MeetingConsentClient;
+  const flush = async () => {
+    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(0);
+  };
+
+  const make = (over: Partial<IMeetingConsentClientOptions> = {}) =>
+    new MeetingConsentClient({
+      read: (req, signal) => {
+        const answer = deferred<MeetingConsentReadResponse>();
+        reads.push({ req, signal, answer });
+        return answer.promise;
+      },
+      ask: (req, signal) => {
+        const answer = deferred<IMeetingConsentAskResponse>();
+        asks.push({ req, signal, answer });
+        return answer.promise;
+      },
+      answer: (req, signal) => {
+        const answer = deferred<IMeetingConsentAnswerResponse>();
+        answers.push({ req, signal, answer });
+        return answer.promise;
+      },
+      id: () => `ask-request-${String(++ids).padStart(6, '0')}`,
+      name: (id) => names[id],
+      locale: 'en',
+      visibility: vis,
+      random: () => 0.5,
+      subtle,
+      ...over,
+    });
+
+  /** Starts and answers the first read with `v`. */
+  const startWith = async (v: MeetingConsentReadResponse) => {
+    client.start();
+    reads[0].answer.resolve(v);
+    await flush();
+  };
+
+  /** What the component emits for a choice on the state shown now. */
+  const press = (
+    id: Parameters<typeof consentChoiceResult>[1],
+  ): IMeetingConsentAnswer | IMeetingConsentWithdrawal => {
+    const r = client.state()?.request;
+    if (!r) throw new Error('no request shown');
+    const res = consentChoiceResult(r, id);
+    return 'answered' in res ? res.answered : res.withdrawn;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    reads = [];
+    asks = [];
+    answers = [];
+    ids = 0;
+    names = { 'c-u1': 'The mentor' };
+    vis = new FakeVisibility();
+    client = make();
+  });
+
+  afterEach(() => {
+    client.destroy();
+    vi.useRealTimers();
+  });
+
+  describe('reading', () => {
+    it('maps the open series view to the component’s state, the asker by name', async () => {
+      await startWith(view('open'));
+      expect(reads[0].req).toEqual({ locale: 'en' });
+      const s = client.state();
+      expect(s).toEqual({
+        recording: 'waiting',
+        canControlRecording: true,
+        mine: 'needed',
+        request: {
+          requestId: 'd8ee1041613510e578e9747194731be2',
+          scope: 'series',
+          askedBy: 'The mentor',
+          occurrenceId: 'sess1',
+          occurrenceStart: '2027-01-15T09:00:00.000000Z',
+          disclosure: view('open').request?.disclosure,
+        },
+      });
+      expect(client.canRequest()).toBe(true);
+      expect(client.labels()).toBe(MEETING_CONSENT_LABELS_EN);
+      const r = s?.request;
+      expect(r && consentProblem(r, MEETING_CONSENT_LABELS_EN)).toBe(undefined);
+    });
+
+    it('sends the etag; notModified and an equal etag change nothing', async () => {
+      await startWith(view('open'));
+      const first = client.state();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(reads[1].req).toEqual({
+        locale: 'en',
+        etag: '1da26e0186b907b5620b32b1ff7e661b',
+      });
+      reads[1].answer.resolve(V['notModified']);
+      await flush();
+      expect(client.state()).toBe(first);
+      await vi.advanceTimersByTimeAsync(5000);
+      reads[2].answer.resolve(view('open'));
+      await flush();
+      expect(client.state()).toBe(first);
+      await vi.advanceTimersByTimeAsync(5000);
+      reads[3].answer.resolve(view('callRequest'));
+      await flush();
+      expect(client.state()?.request?.scope).toBe('call');
+    });
+
+    it('reads every 5 s while a request is open, every 15 s otherwise, and backs off after failures', async () => {
+      await startWith(view('fresh'));
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(reads.length).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads.length).toBe(2);
+      reads[1].answer.resolve(view('open'));
+      await flush();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(reads.length).toBe(3);
+      reads[2].answer.reject(err(429, { retryAfter: 30 }));
+      await flush();
+      expect(client.error()).toEqual({ reason: 'rate_limited', status: 429 });
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(reads.length).toBe(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads.length).toBe(4);
+    });
+
+    it('stops while hidden and reads at once on return', async () => {
+      await startWith(view('open'));
+      vis.set(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(reads.length).toBe(1);
+      vis.set(false);
+      expect(reads.length).toBe(2);
+    });
+
+    it('an unknown asker reads as the neutral words, never the id', async () => {
+      names = {};
+      await startWith(view('open'));
+      const r = client.state()?.request;
+      expect(r?.askedBy).toBe('');
+      if (!r) throw new Error('no request');
+      const en = consentText(r, {}, MEETING_CONSENT_LABELS_EN);
+      expect(en.askedBy).toBe('Someone in this group');
+      expect(MEETING_CONSENT_LABELS_EN.seriesBody(en)).toBe(
+        'Someone in this group has asked to record the calls of Morning group.',
+      );
+      expect(consentText(r, {}, MEETING_CONSENT_LABELS_DE).askedBy).toBe(
+        'Jemand aus dieser Gruppe',
+      );
+      const oneToOne = { ...r.disclosure.facts, oneToOne: true };
+      expect(MEETING_CONSENT_LABELS_EN.askedByUnknown(oneToOne)).toBe(
+        'The other person',
+      );
+      // A lookup that hands the id back is not a name.
+      names = { 'c-u1': 'c-u1' };
+      await client.remap();
+      expect(client.state()?.request?.askedBy).toBe('');
+      names = { 'c-u1': 'The mentor' };
+      await client.remap();
+      expect(client.state()?.request?.askedBy).toBe('The mentor');
+    });
+
+    it('maps every mine value', async () => {
+      const cases: [MeetingConsentWireMine, string | undefined][] = [
+        ['none', undefined],
+        ['answer_needed', 'needed'],
+        ['yes_series', 'series'],
+        ['yes_call', 'call'],
+        ['no_series', 'no-series'],
+        ['no_call', 'no-call'],
+        ['series_except_call', 'series-except-call'],
+        ['withdrawn', 'withdrawn'],
+      ];
+      await startWith(view('open'));
+      let n = 1;
+      for (const [mine, ui] of cases) {
+        await vi.advanceTimersByTimeAsync(5000);
+        reads[n++].answer.resolve({ ...view('open'), mine, etag: mine });
+        await flush();
+        expect(client.state()?.mine, mine).toBe(ui);
+        // `none`: no answer to show, so no request either.
+        expect(!!client.state()?.request, mine).toBe(mine !== 'none');
+      }
+    });
+
+    it('a disclosure that is not what the server hashed is unverified: not shown', async () => {
+      const v = view('open');
+      const d = v.request?.disclosure;
+      if (!d) throw new Error('no disclosure');
+      const tampered = {
+        ...v,
+        request: {
+          ...v.request,
+          disclosure: { ...d, facts: { ...d.facts, groupName: 'Other' } },
+        },
+      } as IMeetingConsentView;
+      await startWith(tampered);
+      const r = client.state()?.request;
+      expect(r?.unverified).toBe(true);
+      expect(r && consentProblem(r, MEETING_CONSENT_LABELS_EN)).toBe(
+        'unverified',
+      );
+    });
+
+    it('a call request’s hash covers the view’s occurrence', async () => {
+      await startWith(view('callRequest'));
+      expect(client.state()?.request?.unverified).toBeUndefined();
+      const moved = view('callRequest');
+      await vi.advanceTimersByTimeAsync(5000);
+      reads[1].answer.resolve({
+        ...moved,
+        occurrence: {
+          id: 'sess1',
+          revision: 'rev2',
+          start: moved.occurrence?.start ?? '',
+        },
+        etag: 'moved',
+      });
+      await flush();
+      expect(client.state()?.request?.unverified).toBe(true);
+      await vi.advanceTimersByTimeAsync(5000);
+      reads[2].answer.resolve({ ...moved, occurrence: null, etag: 'none' });
+      await flush();
+      expect(client.state()?.request?.unverified).toBe(true);
+    });
+
+    it('a text digest the host gives is hashed; without one the product’s hash is unverified', async () => {
+      const digest = 'ab'.repeat(32);
+      client.destroy();
+      client = make({ textDigest: () => digest });
+      await startWith(view('open'));
+      // The golden was hashed without a text digest.
+      expect(client.state()?.request?.unverified).toBe(true);
+    });
+
+    it('a wording the server lacks in this locale: reads once more in one the app has', async () => {
+      client.destroy();
+      client = make({ locale: 'fr' });
+      client.start();
+      expect(reads[0].req).toEqual({ locale: 'fr' });
+      reads[0].answer.resolve(view('wordingUnsupported'));
+      await flush();
+      expect(reads[1].req).toEqual({ locale: 'en' });
+      reads[1].answer.resolve(view('wordingUnsupported'));
+      await flush();
+      // Tried once: shown as a wording this app cannot show.
+      expect(reads.length).toBe(2);
+      const r = client.state()?.request;
+      expect(r?.unverified).toBe(true);
+      expect(r && consentProblem(r, MEETING_CONSENT_LABELS_EN)).toBe(
+        'unverified',
+      );
+    });
+
+    it('a reason-only body clears the view', async () => {
+      await startWith(view('open'));
+      await vi.advanceTimersByTimeAsync(5000);
+      reads[1].answer.resolve(V['consentUnavailable']);
+      await flush();
+      expect(client.view()).toBeUndefined();
+      expect(client.state()).toBeUndefined();
+      expect(client.error()).toEqual({ reason: 'consent_unavailable' });
+      await vi.advanceTimersByTimeAsync(15_000);
+      reads[2].answer.resolve(V['notFound']);
+      await flush();
+      expect(client.error()).toEqual({ reason: 'not_found' });
+    });
+
+    it('a yes in force with no open request: only taking it back is offered', async () => {
+      await startWith({ ...view('fresh'), mine: 'yes_series' });
+      const s = client.state();
+      expect(s?.request?.withdrawOnly).toBe(true);
+      expect(s?.mine).toBe('series');
+      const r = s?.request;
+      if (!s || !r) throw new Error('no request');
+      const t = consentText(r, {}, MEETING_CONSENT_LABELS_EN);
+      const p = consentPrompt(s, true, MEETING_CONSENT_LABELS_EN, t);
+      expect(p?.choices.map((c) => c.id)).toEqual([
+        'withdraw-call',
+        'withdraw-series',
+      ]);
+      const except = { ...s, mine: 'series-except-call' as const };
+      expect(
+        consentPrompt(except, true, MEETING_CONSENT_LABELS_EN, t)?.choices.map(
+          (c) => c.id,
+        ),
+      ).toEqual(['withdraw-series']);
+      // A no or a withdrawal with no request shows no prompt at all.
+      await vi.advanceTimersByTimeAsync(15_000);
+      reads[1].answer.resolve({
+        ...view('fresh'),
+        mine: 'withdrawn',
+        etag: 'w',
+      });
+      await flush();
+      expect(client.state()).toEqual({
+        recording: 'off',
+        canControlRecording: true,
+        mine: 'withdrawn',
+      });
+    });
+  });
+
+  describe('a yes', () => {
+    it('echoes the request’s disclosure, the view’s occurrence and basedOnSeq', async () => {
+      await startWith(view('open'));
+      const done = client.answer(press('series'));
+      expect(client.pending()).toBe(true);
+      expect(answers[0].req).toEqual(body('yesBody'));
+      answers[0].answer.resolve(answerRes('recorded'));
+      expect(await done).toBe('recorded');
+      expect(client.pending()).toBe(false);
+      expect(client.state()?.mine).toBe('series');
+      expect(client.notice()).toBeUndefined();
+    });
+
+    it('to a call request echoes the call’s own disclosure', async () => {
+      await startWith(view('callRequest'));
+      const done = client.answer(press('call'));
+      expect(answers[0].req).toEqual(body('yesCallBody'));
+      answers[0].answer.resolve(answerRes('recordedCall'));
+      expect(await done).toBe('recorded');
+      expect(client.state()?.mine).toBe('call');
+    });
+
+    it('replayed is fine', async () => {
+      await startWith(view('open'));
+      const done = client.answer(press('series'));
+      answers[0].answer.resolve(answerRes('replayed'));
+      expect(await done).toBe('replayed');
+      expect(client.notice()).toBeUndefined();
+    });
+
+    for (const [golden, reason] of [
+      ['refused', 'stale_disclosure'],
+      ['movedRefused', 'state_changed'],
+    ] as const) {
+      it(`refused ${reason}: the fresh view, "not saved, read it again", never resubmitted`, async () => {
+        await startWith(view('open'));
+        const done = client.answer(press('series'));
+        const res = answerRes(golden);
+        answers[0].answer.resolve(res);
+        expect(await done).toBe('refused');
+        expect(client.notice()).toBe('changed');
+        expect(consentNoticeText('changed', MEETING_CONSENT_LABELS_EN)).toBe(
+          'Your answer was not saved. The recording request changed. Please read it again.',
+        );
+        expect(client.view()).toEqual(res.view);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(answers.length).toBe(1);
+      });
+    }
+
+    it('refused no_request or scope_not_offered: changed; consent_unavailable: unavailable; others: not saved', async () => {
+      await startWith(view('open'));
+      const cases = [
+        ['no_request', 'changed'],
+        ['scope_not_offered', 'changed'],
+        ['consent_unavailable', 'unavailable'],
+        ['not_allowed', 'not_saved'],
+        ['room_busy', 'not_saved'],
+      ] as const;
+      for (const [i, [reason, notice]] of cases.entries()) {
+        const done = client.answer(press('series'));
+        answers[i].answer.resolve({
+          outcome: 'refused',
+          reason,
+          view: view('open'),
+        });
+        expect(await done).toBe('refused');
+        expect(client.notice(), reason).toBe(notice);
+      }
+      expect(answers.length).toBe(cases.length);
+    });
+
+    it('no answer: "not saved", never resubmitted; 429: too many', async () => {
+      await startWith(view('open'));
+      let done = client.answer(press('series'));
+      answers[0].answer.reject(notPersisted(true));
+      expect(await done).toBe('failed');
+      expect(client.notice()).toBe('not_saved');
+      done = client.answer(press('series'));
+      answers[1].answer.reject(new Error('offline'));
+      expect(await done).toBe('failed');
+      expect(client.error()).toEqual({ reason: 'network' });
+      done = client.answer(press('series'));
+      answers[2].answer.reject(err(429, { retryAfter: 20 }));
+      expect(await done).toBe('failed');
+      expect(client.notice()).toBe('too_many');
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(answers.length).toBe(3);
+    });
+
+    it('is not sent when the request on screen is not the one asked now, or unverified', async () => {
+      await startWith(view('open'));
+      const shown = press('series');
+      await vi.advanceTimersByTimeAsync(5000);
+      reads[1].answer.resolve(view('callRequest'));
+      await flush();
+      expect(await client.answer(shown)).toBe('not_sent');
+      expect(client.notice()).toBe('changed');
+      expect(answers.length).toBe(0);
+      // The press of a stale prompt whose disclosure matches, but the request is another.
+      await vi.advanceTimersByTimeAsync(5000);
+      const other = view('open');
+      reads[2].answer.resolve({
+        ...other,
+        request: other.request && {
+          ...other.request,
+          requestId: 'another-request-id-1',
+        },
+        etag: 'other',
+      });
+      await flush();
+      expect(await client.answer(shown)).toBe('not_sent');
+      expect(answers.length).toBe(0);
+    });
+
+    it('an unverified request takes no yes', async () => {
+      const v = view('open');
+      const d = v.request?.disclosure;
+      if (!d || !v.request) throw new Error('no disclosure');
+      await startWith({
+        ...v,
+        request: { ...v.request, disclosure: { ...d, version: 2 } },
+      });
+      expect(client.state()?.request?.unverified).toBe(true);
+      expect(await client.answer(press('series'))).toBe('not_sent');
+      expect(answers.length).toBe(0);
+    });
+
+    it('one press at a time', async () => {
+      await startWith(view('open'));
+      const first = client.answer(press('series'));
+      expect(await client.answer(press('no'))).toBe('busy');
+      expect(await client.ask('call')).toBe('busy');
+      answers[0].answer.resolve(answerRes('recorded'));
+      expect(await first).toBe('recorded');
+      expect(answers.length).toBe(1);
+    });
+  });
+
+  describe('a no or a withdrawal', () => {
+    it('to a series request is no_series; to a call request no_call', async () => {
+      await startWith(view('open'));
+      let done = client.answer(press('no'));
+      expect(answers[0].req).toMatchObject({
+        choice: 'no_series',
+        requestId: 'd8ee1041613510e578e9747194731be2',
+        basedOnSeq: 0,
+        occurrence: view('open').occurrence,
+      });
+      answers[0].answer.resolve({
+        outcome: 'recorded',
+        view: { ...view('open'), mine: 'no_series', basedOnSeq: 1, etag: 'n' },
+      });
+      expect(await done).toBe('recorded');
+      expect(client.state()?.mine).toBe('no-series');
+      await vi.advanceTimersByTimeAsync(5000);
+      reads[1].answer.resolve(view('callRequest'));
+      await flush();
+      done = client.answer(press('no'));
+      expect(answers[1].req.choice).toBe('no_call');
+      expect(answers[1].req.disclosure.hash).toBe(
+        view('callRequest').request?.disclosure?.hash,
+      );
+      answers[1].answer.resolve(answerRes('noMismatched'));
+      expect(await done).toBe('recorded');
+      expect(client.notice()).toBeUndefined();
+    });
+
+    it('not persisted: retried with the same body after Retry-After until stored; "retrying" meanwhile, held or not', async () => {
+      await startWith(view('open'));
+      const done = client.answer(press('no'));
+      const sent = answers[0].req;
+      answers[0].answer.reject(notPersisted(true));
+      await flush();
+      expect(client.notice()).toBe('retrying');
+      expect(client.pending()).toBe(true);
+      const retrying = consentNoticeText('retrying', MEETING_CONSENT_LABELS_EN);
+      expect(retrying).toBe('Not saved yet — retrying. Recording stays off.');
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(answers.length).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(answers.length).toBe(2);
+      expect(answers[1].req).toEqual(sent);
+      answers[1].answer.reject(notPersisted(false));
+      await flush();
+      // held:false says the same to the person.
+      expect(client.notice()).toBe('retrying');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(answers.length).toBe(3);
+      expect(answers[2].req).toEqual(sent);
+      answers[2].answer.resolve({
+        outcome: 'recorded',
+        view: { ...view('open'), mine: 'no_series', basedOnSeq: 1, etag: 'n' },
+      });
+      expect(await done).toBe('recorded');
+      expect(client.notice()).toBeUndefined();
+      expect(client.pending()).toBe(false);
+      expect(client.state()?.mine).toBe('no-series');
+    });
+
+    it('no answer, a 503 or a 429: retried, doubling up to maxRetryMs; reads go on meanwhile', async () => {
+      await startWith({ ...view('fresh'), mine: 'yes_series' });
+      const done = client.answer(press('withdraw-series'));
+      const sent = answers[0].req;
+      expect(sent).toEqual({
+        choice: 'withdraw_series',
+        basedOnSeq: 0,
+        disclosure: {
+          wordingId: 'cm-recording-consent-v1-draft',
+          locale: 'en',
+          version: 1,
+          hash: '8b4c06a71b7b3a4bf6eba172ca63126050bf869073a047812b47adabbafa1c71',
+          kind: 'group',
+        },
+        occurrence: view('fresh').occurrence,
+      });
+      const failures = [
+        new Error('offline'),
+        err(503, { error: 'service_unavailable' }),
+        err(429),
+        new Error('offline'),
+        new Error('offline'),
+        new Error('offline'),
+      ];
+      // 1 s, 2 s, 4 s, 8 s, 16 s, then 30 s (the cap).
+      const waits = [1000, 2000, 4000, 8000, 16000, 30000];
+      for (const [i, f] of failures.entries()) {
+        answers[i].answer.reject(f);
+        await flush();
+        expect(client.notice()).toBe('retrying');
+        await vi.advanceTimersByTimeAsync(waits[i] - 1);
+        expect(answers.length, `retry ${i}`).toBe(i + 1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(answers.length, `retry ${i}`).toBe(i + 2);
+        expect(answers[i + 1].req).toEqual(sent);
+      }
+      // Reads went on between the retries.
+      expect(reads.length).toBeGreaterThan(1);
+      answers[6].answer.resolve({
+        outcome: 'recorded',
+        view: { ...view('fresh'), mine: 'withdrawn', etag: 'w' },
+      });
+      expect(await done).toBe('recorded');
+      expect(client.state()?.mine).toBe('withdrawn');
+    });
+
+    it('a 400 stops the retries: not saved', async () => {
+      await startWith(view('open'));
+      const done = client.answer(press('no'));
+      answers[0].answer.reject(err(400, { error: 'invalid_request' }));
+      expect(await done).toBe('failed');
+      expect(client.notice()).toBe('not_saved');
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(answers.length).toBe(1);
+    });
+
+    it('destroy() stops the retries', async () => {
+      await startWith(view('open'));
+      const done = client.answer(press('no'));
+      answers[0].answer.reject(notPersisted(true));
+      await flush();
+      client.destroy();
+      expect(await done).toBe('aborted');
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(answers.length).toBe(1);
+      expect(client.pending()).toBe(false);
+    });
+
+    it('withdraw-call from a call yes is withdraw_call', async () => {
+      await startWith({ ...view('fresh'), mine: 'yes_call' });
+      void client.answer(press('withdraw-call'));
+      expect(answers[0].req.choice).toBe('withdraw_call');
+      expect(answers[0].req.requestId).toBeUndefined();
+    });
+  });
+
+  describe('asking', () => {
+    it('a fresh request id per ask, the same id on its retries', async () => {
+      await startWith(view('fresh'));
+      let done = client.ask('series');
+      expect(asks[0].req).toEqual({
+        requestID: 'ask-request-000001',
+        scope: 'series',
+        locale: 'en',
+      });
+      asks[0].answer.reject(new Error('offline'));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(asks[1].req).toEqual(asks[0].req);
+      asks[1].answer.reject(err(503));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(asks[2].req).toEqual(asks[0].req);
+      asks[2].answer.resolve(clone(V['requested']) as never);
+      expect(await done).toBe('requested');
+      expect(client.state()?.request?.scope).toBe('series');
+      expect(client.notice()).toBeUndefined();
+      done = client.ask('call');
+      expect(asks[3].req.requestID).toBe('ask-request-000002');
+      asks[3].answer.reject(new Error('offline'));
+      await vi.advanceTimersByTimeAsync(1000);
+      asks[4].answer.reject(new Error('offline'));
+      await vi.advanceTimersByTimeAsync(2000);
+      asks[5].answer.reject(new Error('offline'));
+      expect(await done).toBe('failed');
+      expect(client.notice()).toBe('ask_not_sent');
+      expect(asks.length).toBe(6);
+    });
+
+    it('refusals: request_open, request_limit, request_conflict; a 429 is too many', async () => {
+      await startWith(view('fresh'));
+      const cases = [
+        ['request_open', 'ask_open'],
+        ['request_limit', 'ask_limit'],
+        ['request_conflict', 'ask_not_sent'],
+        ['not_allowed', 'ask_not_sent'],
+      ] as const;
+      for (const [i, [reason, notice]] of cases.entries()) {
+        const done = client.ask('call');
+        asks[i].answer.resolve({
+          ...(clone(V['requestRefused']) as IMeetingConsentAskResponse),
+          reason,
+        });
+        expect(await done).toBe('refused');
+        expect(client.notice(), reason).toBe(notice);
+      }
+      const done = client.ask('call');
+      asks[cases.length].answer.reject(err(429, { retryAfter: 30 }));
+      expect(await done).toBe('failed');
+      expect(client.notice()).toBe('too_many');
+      expect(asks.length).toBe(cases.length + 1);
+    });
+
+    it('refuses an id that is not a request id', async () => {
+      client.destroy();
+      client = make({ id: () => 'short' });
+      await expect(client.ask('series')).rejects.toThrow(/id\(\)/);
+    });
+  });
+
+  it('maps the component’s outputs to wire choices', () => {
+    const d = {
+      wordingId: 'w',
+      locale: 'en',
+      version: 1,
+      hash: 'h',
+      kind: 'group',
+    } as const;
+    const a = (
+      answer: 'yes' | 'no',
+      kind: 'series' | 'call' | 'none',
+    ): IMeetingConsentAnswer => ({
+      answer,
+      scope: { kind },
+      occurrenceStart: '',
+      disclosure: d,
+    });
+    expect(meetingConsentWireChoice(a('yes', 'series'))).toBe('yes_series');
+    expect(meetingConsentWireChoice(a('yes', 'call'))).toBe('yes_call');
+    expect(meetingConsentWireChoice(a('no', 'none'))).toBe('no_series');
+    expect(meetingConsentWireChoice(a('no', 'call'))).toBe('no_call');
+    expect(
+      meetingConsentWireChoice({ scope: { kind: 'series' }, disclosure: d }),
+    ).toBe('withdraw_series');
+    expect(
+      meetingConsentWireChoice({ scope: { kind: 'call' }, disclosure: d }),
+    ).toBe('withdraw_call');
+  });
+
+  it('every notice has words in every set', () => {
+    const notices = [
+      'changed',
+      'retrying',
+      'not_saved',
+      'unavailable',
+      'too_many',
+      'ask_open',
+      'ask_limit',
+      'ask_not_sent',
+    ] as const;
+    for (const l of [MEETING_CONSENT_LABELS_EN, MEETING_CONSENT_LABELS_DE]) {
+      const texts = notices.map((n) => consentNoticeText(n, l));
+      expect(new Set(texts).size).toBe(notices.length);
+      for (const t of texts) expect(t.trim()).not.toBe('');
+    }
+  });
+
+  describe('a "no" kept across a reload', () => {
+    const KEY = { spaceID: 'space1', meetingID: 'sess1', userID: 'u1' };
+    const STORE_KEY = 'sneat.meeting.consent.pending:space1:sess1:u1';
+    const T0 = Date.parse('2026-11-13T10:00:00Z');
+
+    class MemoryStorage implements IMeetingConsentStorage {
+      readonly items = new Map<string, string>();
+      sets = 0;
+      get(k: string) {
+        return this.items.get(k) ?? null;
+      }
+      set(k: string, v: string) {
+        this.sets++;
+        this.items.set(k, v);
+      }
+      remove(k: string) {
+        this.items.delete(k);
+      }
+    }
+    class FakePageHide implements IMeetingConsentPageHide {
+      private cb?: () => void;
+      subscribe(cb: () => void) {
+        this.cb = cb;
+        return () => (this.cb = undefined);
+      }
+      fire() {
+        this.cb?.();
+      }
+    }
+
+    let storage: MemoryStorage;
+    let hide: FakePageHide;
+    let beacons: [string, IMeetingConsentAnswerRequest][];
+    const keeping = (over: Partial<IMeetingConsentClientOptions> = {}) =>
+      make({
+        pendingKey: KEY,
+        storage,
+        pageHide: hide,
+        now: () => Date.now(),
+        sendBeaconLike: (endpoint, b) => beacons.push([endpoint, b]),
+        ...over,
+      });
+    const kept = () => {
+      const raw = storage.items.get(STORE_KEY);
+      return raw ? JSON.parse(raw) : undefined;
+    };
+    const noBody = (): IMeetingConsentAnswerRequest => ({
+      requestId: 'd8ee1041613510e578e9747194731be2',
+      choice: 'no_series',
+      basedOnSeq: 0,
+      disclosure: {
+        wordingId: 'cm-recording-consent-v1-draft',
+        locale: 'en',
+        version: 1,
+        hash: '8b4c06a71b7b3a4bf6eba172ca63126050bf869073a047812b47adabbafa1c71',
+        kind: 'group',
+      },
+      occurrence: {
+        id: 'sess1',
+        revision: 'rev1',
+        start: '2027-01-15T09:00:00.000000Z',
+      },
+    });
+    const keep = (over: object = {}) =>
+      storage.items.set(
+        STORE_KEY,
+        JSON.stringify({
+          endpoint: 'room_consent_answer',
+          body: noBody(),
+          createdAt: Date.now() - 60_000,
+          ...over,
+        }),
+      );
+
+    beforeEach(() => {
+      vi.setSystemTime(T0);
+      storage = new MemoryStorage();
+      hide = new FakePageHide();
+      beacons = [];
+      client.destroy();
+      client = keeping();
+    });
+
+    it('keeps the exact body, its endpoint and when, under space, meeting and user; dropped once stored', async () => {
+      expect(meetingConsentPendingKey(KEY)).toBe(STORE_KEY);
+      await startWith(view('open'));
+      const done = client.answer(press('no'));
+      expect(kept()).toEqual({
+        endpoint: 'room_consent_answer',
+        body: answers[0].req,
+        createdAt: T0,
+      });
+      expect(Object.keys(kept())).toEqual(['endpoint', 'body', 'createdAt']);
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      expect(kept()?.body).toEqual(answers[0].req);
+      await vi.advanceTimersByTimeAsync(2000);
+      answers[1].answer.resolve({
+        outcome: 'recorded',
+        view: { ...view('open'), mine: 'no_series', basedOnSeq: 1, etag: 'n' },
+      });
+      expect(await done).toBe('recorded');
+      expect(kept()).toBeUndefined();
+    });
+
+    it('never keeps a yes, sent or failed', async () => {
+      await startWith(view('open'));
+      const done = client.answer(press('series'));
+      answers[0].answer.reject(notPersisted(true));
+      expect(await done).toBe('failed');
+      expect(storage.sets).toBe(0);
+      expect(kept()).toBeUndefined();
+    });
+
+    it('a kept yes is never resumed: dropped, nothing sent', async () => {
+      keep({ body: { ...noBody(), choice: 'yes_series' } });
+      await startWith(view('open'));
+      expect(answers.length).toBe(0);
+      expect(kept()).toBeUndefined();
+      expect(client.notice()).toBeUndefined();
+    });
+
+    it('resumes on start: the same body, "Not saved yet — retrying", until stored', async () => {
+      keep();
+      client.start();
+      expect(client.notice()).toBe('retrying');
+      expect(client.pending()).toBe(true);
+      expect(answers[0].req).toEqual(noBody());
+      reads[0].answer.resolve(view('open'));
+      await flush();
+      answers[0].answer.reject(notPersisted(true));
+      await flush();
+      expect(client.notice()).toBe('retrying');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(answers[1].req).toEqual(noBody());
+      answers[1].answer.resolve({
+        outcome: 'replayed',
+        view: { ...view('open'), mine: 'answer_needed', etag: 'r' },
+      });
+      await flush();
+      expect(kept()).toBeUndefined();
+      expect(client.notice()).toBeUndefined();
+      expect(client.pending()).toBe(false);
+    });
+
+    it('an entry older than 24 h is dropped, not resumed; one from the future too', async () => {
+      keep({ createdAt: T0 - MEETING_CONSENT_PENDING_TTL_MS - 1 });
+      client.start();
+      expect(answers.length).toBe(0);
+      expect(kept()).toBeUndefined();
+      client.destroy();
+      keep({ createdAt: T0 - MEETING_CONSENT_PENDING_TTL_MS });
+      client = keeping();
+      client.start();
+      expect(answers.length).toBe(1);
+      client.destroy();
+      keep({ createdAt: T0 + 60_000 });
+      client = keeping();
+      client.start();
+      expect(answers.length).toBe(1);
+      expect(kept()).toBeUndefined();
+    });
+
+    it('a broken entry or another endpoint is dropped', async () => {
+      storage.items.set(STORE_KEY, '{not json');
+      client.start();
+      expect(kept()).toBeUndefined();
+      client.destroy();
+      keep({ endpoint: 'room_consent_request' });
+      client = keeping();
+      client.start();
+      expect(kept()).toBeUndefined();
+      expect(answers.length).toBe(0);
+    });
+
+    it('the view already shows the reduction in force: the retries stop and the entry goes', async () => {
+      keep();
+      client.start();
+      answers[0].answer.reject(notPersisted(true));
+      await flush();
+      expect(client.notice()).toBe('retrying');
+      reads[0].answer.resolve({
+        ...view('open'),
+        mine: 'no_series',
+        basedOnSeq: 1,
+        etag: 'held',
+      });
+      await flush();
+      expect(kept()).toBeUndefined();
+      expect(client.notice()).toBeUndefined();
+      expect(client.pending()).toBe(false);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(answers.length).toBe(1);
+    });
+
+    it('a view with another state does not stop the retries', async () => {
+      keep({ body: { ...noBody(), choice: 'withdraw_call' } });
+      client.start();
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      // A series no is not this call's withdrawal.
+      reads[0].answer.resolve({
+        ...view('open'),
+        mine: 'no_series',
+        etag: 'x',
+      });
+      await flush();
+      expect(kept()).toBeDefined();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(answers.length).toBe(2);
+      // series_except_call is it.
+      answers[1].answer.reject(notPersisted(false));
+      await flush();
+      client.refresh();
+      reads[1].answer.resolve({
+        ...view('open'),
+        mine: 'series_except_call',
+        etag: 'y',
+      });
+      await flush();
+      expect(kept()).toBeUndefined();
+    });
+
+    it('destroy() keeps the entry for the next client', async () => {
+      await startWith(view('open'));
+      void client.answer(press('no'));
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      client.destroy();
+      expect(kept()?.body.choice).toBe('no_series');
+      client = keeping();
+      client.start();
+      expect(answers[1].req).toEqual(answers[0].req);
+      expect(client.notice()).toBe('retrying');
+    });
+
+    it('a 400 drops the entry', async () => {
+      keep();
+      client.start();
+      answers[0].answer.reject(err(400, { error: 'invalid_request' }));
+      await flush();
+      expect(kept()).toBeUndefined();
+      expect(client.notice()).toBe('not_saved');
+    });
+
+    it('storage that throws: nothing kept, the retries still run, nothing breaks', async () => {
+      const boom = () => {
+        throw new Error('quota');
+      };
+      client.destroy();
+      client = keeping({ storage: { get: boom, set: boom, remove: boom } });
+      await startWith(view('open'));
+      const done = client.answer(press('no'));
+      answers[0].answer.reject(notPersisted(true));
+      await flush();
+      expect(client.notice()).toBe('retrying');
+      await vi.advanceTimersByTimeAsync(2000);
+      answers[1].answer.resolve({
+        outcome: 'recorded',
+        view: { ...view('open'), mine: 'no_series', etag: 'n' },
+      });
+      expect(await done).toBe('recorded');
+    });
+
+    it('the default storage wraps localStorage in try/catch', () => {
+      const s = localMeetingConsentStorage();
+      s.set('k', 'v');
+      expect(s.get('k')).toBe('v');
+      s.remove('k');
+      expect(s.get('k')).toBeNull();
+      const boom = () => {
+        throw new Error('denied');
+      };
+      vi.stubGlobal('localStorage', {
+        getItem: boom,
+        setItem: boom,
+        removeItem: boom,
+      });
+      try {
+        expect(() => s.set('k', 'v')).not.toThrow();
+        expect(s.get('k')).toBeNull();
+        expect(() => s.remove('k')).not.toThrow();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('without a pendingKey nothing is kept', async () => {
+      client.destroy();
+      client = keeping({ pendingKey: undefined });
+      await startWith(view('open'));
+      void client.answer(press('no'));
+      expect(storage.sets).toBe(0);
+    });
+
+    it('as the page hides or goes away, the pending reduction is sent once through sendBeaconLike', async () => {
+      await startWith(view('open'));
+      vis.set(true);
+      hide.fire();
+      expect(beacons).toEqual([]);
+      vis.set(false);
+      await flush();
+      void client.answer(press('no'));
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      vis.set(true);
+      hide.fire();
+      expect(beacons).toEqual([['room_consent_answer', answers[0].req]]);
+      vis.set(false);
+      await flush();
+      hide.fire();
+      expect(beacons.length).toBe(2);
+      // A hook that throws changes nothing.
+      client.destroy();
+      keep();
+      client = keeping({
+        sendBeaconLike: () => {
+          throw new Error('blocked');
+        },
+      });
+      client.start();
+      expect(() => hide.fire()).not.toThrow();
+      expect(client.notice()).toBe('retrying');
+    });
+  });
+
+  describe('the text digest', () => {
+    const DIGEST = 'cd'.repeat(32);
+    /** The open view as the server would send it with a text digest. */
+    const withDigest = async (where: 'request' | 'view') => {
+      const v = view('open');
+      const d = v.request?.disclosure;
+      if (!d || !v.request || !v.disclosure) throw new Error('no disclosure');
+      const hash = await meetingConsentDisclosureHash(
+        { ...d, textDigest: DIGEST },
+        subtle,
+      );
+      return {
+        ...v,
+        disclosure: {
+          ...v.disclosure,
+          hash,
+          ...(where === 'view' ? { textDigest: DIGEST } : {}),
+        },
+        request: {
+          ...v.request,
+          disclosure: {
+            ...d,
+            hash,
+            ...(where === 'request' ? { textDigest: DIGEST } : {}),
+          },
+        },
+      } as IMeetingConsentView;
+    };
+
+    it('uses the request disclosure’s textDigest (a pending server field)', async () => {
+      await startWith(await withDigest('request'));
+      expect(client.state()?.request?.unverified).toBeUndefined();
+    });
+
+    it('falls back to the view disclosure’s, then to the host’s hook', async () => {
+      await startWith(await withDigest('view'));
+      expect(client.state()?.request?.unverified).toBeUndefined();
+      client.destroy();
+      reads = [];
+      client = make({ textDigest: () => DIGEST });
+      const v = await withDigest('view');
+      await startWith({
+        ...v,
+        disclosure: v.disclosure && { ...v.disclosure, textDigest: undefined },
+      });
+      expect(client.state()?.request?.unverified).toBeUndefined();
+    });
+
+    it('without any digest such a hash is not reproduced: unverified', async () => {
+      const v = await withDigest('view');
+      await startWith({
+        ...v,
+        disclosure: v.disclosure && { ...v.disclosure, textDigest: undefined },
+      });
+      expect(client.state()?.request?.unverified).toBe(true);
+    });
+  });
+});

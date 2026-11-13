@@ -4,7 +4,8 @@
 // sources by vite.config.mts).
 // Query: cs=<consent state> lang=en|de|ru ag=turn|topic (the agenda beside
 // the call: a turn, or the backend's agenda-items golden with a running topic
-// seen by the master) present=<n> pnames=<a,b> toolbar=1 dark=1.
+// seen by the master) present=<n> pnames=<a,b> toolbar=1 dark=1
+// notice=<the consent client's notice, e.g. changed or retrying>.
 import '../../styles/meeting-room-theme.css';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
@@ -13,6 +14,7 @@ import {
   IMeetingConsentState,
   IMeetingMediaParticipant,
   IMeetingRoomLabels,
+  MeetingConsentNotice,
   MEETING_AGENDA_LABELS_DE,
   MEETING_AGENDA_LABELS_EN,
   MEETING_AGENDA_LABELS_RU,
@@ -157,6 +159,12 @@ const CONSENT: Record<string, IMeetingConsentState> = {
     mine: 'needed',
     recording: 'waiting',
   },
+  // The client could not reproduce the server's disclosure hash.
+  unverified: {
+    request: { ...series, unverified: true },
+    mine: 'needed',
+    recording: 'waiting',
+  },
 };
 
 const fake = new FakeMeetingMediaAdapter();
@@ -274,6 +282,7 @@ const agenda =
           [(deferred)]="deferred"
           timeZone="Europe/Dublin"
           [locale]="locale"
+          [notice]="notice"
         />
         @if (consent.mine !== 'needed') {
           <sneat-meeting-recording-status
@@ -308,6 +317,8 @@ class HarnessRoomComponent {
   };
   protected readonly consent = CONSENT[q.get('cs') ?? 'series'];
   protected readonly consentLabels = CL;
+  protected readonly notice = (q.get('notice') ?? undefined) as
+    MeetingConsentNotice | undefined;
   protected readonly locale = LANG === 'en' ? 'en-GB' : LANG;
   protected readonly agenda = agenda;
   protected readonly agendaLabels = AL;

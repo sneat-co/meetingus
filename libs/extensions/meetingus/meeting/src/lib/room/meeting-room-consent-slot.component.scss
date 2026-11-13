@@ -38,6 +38,14 @@
     --smc-max-w: none;
     --smc-size: 0.875rem;
   }
+  /* A notice alone lies over the video, not in the prompt's narrow
+     column: as wide as the stage allows, so a long line (German, Russian)
+     wraps to two or three lines and never climbs above the stage. */
+  :host-context(sneat-meeting-room[data-view='call']):has(
+    > :not([data-shows])
+  ) {
+    width: 100%;
+  }
   /* A wide invitation: the prompt fits the window (its text scrolls). */
   :host-context(sneat-meeting-room[data-view='invite']) {
     --smc-fit: 1;
@@ -68,6 +76,20 @@
     background: linear-gradient(transparent, var(--smc-fade) 60%);
     font-size: 0.8125rem;
     font-weight: 600;
+  }
+  /* A notice with no prompt (a "no" being retried): a line over the
+     stage's foot, legible on the video, clear of the tiles' names. */
+  :host-context(sneat-meeting-room[data-view='call'])
+    ::ng-deep
+    > :not([data-shows]) {
+    align-self: flex-end;
+    max-width: min(36rem, calc(100% - 20px));
+    box-sizing: border-box;
+    margin: 10px;
+    padding: 8px 14px;
+    border-radius: var(--smr-radius, 12px);
+    background: rgb(0 0 0 / 0.75);
+    --smr-text: #fff;
   }
   /* The tiles' names sit bottom left; the chip keeps clear of them. */
   :host-context(sneat-meeting-room[data-view='call'])
