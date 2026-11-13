@@ -3,7 +3,7 @@
   // PLACEHOLDER that must not deploy: ./customize.sh renames it to your extension
   // id. Never rename it to `template` — a Worker with that name once consumed a
   // slot on the Cloudflare Free plan (100 Workers) for nothing.
-  "name": "REPLACE-ME-before-deploy",
+  "name": "meetingus",
   "compatibility_date": "2026-06-23",
   "workers_dev": true,
   // Assets-only: NO Worker script. Every request is answered by Cloudflare static

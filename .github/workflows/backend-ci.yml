@@ -1,7 +1,7 @@
 name: Backend CI
 
 # Go CI for the dalgo-only domain module at backend/ (module
-# github.com/sneat-co/template/backend — customize.sh renames this along with
+# github.com/sneat-co/meetingus/backend — customize.sh renames this along with
 # backend/go.mod when you run it).
 
 on:
@@ -15,6 +15,11 @@ on:
     paths:
       - backend/**
       - .github/workflows/backend-ci.yml
+
+# Read-only by default; the backend job grants itself contents: write for the
+# backend/v* tag on main.
+permissions:
+  contents: read
 
 concurrency:
   group: backend-ci-${{ github.ref }}
