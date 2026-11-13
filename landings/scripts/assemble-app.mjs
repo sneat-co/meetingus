@@ -13,8 +13,8 @@ import { access, cp, readFile, rename } from 'node:fs/promises';
 import { sep } from 'node:path';
 
 // This template is a single Nx workspace: the app builds to
-// <repo-root>/dist/apps/template-app/browser, and landings/ is one level down.
-const BROWSER = '../dist/apps/template-app/browser';
+// <repo-root>/dist/apps/meetingus-app/browser, and landings/ is one level down.
+const BROWSER = '../dist/apps/meetingus-app/browser';
 const DIST = './dist';
 
 try {
@@ -27,7 +27,7 @@ try {
 }
 
 // Assemble exactly once per astro build: a second run would move the app shell
-// over the landing home. Forks rename the app root selector (`template-root`);
+// over the landing home. Forks rename the app root selector (`meetingus-root`);
 // customize.sh rewrites it everywhere, this file included.
 let home;
 try {
@@ -37,7 +37,7 @@ try {
     `Landing home not found at ${DIST}/index.html — run astro build first.`,
   );
 }
-if (home.includes('<template-root')) {
+if (home.includes('<meetingus-root')) {
   throw new Error(
     `${DIST}/index.html is already the app shell — rerun astro build first.`,
   );
