@@ -137,12 +137,15 @@ export interface IMeetingRoomLabels {
   callEndedForYou?: string;
   /** After the call: the host confirmed this person was removed. */
   removedFromCall?: string;
-  /** After the call: the same person joined from another device. */
-  connectedElsewhere?: string;
-  /** The button that takes the call back to this device. */
-  useThisDevice?: string;
-  /** Under the `useThisDevice` button: what it does to the other device. */
-  useThisDeviceNote?: string;
+  /**
+   * After the call: the same entry was opened in another window or on
+   * another device, which took this connection's place.
+   */
+  openedElsewhere?: string;
+  /** The button that enters again here (a fresh entry, its own device slot). */
+  rejoinHere?: string;
+  /** Under the `rejoinHere` button: the other connection is left alone. */
+  rejoinHereNote?: string;
   /*
    * Short words for the control row on phones (a room under 600 px wide),
    * where four buttons share the width: at most
@@ -321,9 +324,9 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   callEnded: 'The call has ended.',
   callEndedForYou: "You're no longer in the call.",
   removedFromCall: 'You were removed from this call.',
-  connectedElsewhere: "You're connected on another device.",
-  useThisDevice: 'Use this device instead',
-  useThisDeviceNote: 'This disconnects your other device.',
+  openedElsewhere: 'This call was opened in another window or device.',
+  rejoinHere: 'Rejoin here',
+  rejoinHereNote: 'Your other connection stays connected.',
 };
 
 /**
@@ -436,8 +439,8 @@ export type MeetingActionKind =
   | 'opens-later'
   | 'back'
   | 'rejoin'
-  /** Enter again on this device, which lets the other device go. */
-  | 'use-here';
+  /** Enter again here; the other connection stays (its own device slot). */
+  | 'rejoin-here';
 
 export interface IMeetingAction {
   kind: MeetingActionKind;
@@ -566,7 +569,7 @@ export function meetingStatus(input: IMeetingStatusInput): IMeetingStatus {
       case 'removed':
         return { text: r.removedFromCall, tone: 'calm' };
       case 'displaced':
-        return { text: r.connectedElsewhere, tone: 'calm' };
+        return { text: r.openedElsewhere, tone: 'calm' };
       case 'ended-for-you':
         // A quiet spinner while the host is asked why.
         return {
@@ -669,6 +672,10 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
         back: false,
       };
     }
+    if (c.backFirst && primary === retry && offerBack) {
+      // Something has to happen elsewhere first: the way back leads.
+      return { primary: back, secondary: retry, cancel: false, back: false };
+    }
     return { primary, secondary, cancel: false, back: offerBack };
   }
   if (c.status === 'left') {
@@ -690,14 +697,15 @@ export function meetingActions(input: IMeetingStatusInput): IMeetingActions {
         return { primary: back, secondary: rejoin, cancel: false, back: false };
       }
       case 'displaced': {
-        // Through the entry again: this device then wins the slot.
+        // Through the entry again: a fresh entry is admitted on a free
+        // device slot and never disconnects the other connection.
         const r = resolveMeetingLabels(l);
         return {
           primary: {
             ...entry(),
-            kind: 'use-here',
-            label: r.useThisDevice,
-            note: r.useThisDeviceNote,
+            kind: 'rejoin-here',
+            label: r.rejoinHere,
+            note: r.rejoinHereNote,
           },
           cancel: false,
           back: offerBack,

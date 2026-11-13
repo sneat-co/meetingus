@@ -181,7 +181,7 @@ export function fatalState(
   });
   switch (type) {
     case 'ejected':
-      // Displaced even while still joining: the other device won the slot.
+      // Displaced even while still joining: the same slot opened elsewhere won.
       if (msg && DUPLICATE_USER.test(msg)) {
         return { status: 'left', cause: 'displaced' };
       }

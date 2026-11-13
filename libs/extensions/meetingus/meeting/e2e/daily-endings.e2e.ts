@@ -27,9 +27,9 @@ const CASES: readonly ICase[] = [
   {
     name: 'displaced',
     end: 'displaced',
-    text: "You're connected on another device.",
-    buttons: ['use-here:Use this device instead', BACK],
-    note: 'This disconnects your other device.',
+    text: 'This call was opened in another window or device.',
+    buttons: ['rejoin-here:Rejoin here', BACK],
+    note: 'Your other connection stays connected.',
     events: ['entered', 'exited:displaced'],
   },
   {
@@ -169,7 +169,7 @@ for (const c of CASES) {
   });
 }
 
-test('call ending: "Use this device instead" goes back through the entry and joins here', async ({
+test('call ending: "Rejoin here" goes back through the entry and joins here', async ({
   page,
 }) => {
   await page.goto('/endings.html');
@@ -179,7 +179,7 @@ test('call ending: "Use this device instead" goes back through the entry and joi
     (window as unknown as { __end: (n: string) => void }).__end('displaced'),
   );
   await ended(page);
-  await page.click('[data-kind="use-here"]');
+  await page.click('[data-kind="rejoin-here"]');
   await page.waitForSelector('sneat-meeting-room[data-state="joined"]');
 });
 
@@ -216,3 +216,95 @@ test('call ending: the host is slow to answer: a spinner and Back meanwhile', as
     timeout: 8000,
   });
 });
+
+const roomEnters = async (p: Page) =>
+  (
+    await p.evaluate(
+      () => (window as unknown as { __events: string[] }).__events,
+    )
+  ).filter((e) => e.startsWith('room_enter:'));
+
+async function shots(p: Page, name: string) {
+  if (!SHOTS) return;
+  await p.setViewportSize({ width: 1280, height: 720 });
+  await p.screenshot({ path: `${SHOTS}/${name}-desktop.png`, fullPage: true });
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.waitForTimeout(200);
+  await p.screenshot({ path: `${SHOTS}/${name}-390.png`, fullPage: true });
+}
+
+test('entry: checking your other devices: says so with the busy Join, asks again by itself with a new request, and joins', async ({
+  page,
+}) => {
+  await page.goto('/endings.html?enter=checking&retry=2');
+  await page.click('[data-testid="entry"]');
+  const wait = page.locator('[data-testid="entry-wait"]');
+  await expect(wait).toContainText('Checking your other devices…');
+  await expect(
+    page.locator('[data-testid="entry"] sneat-meeting-spinner'),
+  ).toBeVisible();
+  await page.waitForSelector('sneat-meeting-room[data-state="joined"]');
+  const asked = await roomEnters(page);
+  expect(asked).toHaveLength(2);
+  expect(new Set(asked).size).toBe(2);
+});
+
+test('entry: checking your other devices (for the screenshots)', async ({
+  page,
+}) => {
+  await page.goto('/endings.html?enter=checking&retry=45');
+  await page.click('[data-testid="entry"]');
+  await expect(page.locator('[data-testid="entry-wait"]')).toContainText(
+    'Checking your other devices…',
+  );
+  await shots(page, 'entry-checking-devices');
+  // Cancel stops the waiting: no further request.
+  await page.click('[data-testid="cancel"]');
+  await page.waitForTimeout(300);
+  expect(await roomEnters(page)).toHaveLength(1);
+  await expect(page.locator('[data-testid="entry"]')).toBeEnabled();
+});
+
+test("entry: still checking past the device check's life: says it could not check, with Try again", async ({
+  page,
+}) => {
+  test.setTimeout(30000);
+  // The check's life shortened to 3 s; answers 1 s apart (+10 %).
+  await page.goto('/endings.html?enter=checking&checks=9&retry=1&checkms=3000');
+  await page.click('[data-testid="entry"]');
+  await expect(page.locator('[data-testid="status"]')).toContainText(
+    "We couldn't check your entry.",
+    { timeout: 15000 },
+  );
+  // Asked at about 0, 1.1, 2.2 and 3.3 s: the answer after 3 s ends it.
+  const asked = await roomEnters(page);
+  expect(asked.length).toBeGreaterThanOrEqual(3);
+  expect(asked.length).toBeLessThanOrEqual(4);
+  expect((await shown(page)).buttons).toContain('retry:Try again');
+});
+
+for (const [query, text, name] of [
+  [
+    '&devices=2',
+    "You're already in this call on 2 devices. Leave the call on one of them to join here.",
+    'entry-too-many-devices',
+  ],
+  [
+    '',
+    "You're already in this call on your other devices. Leave the call on one of them to join here.",
+    'entry-too-many-devices-no-count',
+  ],
+] as const) {
+  test(`entry: too many devices${query ? ' (host limit 2)' : ' (no count)'}: says so, Back to session first, Try again second`, async ({
+    page,
+  }) => {
+    await page.goto(`/endings.html?enter=too-many${query}`);
+    await page.click('[data-testid="entry"]');
+    await ended(page);
+    expect(await shown(page)).toEqual({
+      text,
+      buttons: [BACK, 'retry:Try again'],
+    });
+    await shots(page, name);
+  });
+}

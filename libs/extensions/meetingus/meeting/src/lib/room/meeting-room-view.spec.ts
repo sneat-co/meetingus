@@ -246,16 +246,16 @@ describe('meetingActions', () => {
       expect(kinds(meetingActions(left('removed')))).toEqual(['back']);
     });
 
-    it('displaced: names the other device and offers to take the call back, its effect said under the button', () => {
+    it('displaced: says the call was opened elsewhere and offers Rejoin here, the other connection left alone', () => {
       expect(meetingStatus(left('displaced'))).toEqual({
-        text: "You're connected on another device.",
+        text: 'This call was opened in another window or device.',
         tone: 'calm',
       });
       const a = meetingActions(left('displaced'));
       expect(a.primary).toMatchObject({
-        kind: 'use-here',
-        label: 'Use this device instead',
-        note: 'This disconnects your other device.',
+        kind: 'rejoin-here',
+        label: 'Rejoin here',
+        note: 'Your other connection stays connected.',
         disabled: false,
       });
       expect(a.secondary).toBeUndefined();
@@ -297,14 +297,18 @@ describe('meetingActions', () => {
 
     it('falls back to the English words for a label set made before them', () => {
       const old: IMeetingRoomLabels = { ...L };
-      delete old.connectedElsewhere;
-      delete old.useThisDevice;
+      delete old.openedElsewhere;
+      delete old.rejoinHere;
+      delete old.rejoinHereNote;
       expect(meetingStatus(left('displaced', { labels: old })).text).toBe(
-        "You're connected on another device.",
+        'This call was opened in another window or device.',
       );
       expect(
-        meetingActions(left('displaced', { labels: old })).primary?.label,
-      ).toBe('Use this device instead');
+        meetingActions(left('displaced', { labels: old })).primary,
+      ).toMatchObject({
+        label: 'Rejoin here',
+        note: 'Your other connection stays connected.',
+      });
     });
   });
 
@@ -474,6 +478,30 @@ describe('meetingActions', () => {
     );
     expect(off.primary?.kind).toBe('retry');
     expect(off.secondary).toBeUndefined();
+  });
+
+  it('backFirst (something to do elsewhere first): Back to session leads, Try again second', () => {
+    const refusal = {
+      status: 'failed',
+      reason: 'entry-refused',
+      retryable: true,
+      backFirst: true,
+    } as const;
+    const a = meetingActions(base({ connection: refusal }));
+    expect(a.primary?.kind).toBe('back');
+    expect(a.secondary).toMatchObject({ kind: 'retry', label: 'Try again' });
+    expect(a.back).toBe(false);
+    // Without a way back, Try again is the one action.
+    const alone = meetingActions(
+      base({ connection: refusal, showBack: false }),
+    );
+    expect(alone.primary?.kind).toBe('retry');
+    expect(alone.secondary).toBeUndefined();
+    // Not retryable: Back only, as for any refusal.
+    expect(
+      meetingActions(base({ connection: { ...refusal, retryable: false } }))
+        .primary?.kind,
+    ).toBe('back');
   });
 
   it('knows which reasons are worth retrying', () => {

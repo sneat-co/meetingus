@@ -163,24 +163,24 @@ describe('MeetingRoomComponent with DailyRoomAdapter', () => {
     expect(daily.call.local.audioOn).toBe(true);
   });
 
-  it('displaced by the same person on another device: says so, and "Use this device instead" enters again with a fresh entry', async () => {
+  it('displaced (the same entry opened in another window or device): says so, and "Rejoin here" enters again with a fresh entry', async () => {
     await click('entry');
     daily.call.dailyError('displaced');
     await settle();
     expect(state()).toBe('left');
-    expect(notice()).toBe("You're connected on another device.");
+    expect(notice()).toBe('This call was opened in another window or device.');
     expect(buttons()).toEqual([
-      'use-here:Use this device instead',
+      'rejoin-here:Rejoin here',
       'back:Back to session',
     ]);
     // What the button does is said under it, and is its description.
     const note = q('button-note');
     expect(note?.textContent?.trim()).toBe(
-      'This disconnects your other device.',
+      'Your other connection stays connected.',
     );
     expect(
       el
-        .querySelector('[data-kind="use-here"]')
+        .querySelector('[data-kind="rejoin-here"]')
         ?.getAttribute('aria-describedby'),
     ).toBe(note?.id);
     expect(host.events).toEqual(['entered', 'exited:displaced']);

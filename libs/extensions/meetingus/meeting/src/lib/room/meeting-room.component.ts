@@ -115,6 +115,7 @@ function failureFromRejection(error: unknown): IMeetingFailure {
         : 'other',
       message: e.message || undefined,
       retryable: e.retryable,
+      ...(e.backFirst === true ? { backFirst: true } : {}),
     };
   }
   const offline =

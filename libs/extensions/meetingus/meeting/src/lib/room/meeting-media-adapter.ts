@@ -52,6 +52,12 @@ export interface IMeetingFailure {
   readonly message?: string;
   /** Whether trying again can help. Left out: the usual answer for `reason`. */
   readonly retryable?: boolean;
+  /**
+   * With `retryable`: the person has to do something elsewhere first (leave
+   * the call on another device), so "Back to session" leads and Try again
+   * is the second way.
+   */
+  readonly backFirst?: boolean;
 }
 
 /** What `requestEntry` may reject with to say exactly why entry was refused. */
@@ -63,6 +69,7 @@ export class MeetingEntryError extends Error implements IMeetingFailure {
     readonly reason: MeetingMediaFailureReason,
     override readonly message: string,
     readonly retryable?: boolean,
+    readonly backFirst?: boolean,
   ) {
     super(message);
     this.name = 'MeetingEntryError';
@@ -77,12 +84,13 @@ export type MeetingConnectionStatus =
  * - `ended`: the call is over (the room closed, or its time ran out).
  * - `removed`: the person was removed. Only when the host or the provider
  *   says so for certain: an adapter that cannot tell reports `ended-for-you`.
- * - `displaced`: the same person joined from another device, and this one
- *   was let go (one connection per device slot).
+ * - `displaced`: the same entry (one device slot) was opened in another
+ *   window or on another device, and that connection took this one's
+ *   place. A fresh entry gets its own slot and displaces nobody.
  * - `ended-for-you`: the provider put this person out of the call without
  *   saying why (an end, a removal and an expiry look the same to it). The
  *   room asks the host (`explainEnding`) and, when it cannot tell, says
- *   "The call ended." with Try again.
+ *   "You're no longer in the call." with Try again.
  *
  * Open for growth: a cause the surface does not know shows as `ended`.
  */

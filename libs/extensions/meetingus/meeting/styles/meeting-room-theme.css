@@ -135,3 +135,44 @@ sneat-meeting-room,
   --smr-off: var(--sneat-meeting-room-off, #e3e5e8);
   --smr-off-text: var(--sneat-meeting-room-off-contrast, #15171a);
 }
+
+/*
+ * The room's own look that is not layout, kept here so the room's
+ * component styles stay well under the apps' 4 kB budget. Without this
+ * file these parts are plainer, never broken: the notice after a call is a
+ * plain line (no card, its alert icon not red), the invitation's icon is
+ * small (22 px) and the names under it plain text, and the stage over the
+ * consent card keeps all four rounded corners.
+ */
+sneat-meeting-room .icon.big {
+  width: 44px;
+  height: 44px;
+  stroke-width: 1.4;
+  opacity: 0.7;
+}
+sneat-meeting-room .names {
+  max-width: 40ch;
+  font-size: 1.125rem;
+  font-weight: 600;
+  text-wrap: balance;
+}
+/* The notice after a call (why it ended, what failed). */
+sneat-meeting-room p.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--smr-radius, 12px);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  line-height: 1.5;
+}
+sneat-meeting-room p.notice .icon {
+  stroke: var(--smr-danger-fg, #c5221f);
+}
+/* Before joining, the stage is the top of the consent card under it. */
+sneat-meeting-room[data-view='invite']
+  .main:has(> .consent > :not([hidden]))
+  > .stage {
+  border-bottom: 0;
+  border-radius: var(--smr-radius, 12px) var(--smr-radius, 12px) 0 0;
+}
