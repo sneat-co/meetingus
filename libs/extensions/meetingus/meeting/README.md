@@ -217,6 +217,114 @@ seconds.
 `FakeMeetingMediaAdapter` for tests and demos is in
 `@sneat/ext-meeting/testing`; it never keeps a credential.
 
+### Daily adapter (`@sneat/ext-meeting/daily`)
+
+`DailyRoomAdapter` puts the room on a Daily
+[call object](https://docs.daily.co/reference/daily-js/factory-methods/create-call-object)
+and draws its own video tiles (no Daily Prebuilt UI) in its one
+`sneat-meeting-media-root`. It does only what the room asks: join with the
+server's room URL and meeting token, mute, camera on and off, choose the
+camera, microphone and speaker, the "Check camera" preview, leave. It never
+records, transcribes, shares a screen, chats, sends app messages or starts a
+live stream, and it never sets a name: a person's name on a tile is the
+`user_name` the server put in the token, or what `participantName` says.
+
+Wiring, in the host that shows the room (one adapter per mounted room):
+
+```ts
+import { provideDailyRoomAdapter } from '@sneat/ext-meeting/daily';
+
+@Component({
+  providers: [
+    provideDailyRoomAdapter({
+      // The backend's token carries no user_name: name connections from
+      // the host's own map of aliases ({alias}-{slot} user ids).
+      participantName: ({ personAlias, isLocal, providerName }) =>
+        names.get(personAlias ?? '') ?? providerName ?? (isLocal ? 'You' : ''),
+      messages: { unsupportedBrowser: '…', deviceInUse: '…' },
+    }),
+  ],
+})
+```
+
+`@daily-co/daily-js` is an optional peer dependency (pinned exactly in the
+workspace, `~0.94.0` for consumers). Nothing of it is in the main entry or in
+`@sneat/ext-meeting/testing`; the daily entry imports its types only and loads
+the code with `import()` on the first "Check camera" or join, so a page that
+never starts a call never downloads it (about 71 KB gzipped, plus the call
+machine bundle daily-js then fetches from Daily's CDN). An ESLint rule and a
+spec (`daily-entry-boundary.spec.ts`) keep it that way. Daily allows one call
+object per page: the adapter creates one per preview or call, destroys it
+when that ends, and waits for the previous one to be gone before the next.
+
+Options: `participantName`, `logger` (every Daily error, with tokens, JWTs
+and URL queries cut out; default the injected `ErrorLogger`, else
+`console.warn`), `messages` (the host's words for an unsupported browser and
+a camera or microphone held by another app, where the room has no reason of
+its own), `namesOnTiles` (default `true`), `poorConnectionAfterMs` (default
+4000), `roomHost` (hosts a token may be sent to; default `*.daily.co`, https
+only, no query: anything else fails as `provider-unavailable` without
+touching daily-js), `load` (tests).
+
+How Daily's outcomes show in the room:
+
+| Daily                                                                             | Room                                                                        |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `exp-token`, `nbf-token` at join                                                  | `entry-expired` (the room asks the entry again once; never rejoins with it) |
+| `ejected` in the call (moderator, ban, displaced)                                 | left, cause `removed`                                                       |
+| `ejected` at join                                                                 | `entry-refused`                                                             |
+| `exp-room` in the call / at join, `no-room`                                       | left, cause `ended` / `room-closed`                                         |
+| `meeting-full`                                                                    | `room-full`                                                                 |
+| `not-allowed`                                                                     | `entry-refused` (retryable)                                                 |
+| `connection-error`, join rejected                                                 | `offline` when the browser is offline, else `network`                       |
+| `end-of-life`, `undefined-mediadevices`, `supportedBrowser().supported === false` | `provider-unavailable` (not retryable, with `messages.unsupportedBrowser`)  |
+| camera / microphone permission denied                                             | `permission-denied-camera` / `permission-denied-microphone`                 |
+| no device, constraints not met                                                    | `no-camera` / `no-microphone`                                               |
+| device in use by another app                                                      | `other` (retryable, with `messages.deviceInUse`)                            |
+| `network-connection` interrupted                                                  | `reconnecting`, then `joined` again                                         |
+| `network-quality-change` `bad` for 4 s                                            | `connectionQuality` `poor`                                                  |
+
+Page requirements:
+
+- HTTPS (a secure context; `http://localhost` and `127.0.0.1` count) for
+  camera and microphone.
+- `Permissions-Policy` must not deny `camera`, `microphone`, `autoplay` or
+  `speaker-selection` to the page (for example
+  `camera=(self), microphone=(self), autoplay=(self), speaker-selection=(self)`).
+- Content-Security-Policy, from Daily's
+  [CSP guide](https://docs.daily.co/docs/guides/privacy-and-security/content-security-policy)
+  for a call object with `avoidEval: true` (which the adapter sets, so no
+  `'unsafe-eval'` is needed). Every `daily.co` host needs Daily's fallback
+  domains beside it, or the failover meant to save a call breaks it:
+
+  ```
+  script-src  'self' https://*.daily.co https://*.dailywebrtc.com https://*.dailywebrtc.net;
+  connect-src 'self' https://*.daily.co https://*.dailywebrtc.com https://*.dailywebrtc.net
+              https://prod-ks.pluot.blue
+              wss://*.daily.co wss://*.dailywebrtc.com wss://*.dailywebrtc.net;
+  worker-src  'self' blob:;
+  media-src   'self' blob: mediastream:;
+  ```
+
+  (No Banuba origins or `'wasm-unsafe-eval'`: the adapter uses no
+  background effects.)
+
+- Browsers, per
+  [`Daily.supportedBrowser()`](https://docs.daily.co/reference/daily-js/static-methods/supported-browser):
+  Chrome and Chromium-based Edge 75+, Firefox 91+, Safari 13.1+, iOS Safari
+  (and WKWebView browsers) 14.3+, current Android Chrome, Firefox and Samsung
+  Internet. Others fail as `provider-unavailable` before any call object is
+  made.
+
+Provisional, until [the qualification](docs/daily-qualification.md) runs
+against a real Daily domain: how an expired token behaves on Daily's own
+reconnect, whether a ban stops that reconnect, displacement arriving as
+`ejected` (the room has no in-call "connected elsewhere" state, so it shows
+as removed), the order of `camera-error` and `joined-meeting`, the
+`network-quality-change` threshold values, speaker selection through
+`setOutputDeviceAsync` with the adapter's own audio elements, and the
+12-person cap.
+
 ## A structured session around the room
 
 Three pieces sit around `<sneat-meeting-room>` for a structured session. Each
