@@ -7,8 +7,9 @@
  * milliseconds (`null` when absent), durations integer milliseconds with an
  * `Ms` suffix, and lists are never null.
  *
- * Mirrors the backend's final goldens (`roomagenda4meetingus/testdata`,
- * copied to `./testdata` and checked by `meeting-agenda-wire.spec.ts`):
+ * Mirrors the backend's goldens (`roomagenda4meetingus/testdata` and
+ * `agenda4meetingus/testdata`, copied to `./testdata` with the commit named
+ * in its README, and checked by `meeting-agenda-wire.spec.ts`):
  * `room_agenda` `{viewer, planPinned, planUnavailable?, timeline, allowed,
  * etag}` | `{notModified, serverNow}` | `{reason, class}`;
  * `room_agenda_adjust` `{outcome, staleBecause?, reason?, retryAfter?,
@@ -28,7 +29,16 @@ export type MeetingAgendaPhase =
   | 'closed';
 
 /** `agenda4meetingus.SlotKind` (the well-known kinds). */
-export type MeetingAgendaSlotKind = 'opening' | 'turn' | 'closing';
+export type MeetingAgendaSlotKind =
+  | 'opening'
+  | 'turn'
+  | 'closing'
+  /**
+   * A timeboxed agenda item (backend T1): a `title` and an optional owner
+   * who presents it. It never waits for its owner and is never in `pending`;
+   * `skip`, `extend_60` and `done` apply to it as to a turn.
+   */
+  | 'topic';
 
 /** `agenda4meetingus.SlotStatus` at the server's `serverNow`. */
 export type MeetingAgendaSlotStatus =
@@ -55,13 +65,19 @@ export type MeetingAgendaEarlyEndOutcome =
 
 /**
  * One slot instance (`TimelineSlot`). Ids are `opening`, `closing`,
- * `turn-<contactId>` and `late-<contactId>`; `(id, attempt)` is unique.
+ * `turn-<contactId>`, `late-<contactId>` and, for a topic, the product's own
+ * item id (`item-<id>` from the room); `(id, attempt)` is unique.
  */
 export interface IMeetingAgendaSlot {
   readonly id: string;
   readonly kind: MeetingAgendaSlotKind;
-  /** The speaker of a turn (a contact id); empty for the opening and the closing. */
+  /**
+   * The speaker of a turn (a contact id); who presents a topic, or empty;
+   * empty for the opening and the closing.
+   */
   readonly ownerId: string;
+  /** The plan slot's title (a topic's), left out when empty. */
+  readonly title?: string;
   /** 1, then 2 for a turn moved to the end. */
   readonly attempt: number;
   /** A late joiner's turn, appended after the others. */
@@ -80,10 +96,17 @@ export interface IMeetingAgendaSlot {
   readonly final: boolean;
 }
 
-/** A turn that has not started (`PendingTurnDTO`), in the server's order. */
+/**
+ * A turn that has not started (`PendingTurnDTO`), in the server's order. As
+ * the timeline's `next` it may also be a topic: then `kind` is `topic` and
+ * `title` its title (both left out for a turn, so a turn's bytes are as
+ * before; never set in `pending`, which lists turns only).
+ */
 export interface IMeetingAgendaPendingTurn {
   readonly slotId: string;
   readonly ownerId: string;
+  readonly kind?: MeetingAgendaSlotKind;
+  readonly title?: string;
 }
 
 /** An end-early request (`TimelineEarlyEnd`). */
@@ -177,7 +200,7 @@ export interface IMeetingAgendaTimeline {
   /** `plan`, `early_end` or `scheduled_end`. */
   readonly structuredEndedBy: string;
   readonly extensionEnd: string;
-  /** The next speaker's turn (the server's `pending[0]`), or `null` when none. */
+  /** The next turn or topic (the first pending one), or `null` when none. */
   readonly next: IMeetingAgendaPendingTurn | null;
   readonly slots: readonly IMeetingAgendaSlot[];
   readonly pending: readonly IMeetingAgendaPendingTurn[];
