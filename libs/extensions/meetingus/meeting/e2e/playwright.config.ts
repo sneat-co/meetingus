@@ -5,6 +5,9 @@ import { defineConfig, devices } from '@playwright/test';
 // Blocking in CI (the e2e-smoke job, build-nx.yml); backend-free, it serves
 // the library's sources through Vite (harness/). From the repo root:
 //   pnpm exec playwright test --config=libs/meeting/e2e/playwright.config.ts
+// Two projects: chromium (every spec) and webkit (only the phone specs,
+// room-phone and own-tile: the room targets iPhone Safari). CI runs each
+// with --project=<name> (build-nx.yml); select one the same way locally.
 // MEETING_LAYOUT_FULL=1 runs the full matrix (every size, theme, language).
 export default defineConfig({
   testDir: '.',
@@ -16,9 +19,22 @@ export default defineConfig({
   workers: process.env['CI'] ? 2 : 1,
   timeout: 120_000,
   reporter: process.env['CI'] ? [['github'], ['list']] : 'list',
+  projects: [
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'webkit',
+      testMatch: ['room-phone.e2e.ts', 'own-tile.e2e.ts'],
+      // Apart from chromium's, so one project's run never clears the
+      // other's failure traces before CI uploads them.
+      outputDir: '../../../test-results/meeting-webkit',
+      use: { ...devices['Desktop Safari'] },
+    },
+  ],
   use: {
     baseURL: 'http://127.0.0.1:4291/',
-    ...devices['Desktop Chrome'],
     deviceScaleFactor: 1,
     locale: 'en-GB',
     // CI uploads test-results/meeting-layout when this fails.

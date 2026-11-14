@@ -551,8 +551,12 @@ state at 1280×720, 1280×800, 1366×768, 1440×900, 1920×1080, 1280×600,
 1152×648, 1024×576, 960×540, 800×450, 640×360, 390×600 and 390×844 in
 English, German and Russian, light, dark and under a toolbar. From the
 repo root: `pnpm exec playwright test --config=libs/meeting/e2e/playwright.config.ts`.
-CI runs these tests in Chromium only. WebKit runs locally only: add
-`--browser=webkit` after `pnpm exec playwright install webkit`. Playwright's
+The config has two projects: `chromium` (every spec) and `webkit` (only
+`e2e/room-phone.e2e.ts` and `e2e/own-tile.e2e.ts`, the phone specs). CI runs each
+as its own step of the `e2e-smoke` job (`--project=chromium`,
+`--project=webkit`; WebKit failures upload `test-results/meeting-webkit`).
+Locally pick one with `--project=<name>`; WebKit needs
+`pnpm exec playwright install webkit` first. Playwright's
 WebKit is desktop Safari's engine, not iOS Safari: it does not exercise the
 dynamic toolbars, safe areas or the on-screen keyboard. For those, walk the
 harness by hand on an iPhone: its `walk=` parameter (`e2e/harness/walk.ts`)
