@@ -784,7 +784,7 @@ describe('MeetingRoomComponent', () => {
         [{ state: 'starting' }, 'Recording is starting…'],
         [{ state: 'recording' }, 'Recording'],
         [{ state: 'stopping' }, 'Recording is stopping…'],
-        [{ state: 'unknown' }, 'Recording status unknown'],
+        [{ state: 'unknown' }, 'Recording may be on'],
       ];
       expect(q('[data-testid="recording"]')).toBeNull();
       for (const [rec, text] of states) {
@@ -796,6 +796,23 @@ describe('MeetingRoomComponent', () => {
         expect(q('[data-testid="live"]')?.children[1].textContent).toBe(text);
         expect(all('[aria-live]').length).toBe(1);
       }
+      // The consent set's own pill word, with its sentence said aloud.
+      host.recording.set({
+        state: 'unknown',
+        label: 'Aufnahme läuft möglicherweise',
+        spoken:
+          'Wir können nicht bestätigen, ob dieses Treffen aufgenommen wird.',
+      });
+      fixture.detectChanges();
+      expect(q('.stage [data-testid="recording"]')?.textContent?.trim()).toBe(
+        'Aufnahme läuft möglicherweise',
+      );
+      expect(
+        q('.stage [data-testid="recording"]')?.getAttribute('data-state'),
+      ).toBe('unknown');
+      expect(q('[data-testid="live"]')?.children[1].textContent).toBe(
+        'Wir können nicht bestätigen, ob dieses Treffen aufgenommen wird.',
+      );
       host.recording.set({ state: 'off' });
       fixture.detectChanges();
       expect(q('[data-testid="recording"]')).toBeNull();

@@ -30,9 +30,12 @@ import {
   consentNoticeText,
   consentDisclosureRef,
   consentFactsProblem,
+  consentDecideLaterNote,
   consentProblem,
+  consentProblemText,
   consentPrompt,
   consentText,
+  consentYesInForce,
 } from './meeting-consent';
 
 let nextId = 0;
@@ -84,12 +87,9 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
     }
     @switch (shown()) {
       @case ('problem') {
-        <p class="problem" role="status" data-testid="consent-problem">
-          {{
-            problem() === 'wording'
-              ? labels().wordingMismatch
-              : labels().requestUnavailable
-          }}
+        <!-- Not a live region: the room's live region says it (one announcement). -->
+        <p class="problem" data-testid="consent-problem">
+          {{ problemText() }}
         </p>
       }
       @case ('chip') {
@@ -173,7 +173,9 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
                     [attr.data-testid]="'consent-' + c.id"
                     [attr.aria-describedby]="c.note ? id + '-' + c.id : null"
                     [attr.aria-busy]="busy() === c.id ? 'true' : null"
-                    [disabled]="!!busy() || pending()"
+                    [disabled]="
+                      !!busy() || (pending() && c.id !== 'withdraw-series')
+                    "
                     (click)="choose(c)"
                   >
                     <span class="c">{{ c.label }}</span>
@@ -191,13 +193,13 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
                   [attr.aria-describedby]="
                     p.mode === 'ask' ? id + '-later' : null
                   "
-                  [disabled]="!!busy() || pending()"
+                  [disabled]="!!busy()"
                   (click)="p.mode === 'ask' ? later() : close()"
                 >
                   @if (p.mode === 'ask') {
                     <span class="c">{{ labels().decideLater }}</span>
                     <span class="n" [id]="id + '-later'">{{
-                      labels().decideLaterNote
+                      decideLaterNote()
                     }}</span>
                   } @else {
                     <span class="c">{{ labels().keepAnswer }}</span>
@@ -294,11 +296,29 @@ export class MeetingConsentComponent {
     return r ? consentProblem(r, this.labels()) : undefined;
   });
 
+  /** "Recording stays off until you answer." only while recording is known to be off. */
+  protected readonly decideLaterNote = computed(() =>
+    consentDecideLaterNote(this.labels(), this.state().recording),
+  );
+
+  /** "Recording stays off." only while recording is known to be off. */
+  protected readonly problemText = computed(() => {
+    const p = this.problem();
+    return p
+      ? consentProblemText(p, this.labels(), this.state().recording)
+      : '';
+  });
+
   protected readonly prompt = computed(() => {
     const s = this.state();
-    if (!s.request || this.problem()) return undefined;
+    if (!s.request) return undefined;
+    // A request that cannot be shown never takes back a yes in force: only
+    // the withdrawal is offered (it does not depend on the wording).
+    const problem = !!this.problem();
+    if (problem && !consentYesInForce(s.mine)) return undefined;
+    const request = problem ? { ...s.request, withdrawOnly: true } : s.request;
     const t = consentText(
-      s.request,
+      request,
       {
         timeZone: this.timeZone(),
         locale: this.locale() ?? this.labels().locale ?? this.localeId,
@@ -306,15 +326,20 @@ export class MeetingConsentComponent {
       },
       this.labels(),
     );
-    return consentPrompt(s, this.changing(), this.labels(), t, this.inCall());
+    return consentPrompt(
+      problem ? { ...s, request } : s,
+      this.changing(),
+      this.labels(),
+      t,
+      this.inCall(),
+    );
   });
 
   /** What the element shows: the problem, the prompt, its chip, or nothing. */
   protected readonly shown = computed(() => {
     const s = this.state();
     if (!s.request) return undefined;
-    if (this.problem())
-      return (s.mine ?? 'needed') === 'needed' ? 'problem' : undefined;
+    if (this.problem() && (s.mine ?? 'needed') === 'needed') return 'problem';
     const p = this.prompt();
     if (!p) return undefined;
     return p.mode === 'ask' && this.deferred() ? 'chip' : 'prompt';

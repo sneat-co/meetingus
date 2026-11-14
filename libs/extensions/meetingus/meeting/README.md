@@ -791,14 +791,26 @@ disclosure: {
 ```
 
 Pick the set with `consentLabelsFor(disclosure)` (`MEETING_CONSENT_LABEL_SETS`
-or your own sets). The component renders a request only when the set's
+or your own sets). **Your own sets:** the words added in 0.3.0 for a call
+that is or may be recording (`wordingMismatchCapturing`,
+`requestUnavailableCapturing`, `noticeUnavailableCapturing`,
+`decideLaterNoteCapturing`, `unknown`, `recordingMayBeOn`,
+`recordingNeutral`, `askNotAllowed`) are optional: a set without them gets
+the English ones, which never say recording is off. Give them in your
+language. (`MeetingConsentNotice` also gained members; a host that
+switches over it exhaustively must add them.) The component renders a request only when the set's
 `wordingId` and `locale` are the disclosure's and every fact is present
 (none has a default; `oneToOne` must agree with `kind`). Otherwise it shows
 no answer and one line: for a wording it does not have, "We can't show the
 recording request in this version of the app. Recording stays off." and
 `(wordingMismatch)`; for a missing fact (a server or host defect, which no
 update fixes), "The recording request can't be shown right now. Recording
-stays off." and, in dev mode, a log naming the fact. `(answered)` and
+stays off." and, in dev mode, a log naming the fact. "Recording stays
+off." is said only while recording is known to be off (`off`, `waiting`,
+`failed`); while capture is or may be on (`starting`, `recording`,
+`stopping`, `unknown`) the line ends before it (`wordingMismatchCapturing`,
+`requestUnavailableCapturing`, via `consentProblemText`): the pill carries
+the truth. `(answered)` and
 `(withdrawn)` echo `wordingId`, `locale`, `version`, `hash` and `kind`
 exactly as they came.
 
@@ -806,21 +818,33 @@ exactly as they came.
 canControlRecording? }`, with `mine` one of `needed`, `series`, `call`,
 `series-except-call`, `no` (by the request's scope), `no-series`,
 `no-call`, `withdrawn`, and `recording` one of `off`, `waiting`,
-`starting`, `recording`, `stopping`, `failed`, `unknown`. A request may
-carry `unverified` (not what the server hashed, or no wording in this
-locale: "can't be shown right now", no answer) and `withdrawOnly` (no
-request is open but a yes stands: only taking it back is offered).
+`starting`, `recording`, `stopping`, `failed`, `unknown`. **Recording
+fails closed:** any other value, or none, is read as `unknown`
+(`consentRecordingState`): the pill stays red and says "Recording may be
+on" (`recordingMayBeOn`), the line says "We can't confirm whether this call
+is being recorded. Assume it is." (`unknown`), never "stopping", and nobody
+is offered Start. Whoever may control recording is offered Stop: act as if
+it records (stopping a stopped recording is harmless). A request may carry `unverified` (not what the server hashed, or no
+wording in this locale: "can't be shown right now", no answer) and
+`withdrawOnly` (no request is open but a yes stands: only taking it back
+is offered). **A yes in force can always be taken back:** beside a request
+that cannot be shown (unverified, a missing fact, a wording this app does
+not have), the viewer's answer and "Change my answer" stay, and the change
+offers only the withdrawals.
 `askedBy` is a display name; '' reads as the set's neutral
 `askedByUnknown` ("Someone in this group", one-to-one "The other
 person"). `notice` (`MeetingConsentNotice`) is a line in the prompt's
 foot, or alone (over the video's foot, wide) when no prompt is open;
-`pending` disables every choice.
+`pending` disables the answers but never the way out ("Decide later",
+"Keep my answer"), and leaves "No, stop recording my calls" pressable: it
+replaces a narrower "no" still being retried.
 
 - **Asking** (`mine` is `needed`): a title, the asker, the points of the
   disclosure in full, and the choices, none of them selected. A series: "Yes,
   record all calls", "Only this call", "No". One call: "Yes, record this
   call", "No". Both add "Decide later" ("Recording stays off until you
-  answer."), the same size as the answers but the quiet one, which puts the
+  answer." while recording is known to be off; while it is or may be on,
+  "Not answering counts as no.", `decideLaterNoteCapturing`), the same size as the answers but the quiet one, which puts the
   prompt away without answering (it counts as not agreed) and leaves a small "Recording
   request · Answer" chip that brings it back. One-to-one requests (series
   and single call) leave out every sentence about a group or sharing.
@@ -841,7 +865,9 @@ foot, or alone (over the video's foot, wide) when no prompt is open;
 The status component says one neutral sentence for both a refusal and no
 answer yet: "Not recording. Waiting for everyone to agree." No counts, no
 "declined", and the person who asked sees the same. Otherwise "This call is
-being recorded. Everyone here agreed.", "Recording could not start. Nothing
+being recorded. Everyone here agreed." (only to a viewer whose yes covers
+this call; anyone else reads `recordingNeutral`, "This call is being
+recorded."), "Recording could not start. Nothing
 is being recorded." (with Start for whoever may control it), or the starting
 and stopping sentences. Under it, the person's own answer and "Change my
 answer"; after a full withdrawal, how to have earlier recordings deleted
@@ -849,9 +875,13 @@ answer"; after a full withdrawal, how to have earlier recordings deleted
 `canControlRecording` is set.
 
 One source of truth: pass `meetingConsentRecording(state, labels)` as the
-room's `[recording]`. The pill shows only while capture is starting, on or
-stopping; while the room asks or waits it is neutral, not red. The live
-region says the status sentence once (`IMeetingRecording.spoken`).
+room's `[recording]`. The pill shows only while capture is starting, on,
+stopping or unknown (its word from the consent set, `IMeetingRecording.label`);
+while the room asks or waits it is neutral, not red. The live
+region says the status sentence once (`IMeetingRecording.spoken`). Joining
+while capture is (or may be) on, with an answer needed, it says that
+first, then the request ("This call is being recorded. Recording request:
+…").
 
 **Questions for the attorney** (the draft is v1; nothing here is approved):
 
@@ -874,24 +904,32 @@ The server is the reference: sneat-work `meetingus`
 one file, `meeting-consent-wire.ts`; a spec parses the backend's goldens,
 copied to `src/lib/room/testdata/` (source commit named there), and fails
 on any key or value the mirror does not declare, on any key it requires
-that is missing, and on any declared key no golden carries (two are listed
-as not covered yet: the ask's `locale`, the answer's `recordedAs`).
+that is missing, and on any declared key no golden carries (listed as not
+covered yet: the disclosure's `textDigest`, the view's `mineHeld`, the
+ask's `locale`, the answer's `recordedAs`).
 
-| Server (wire)                                                                                                                                                    | View model / client                                                                                                     |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `disclosure` (series prompt), `request.disclosure` (the prompt's own; a call request's hash also covers the call)                                                | `request.disclosure`; the answer echoes the request's                                                                   |
-| `request.askedBy` (a contact id)                                                                                                                                 | `request.askedBy` = the host's `name(id)`, or '' (neutral words); never the id                                          |
-| `occurrence {id, revision, start}`                                                                                                                               | kept in `client.view()`; echoed by every answer (a `yes_call` must match it)                                            |
-| `mine`: `none`, `answer_needed`, `yes_series`, `yes_call`, `no_series`, `no_call`, `series_except_call`, `withdrawn`                                             | `mine`: no request shown, `needed`, `series`, `call`, `no-series`, `no-call`, `series-except-call`, `withdrawn`         |
-| `recording`: `off`, `waiting`, `starting`, `recording`, `stopping`, `failed` (only `off`/`waiting` until F25)                                                    | `recording`, unchanged                                                                                                  |
-| `canRequest`, `canControlRecording`                                                                                                                              | `client.canRequest()`, `canControlRecording`                                                                            |
-| `locales`, `reason: wording_unsupported` (no disclosure)                                                                                                         | read once more in the first of `locales` an app set has; else `unverified`                                              |
-| `{reason: not_found \| consent_unavailable}`                                                                                                                     | no state; `client.error()`                                                                                              |
-| `basedOnSeq`, `etag`, `{notModified: true}`                                                                                                                      | echoed by the answer; sent back by the next read                                                                        |
-| answer `{requestId?, choice, basedOnSeq, disclosure, occurrence}`; `choice` `yes_series`, `yes_call`, `no_series`, `no_call`, `withdraw_series`, `withdraw_call` | from the component's `(answered)` / `(withdrawn)` (`meetingConsentWireChoice`); `requestId` is the open request's id    |
-| answer `{outcome: recorded \| replayed \| refused, reason?, recordedAs?, mismatch?, view}`                                                                       | the view is adopted; a refusal sets `notice`                                                                            |
-| ask `{requestID, scope, locale?}` → `{outcome: requested \| refused, reason?, view}` (`request_open`, `request_limit`, `request_conflict`, `not_allowed`)        | `client.ask(scope)`: a fresh `requestID`, the same one on its retries; `notice` `ask_open`, `ask_limit`, `ask_not_sent` |
-| 400 `invalid_request`, 429 `rate_limited` + `Retry-After`, 503 `{error: not_persisted, held}` + `Retry-After`, 503 `service_unavailable`                         | thrown by the host's transport as `{status, error, held?, retryAfter?}`                                                 |
+**Not an exact mirror today.** The goldens are the server's at
+`dd5f065`; the server has moved on since (`mineHeld`, `textDigest` and
+further goldens, among them one of the client's request bodies). The
+mirror types `mineHeld` and `textDigest` as optional, and no UI asks a
+viewer to confirm a held answer yet. Re-copying the goldens waits until
+the consent storage is settled.
+
+| Server (wire)                                                                                                                                                    | View model / client                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `disclosure` (series prompt), `request.disclosure` (the prompt's own; a call request's hash also covers the call)                                                | `request.disclosure`; the answer echoes the request's                                                                                      |
+| `request.askedBy` (a contact id)                                                                                                                                 | `request.askedBy` = the host's `name(id)`, or '' (neutral words); never the id                                                             |
+| `occurrence {id, revision, start}`                                                                                                                               | kept in `client.view()`; echoed by every answer (a `yes_call` must match it)                                                               |
+| `mine`: `none`, `answer_needed`, `yes_series`, `yes_call`, `no_series`, `no_call`, `series_except_call`, `withdrawn`                                             | `mine`: no request shown, `needed`, `series`, `call`, `no-series`, `no-call`, `series-except-call`, `withdrawn`                            |
+| `recording`: `off`, `waiting`, `starting`, `recording`, `stopping`, `failed` (only `off`/`waiting` until F25)                                                    | `recording`; any other value, or none, is `unknown`                                                                                        |
+| `canRequest`, `canControlRecording`                                                                                                                              | `client.canRequest()`, `canControlRecording`                                                                                               |
+| `locales`, `reason: wording_unsupported` (no disclosure)                                                                                                         | read once more in the first of `locales` an app set has; else `unverified`                                                                 |
+| `{reason: not_found \| consent_unavailable}`                                                                                                                     | `client.error()`; `not_found` clears the state, `consent_unavailable` keeps it with `recording: 'unknown'`                                 |
+| `basedOnSeq`, `etag`, `{notModified: true}`                                                                                                                      | echoed by the answer; sent back by the next read                                                                                           |
+| answer `{requestId?, choice, basedOnSeq, disclosure, occurrence}`; `choice` `yes_series`, `yes_call`, `no_series`, `no_call`, `withdraw_series`, `withdraw_call` | from the component's `(answered)` / `(withdrawn)` (`meetingConsentWireChoice`); `requestId` is the open request's id                       |
+| answer `{outcome: recorded \| replayed \| refused, reason?, recordedAs?, mismatch?, view}`                                                                       | the view is adopted; a refusal sets `notice`                                                                                               |
+| ask `{requestID, scope, locale?}` → `{outcome: requested \| refused, reason?, view}` (`request_open`, `request_limit`, `request_conflict`, `not_allowed`)        | `client.ask(scope)`: a fresh `requestID`, the same one on its retries; `notice` `ask_open`, `ask_limit`, `ask_not_allowed`, `ask_not_sent` |
+| 400 `invalid_request`, 429 `rate_limited` + `Retry-After`, 503 `{error: not_persisted, held}` + `Retry-After`, 503 `service_unavailable`                         | thrown by the host's transport as `{status, error, held?, retryAfter?}`                                                                    |
 
 The disclosure hash (`meetingConsentDisclosureHash`, WebCrypto SHA-256 of
 `meetingConsentCanonical`: `JSON.stringify` of `{facts, kind, locale,
@@ -906,7 +944,12 @@ server.
 created per room. It reads every 5 s while a request is open or recording
 is not off and every 15 s otherwise (never under 2 s), sends the last
 `etag`, backs off after failures, waits out `Retry-After`, and stops while
-the tab is hidden. It exposes `state()` (the component's `state`),
+the tab is hidden. After `unknownAfterFailures` (2) failed reads in a row,
+or a `consent_unavailable` read, the last state stays with `recording:
+'unknown'` (the answer and its withdrawal stay; never "not recording" from
+a stale read) until a read succeeds. With nothing shown yet, the state is
+`{ recording: 'unknown' }` alone: the "Recording may be on" pill, never no
+pill. It exposes `state()` (the component's `state`),
 `labels()`, `notice()`, `pending()`, `canRequest()`, `view()` and
 `error()`.
 
@@ -917,17 +960,21 @@ the tab is hidden. It exposes `state()` (the component's `state`),
   it again." A yes whose request changed on screen since it was drawn, or
   that is `unverified`, is not sent. No answer: "Your answer was not saved.
   Please try again."; a 429: "Too many tries…"; `consent_unavailable`:
-  "…not available right now. Recording stays off."
+  "…not available right now." ("Recording stays off." added only while
+  recording is known to be off).
 - **A "no" or a withdrawal** is retried with the same body (so the server
   replays it) until it is stored: after a 503 (`not_persisted`, `held`
-  true or false: the same words), a 429 or no answer, waiting at least
-  `Retry-After`, doubling up to 30 s. Meanwhile: "Not saved yet —
-  retrying. Recording stays off." (`noticeRetrying`), or, while the call
-  is or may be recording (`starting`, `recording`, `stopping`, `unknown`),
-  "Not saved yet — retrying. Recording stops as soon as this is saved."
-  (`noticeRetryingWithdrawal`); every choice disabled, reads going on.
-  Hosts that render the notice themselves pass the state's `recording` to
-  `consentNoticeText(notice, labels, recording)`.
+  true or false: the same words), a 429, no answer, or a refusal with
+  `consent_unavailable` (never dropped: kept and sent again), waiting at least
+  `Retry-After`, doubling up to 30 s. Meanwhile, for **any withdrawal**
+  (notice `retrying_withdrawal`, whatever the recording state, even when
+  no reply came at all): "Not saved yet — retrying. Recording stops as
+  soon as this is saved." (`noticeRetryingWithdrawal`). For a "no" from
+  someone with no yes in force (notice `retrying`): "Not saved yet —
+  retrying. Recording stays off." (`noticeRetrying`), or the withdrawal
+  sentence while the call is or may be recording. The answers are
+  disabled, reads go on. Hosts that render the notice themselves pass the
+  state's `recording` to `consentNoticeText(notice, labels, recording)`.
   It stops once stored or replayed, once a view shows it in force (a series
   no or withdrawal: `no_series` / `withdrawn`; a call one: `no_call`,
   `series_except_call` or `withdrawn`), or after a 400.
@@ -935,7 +982,7 @@ the tab is hidden. It exposes `state()` (the component's `state`),
 userID}`, a pending "no" or withdrawal is kept in `storage` (default
   `localStorage`, every call in try/catch) as exactly `{endpoint:
 'room_consent_answer', body, createdAt}`. `start()` resumes retrying the
-  same body with the same "Not saved yet — retrying" notice; an entry older
+  same body with the same notice as above; an entry older
   than 24 h (or broken, or dated in the future) is dropped. It is removed
   when the retries end as above; `destroy()` leaves it for the next client.
   A yes is never kept or resumed (a kept yes is dropped unsent). As the
@@ -943,7 +990,13 @@ userID}`, a pending "no" or withdrawal is kept in `storage` (default
   pending reduction is sent once more through the optional
   `sendBeaconLike(endpoint, body)` hook (the host's `fetch(…, {keepalive:
 true})` with its auth); its errors are ignored.
-- One press at a time: a second one while `pending` is `busy`.
+- One press at a time: a second one while `pending` is `busy`, except a
+  reduction that covers more (every call, after a "no" to one call), which
+  replaces the one being retried.
+- A refused ask: `request_open` and `request_limit` have their own words;
+  `not_allowed` says the viewer cannot ask now (`askNotAllowed`, no "try
+  again": it would not help); anything else "Your request was not sent.
+  Please try again." (a new press is a new request id).
 
 **What the host injects:** `read`, `ask` and `answer` (its transport for
 the three endpoints, with the location `{product, spaceID, meetingID}`;

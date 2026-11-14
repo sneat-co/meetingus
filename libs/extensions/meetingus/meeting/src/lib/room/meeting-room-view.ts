@@ -33,6 +33,12 @@ export interface IMeetingRecording {
    * '' says nothing.
    */
   readonly spoken?: string;
+  /**
+   * The pill's word for this state, instead of the room labels' one: the
+   * consent set's, so the pill speaks the consent's language (e.g. "Recording
+   * may be on" while `unknown`, from `meetingConsentRecording`).
+   */
+  readonly label?: string;
 }
 
 /**
@@ -96,6 +102,7 @@ export interface IMeetingRoomLabels {
   recordingStarting: string;
   recordingOn: string;
   recordingStopping: string;
+  /** Not known whether capture is on: it may be (red pill), never "stopping". */
   recordingUnknown: string;
   cameraBlocked: string;
   microphoneBlocked: string;
@@ -355,7 +362,7 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   recordingStarting: 'Recording is starting…',
   recordingOn: 'Recording',
   recordingStopping: 'Recording is stopping…',
-  recordingUnknown: 'Recording status unknown',
+  recordingUnknown: 'Recording may be on',
   cameraBlocked: 'Camera blocked. Allow it in your browser settings.',
   microphoneBlocked: 'Microphone blocked. Allow it in your browser settings.',
   noCamera: 'No camera found. You can join with audio only.',
@@ -871,6 +878,7 @@ export function meetingRecordingText(
   recording: IMeetingRecording | undefined,
   l: IMeetingRoomLabels,
 ): string {
+  if (recording?.label && recording.state !== 'off') return recording.label;
   switch (recording?.state) {
     case 'asking':
       return l.recordingAsking;

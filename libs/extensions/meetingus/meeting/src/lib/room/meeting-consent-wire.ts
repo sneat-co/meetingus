@@ -1,8 +1,11 @@
 import { MeetingConsentKind } from './meeting-consent';
 
 /**
- * The recording-consent endpoints' wire format, mirrored field for field in
- * ONE file. The server is the reference: sneat-work `meetingus`
+ * The recording-consent endpoints' wire format, mirrored in ONE file. NOT
+ * an exact mirror of the server today: it follows the goldens copied at
+ * sneat-work `dd5f065`; the server has moved on since (`mineHeld`,
+ * `textDigest` and more goldens), and the re-sync waits until the consent
+ * storage is settled. The server is the reference: sneat-work `meetingus`
  * (`roomconsent4meetingus`, endpoints in `api4meetingus/room_consent.go`).
  * Names are the server's JSON names exactly. Instants are RFC 3339 UTC
  * strings with microseconds (`2027-01-15T09:00:00.000000Z`).
@@ -50,9 +53,9 @@ export interface IMeetingConsentWireDisclosure {
   readonly kind: MeetingConsentKind;
   readonly facts: MeetingConsentWireFacts;
   /**
-   * PENDING SERVER FIELD (not in the goldens yet): the product's digest of
-   * the wording text in this locale, when the hash covers one. The client
-   * uses it to reproduce the hash.
+   * The product's digest of the wording text in this locale, when the hash
+   * covers one. The client uses it to reproduce the hash. The server sends
+   * it (sneat-work `47086ce`); the goldens copied here predate it.
    */
   readonly textDigest?: string;
 }
@@ -140,6 +143,13 @@ export interface IMeetingConsentView {
   readonly canControlRecording: boolean;
   /** Send it back with the next read: `{notModified: true}` while it holds. */
   readonly etag?: string;
+  /**
+   * The viewer's "no" or withdrawal is held (shown in force, not yet
+   * stored); the server expects the UI to ask them to confirm it. Typed
+   * only: no UI asks yet (deferred; `mine` already shows the refusal). Not
+   * in the goldens copied here.
+   */
+  readonly mineHeld?: boolean;
 }
 
 /** `room_consent` when the read carried the current `etag`. */
