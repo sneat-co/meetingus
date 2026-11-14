@@ -516,6 +516,9 @@ async function viewerShot(viewerPage, name) {
   }
 }
 
+// Cleanup must go on even when one step fails; keep a note of why.
+const ignore = (what) => (e) => log(`cleanup: ${what} failed`, e?.message);
+
 async function fullRun() {
   await preflight();
   // The repo has @playwright/test (it re-exports chromium); a bare
@@ -770,11 +773,12 @@ async function fullRun() {
     );
     costEstimate();
     for (const p of people) {
-      await p.page.evaluate(() => window.call.leave()).catch(() => {});
-      await drainEvents(p).catch(() => {});
-      await p.browser.close().catch(() => {});
+      await p.page.evaluate(() => window.call.leave()).catch(ignore('leave'));
+      await drainEvents(p).catch(ignore('drain events'));
+      await p.browser.close().catch(ignore('browser close'));
     }
-    if (viewerBrowser) await viewerBrowser.close().catch(() => {});
+    if (viewerBrowser)
+      await viewerBrowser.close().catch(ignore('viewer close'));
     if (room) await deleteRoom(room.name);
   }
 }
