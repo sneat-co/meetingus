@@ -324,7 +324,7 @@ the person's own tile (`labels.you`): an adapter that draws names never makes
 initials of it, nor of the English "You" a host may still hard-code (`isSelfLabel`), so a
 host whose only name for you is "You" gives your tile no initials, not a
 "Y". Your tile's caption still says it is you: "Sam Hughes (You)", or just
-"You". Initials follow one rule everywhere, `initialsOf` (exported): the
+"You". Initials follow one rule everywhere, `initialsOf` (exported, with `ownInitials` and `isSelfLabel`, for the `@sneat/ext-meeting/daily` entry, which draws its own tiles and imports them from this package): the
 first character of the first and the last word ("Mary Ann Smith" → "MS"),
 whole characters only (an emoji, a flag, a letter with its accents, a
 character outside the Basic Multilingual Plane), so the people strip and an
@@ -672,6 +672,13 @@ plays the steps for you. `e2e/room-phone.e2e.ts` checks the call with
 `fillScreen` in portrait, in landscape and with the page shortened (an Android
 keyboard that resizes the page), and a narrow room without it.
 `e2e/own-tile.e2e.ts` checks your own tile.
+
+Manual real-device check (iPhone, Safari): open the harness with `fillScreen`,
+join, then focus a text field (for example the chat or agenda input) so the
+on-screen keyboard opens. iOS keeps the layout viewport at full height and
+the keyboard overlays it, so the "keyboard open" e2e (a shortened window)
+covers Android only. Confirm Mute, Stop video and Exit stay reachable above
+the keyboard and the page can scroll to them. Repeat in landscape.
 Beside the video it checks that each choice, the reassurance and the link
 are inside the viewport and unclipped, exactly one hint while the text
 scrolls (none otherwise) with three lines above it, side-by-side answers of

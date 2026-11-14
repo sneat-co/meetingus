@@ -11,7 +11,7 @@ export function initialsOf(name: string): string {
   if (!words.length) return '?';
   const first = firstCharacter(words[0]);
   const last = words.length > 1 ? firstCharacter(words[words.length - 1]) : '';
-  return (first + last).toUpperCase();
+  return (first + last).toUpperCase() || '?';
 }
 
 /**
@@ -46,7 +46,9 @@ type Segmenter = new (
 
 let graphemes: InstanceType<Segmenter> | null | undefined;
 
-function firstCharacter(word: string): string {
+function firstCharacter(text: string): string {
+  // A combining mark with nothing to combine with is not an initial.
+  const word = text.replace(/^\p{M}+/u, '');
   if (graphemes === undefined) {
     const S = (Intl as unknown as { Segmenter?: Segmenter }).Segmenter;
     graphemes = S ? new S(undefined, { granularity: 'grapheme' }) : null;
