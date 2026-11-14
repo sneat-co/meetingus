@@ -33,6 +33,12 @@ export interface IMeetingRecording {
    * '' says nothing.
    */
   readonly spoken?: string;
+  /**
+   * The pill's word for this state, instead of the room labels' one: the
+   * consent set's, so the pill speaks the consent's language (e.g. "Recording
+   * may be on" while `unknown`, from `meetingConsentRecording`).
+   */
+  readonly label?: string;
 }
 
 /**
@@ -96,6 +102,7 @@ export interface IMeetingRoomLabels {
   recordingStarting: string;
   recordingOn: string;
   recordingStopping: string;
+  /** Not known whether capture is on: it may be (red pill), never "stopping". */
   recordingUnknown: string;
   cameraBlocked: string;
   microphoneBlocked: string;
@@ -152,6 +159,38 @@ export interface IMeetingRoomLabels {
    * once the network is back (`reconnecting` is said when it is online).
    */
   offlineReconnecting?: string;
+  /*
+   * A meeting that requires video (`videoRequired`). The joining notice of a
+   * group call, before entry or after a call ended:
+   */
+  /** "This group meets with cameras on." */
+  videoRequiredLine?: string;
+  /** The camera check found the camera blocked. */
+  videoRequiredBlocked?: string;
+  /** The camera check found no camera. */
+  videoRequiredNoCamera?: string;
+  /** The camera check gave up waiting for the camera. */
+  videoRequiredNotStarted?: string;
+  /** The entry will start with the camera off. */
+  videoRequiredCameraOff?: string;
+  /** The button that enters without a working camera (and so cut off). */
+  joinAnyway?: string;
+  /** Beside Join anyway (or Rejoin / Try again): what joining cut off means. */
+  joinAnywayNote?: string;
+  /** Over the stage of a cut-off device in a group call. */
+  cutOffMessage?: string;
+  /** The one way back from a cut-off (also the one-to-one notice's button). */
+  turnCameraOn?: string;
+  /** Turn camera on, busy, while the camera starts. */
+  startingCamera?: string;
+  /** Turn camera on failed: refused, or no picture within 10 s. */
+  cameraStartFailed?: string;
+  /** Right after a cut-off ended. */
+  backInCall?: string;
+  /** One-to-one call, own camera off: "Your camera is off — {name} can't see you." */
+  oneToOneCameraOff?: (name: string) => string;
+  /** The `name` of `oneToOneCameraOff` when the other person's is unknown. */
+  otherPerson?: string;
   /*
    * Short words for the control row on phones (a room under 600 px wide),
    * where four buttons share the width: at most
@@ -323,7 +362,7 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   recordingStarting: 'Recording is starting…',
   recordingOn: 'Recording',
   recordingStopping: 'Recording is stopping…',
-  recordingUnknown: 'Recording status unknown',
+  recordingUnknown: 'Recording may be on',
   cameraBlocked: 'Camera blocked. Allow it in your browser settings.',
   microphoneBlocked: 'Microphone blocked. Allow it in your browser settings.',
   noCamera: 'No camera found. You can join with audio only.',
@@ -354,6 +393,23 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   rejoinHere: 'Rejoin here',
   rejoinHereNote: 'Your other connection stays connected.',
   offlineReconnecting: "You're offline. Reconnecting…",
+  videoRequiredLine: 'This group meets with cameras on.',
+  videoRequiredBlocked:
+    "Your camera is blocked. Allow it in your browser's site settings, then check again.",
+  videoRequiredNoCamera: 'No camera was found.',
+  videoRequiredNotStarted: 'The camera did not start.',
+  videoRequiredCameraOff: "You'll join with your camera off.",
+  joinAnyway: 'Join anyway',
+  joinAnywayNote:
+    "You won't see, hear or talk to the group until your camera is on. Your microphone stays off until you unmute.",
+  cutOffMessage:
+    "Your camera is off, so you can't see, hear or talk to the group. Turn it on to come back.",
+  turnCameraOn: 'Turn camera on',
+  startingCamera: 'Starting your camera…',
+  cameraStartFailed: "We couldn't start your camera",
+  backInCall: "You're in. Your microphone is off — unmute when you're ready.",
+  oneToOneCameraOff: (name) => `Your camera is off — ${name} can't see you.`,
+  otherPerson: 'the other person',
 };
 
 /**
@@ -822,6 +878,7 @@ export function meetingRecordingText(
   recording: IMeetingRecording | undefined,
   l: IMeetingRoomLabels,
 ): string {
+  if (recording?.label && recording.state !== 'off') return recording.label;
   switch (recording?.state) {
     case 'asking':
       return l.recordingAsking;

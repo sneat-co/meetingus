@@ -91,6 +91,12 @@ export class MeetingRoomControlsComponent {
     speakers: [],
   });
   readonly ownControls = input(false);
+  /**
+   * A cut-off device of a video-required call: no Mute and no Stop video
+   * (Turn camera on, over the stage, is the way back), and Settings always,
+   * to pick a working camera.
+   */
+  readonly cutOff = input(false);
   readonly exiting = input(false);
   readonly micToggle = output<void>();
   readonly cameraToggle = output<void>();
@@ -148,7 +154,7 @@ export class MeetingRoomControlsComponent {
             : `${short}, ${full}`,
     });
     const list = [];
-    if (!this.ownControls()) {
+    if (!this.ownControls() && !this.cutOff()) {
       list.push(
         mic
           ? button(
@@ -188,7 +194,7 @@ export class MeetingRoomControlsComponent {
             ),
       );
     }
-    if (this.hasDeviceChoice()) {
+    if (this.hasDeviceChoice() || this.cutOff()) {
       list.push(
         button(
           'settings',

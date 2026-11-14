@@ -867,6 +867,142 @@ describe('DailyRoomAdapter', () => {
       expect(logs()).toContain('camera-error');
     });
 
+    it('video required: cameraSending follows the local track being playable; a camera turned on mid-call that is blocked says why (cameraProblem), cleared by the next setCameraOn(true)', async () => {
+      const a = make();
+      await joined(a);
+      expect(a.cameraSending()).toBe(true);
+      a.setCameraOn(false);
+      expect(a.cameraSending()).toBe(false);
+      await flush();
+      expect(a.cameraSending()).toBe(false);
+      daily.camera = 'denied';
+      a.setCameraOn(true);
+      await flush();
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+      expect(a.cameraSending()).toBe(false);
+      daily.camera = 'ok';
+      a.setCameraOn(true);
+      expect(a.cameraProblem()).toBeUndefined();
+      await flush();
+      expect(a.cameraSending()).toBe(true);
+    });
+
+    it('video required (M2): while Daily re-acquires a camera that was blocked, a stale "blocked" snapshot neither reports a problem nor turns the camera off; only a camera-error refuses', async () => {
+      daily.waiting = [{ session_id: 'r1', user_id: 'r1', user_name: 'R' }];
+      const a = make();
+      await joined(a);
+      daily.call.loseCamera('byPermissions');
+      await flush();
+      expect(a.cameraOn()).toBe(false);
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+      // The permission came back; the press; Daily is still acquiring.
+      daily.holdCameraAcquire = true;
+      a.setCameraOn(true, { awaitOutcome: true });
+      expect(a.cameraProblem()).toBeUndefined();
+      // Others talk: every refresh reads the old snapshot (still blocked).
+      daily.call.speak('r1');
+      await flush();
+      daily.call.speak('local');
+      await flush();
+      expect(a.cameraProblem()).toBeUndefined();
+      expect(a.cameraOn()).toBe(true);
+      expect(a.cameraSending()).toBe(false);
+      // The definitive outcome: the camera is sending.
+      daily.call.finishCameraAcquire();
+      await flush();
+      expect(a.cameraOn()).toBe(true);
+      expect(a.cameraSending()).toBe(true);
+      expect(a.cameraProblem()).toBeUndefined();
+      // A real refusal still arrives as a camera-error.
+      daily.call.loseCamera('byPermissions');
+      await flush();
+      daily.camera = 'denied';
+      a.setCameraOn(true, { awaitOutcome: true });
+      await flush();
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+      expect(a.cameraOn()).toBe(false);
+    });
+
+    it('video required (M2): an ordinary setCameraOn(true), without awaitOutcome, reads the snapshot as before (rooms with the option off are unchanged)', async () => {
+      daily.waiting = [{ session_id: 'r1', user_id: 'r1', user_name: 'R' }];
+      const a = make();
+      await joined(a);
+      daily.call.loseCamera('byPermissions');
+      await flush();
+      daily.holdCameraAcquire = true;
+      a.setCameraOn(true);
+      daily.call.speak('r1');
+      await flush();
+      expect(a.cameraOn()).toBe(false);
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+    });
+
+    it('video required (M2): the wait for the camera has its own limit (cameraSettleMs): past it, the snapshot is believed again', async () => {
+      daily.waiting = [{ session_id: 'r1', user_id: 'r1', user_name: 'R' }];
+      const a = make({ cameraSettleMs: 40 });
+      await joined(a);
+      daily.call.loseCamera('byPermissions');
+      await flush();
+      daily.holdCameraAcquire = true;
+      a.setCameraOn(true, { awaitOutcome: true });
+      daily.call.speak('r1');
+      await flush();
+      expect(a.cameraOn()).toBe(true);
+      expect(a.cameraProblem()).toBeUndefined();
+      // Daily never answers: past the limit the old state stands.
+      await new Promise((r) => setTimeout(r, 60));
+      await flush();
+      expect(a.cameraOn()).toBe(false);
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+    });
+
+    it('video required: setReceiving(false) unsubscribes from every remote track (and new ones), true subscribes again', async () => {
+      daily.waiting = [
+        { session_id: 'r1', user_id: 'r1', user_name: 'Remote one' },
+      ];
+      const a = make();
+      await joined(a);
+      a.setReceiving(false);
+      await flush();
+      expect(daily.call.subscribed).toBe(false);
+      expect(daily.call.autoSubscribe).toBe(false);
+      a.setReceiving(true);
+      await flush();
+      expect(daily.call.subscribed).toBe(true);
+      expect(daily.call.autoSubscribe).toBe(true);
+      // Set before the call: applied when it starts.
+      a.setReceiving(false);
+      await a.leave();
+      await joined(a);
+      expect(daily.call.subscribed).toBe(false);
+      expect(daily.call.autoSubscribe).toBe(false);
+    });
+
+    it('video required: setReceiving(false) plays and draws nothing of anyone else, the call connected; true brings them back; kept across calls', async () => {
+      daily.waiting = [
+        { session_id: 'r1', user_id: 'r1', user_name: 'Remote one' },
+      ];
+      const a = make();
+      await joined(a);
+      const theirs = () =>
+        container.querySelectorAll<HTMLElement>('.sneat-daily-tile')[1];
+      expect(playing(theirs().querySelector('audio'))).toBeTruthy();
+      a.setReceiving(false);
+      await flush();
+      expect(a.connection().status).toBe('joined');
+      expect(playing(theirs().querySelector('audio'))).toBeFalsy();
+      expect(playing(theirs().querySelector('video'))).toBeFalsy();
+      a.setReceiving(true);
+      await flush();
+      expect(playing(theirs().querySelector('audio'))).toBe(
+        daily.call.remotes.get('r1')?.tracks['audio'],
+      );
+      a.setReceiving(false);
+      await a.leave();
+      await joined(a);
+      expect(playing(theirs().querySelector('audio'))).toBeFalsy();
+    });
+
     it("tells a displaced device apart by Daily's message, released", async () => {
       const a = make();
       await joined(a);

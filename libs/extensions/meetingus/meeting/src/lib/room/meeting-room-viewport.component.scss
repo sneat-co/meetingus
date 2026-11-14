@@ -9,6 +9,20 @@
       100vh - var(--smr-viewport-offset, var(--smr-auto-offset, 0px))
     );
   }
+  /* The compact stage the consent prompt leaves (meeting-room.component):
+     40vh, the large viewport. */
+  :host([data-view='call']) ::ng-deep .main:has(> .consent > [data-flow]) {
+    --smr-stage-h: min(var(--smr-fit), 40vh);
+  }
+  @container sneat-meeting-room (max-width: 600px) {
+    :host([data-view='call'])
+      ::ng-deep
+      .main:has(
+        > .consent > :is([data-shows='prompt'], [data-shows='problem'])
+      ) {
+      --smr-stage-h: min(var(--smr-fit), 40vh);
+    }
+  }
 }
 
 /* fillScreen, on phones (the room under 600 px wide) and on any short
