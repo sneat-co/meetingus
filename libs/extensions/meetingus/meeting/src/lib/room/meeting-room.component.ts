@@ -41,6 +41,7 @@ import {
   meetingPeople,
   meetingRecordingText,
   meetingStatus,
+  MEETING_ROOM_LABELS_EN,
   minutesUntilOpen,
   resolveMeetingLabels,
 } from './meeting-room-view';
@@ -90,6 +91,17 @@ export const MEETING_EXPLAIN_ENDING_TIMEOUT_MS = 4000;
  * Rejoin.
  */
 export const MEETING_REJOIN_WITHIN_MS = 180000;
+
+/**
+ * How long a join the person pressed for (Start, Join, Try again, Rejoin)
+ * may stay "Joining…" (`joinTimeoutMs`): 45 s. A join on a quiet host takes
+ * 1–3 s and a slow network a few more; past this the media layer is not
+ * going to finish, so the room lets go of the half-open join and says so,
+ * with Try again.
+ */
+export const MEETING_JOIN_TIMEOUT_MS = 45000;
+/** How long "Joining…" shows before it adds that this takes longer than usual. */
+export const MEETING_JOIN_SLOW_MS = 10000;
 
 /** Waits between tries while online, ±20 %: the network is back but the way in is not. */
 const REJOIN_BACKOFF_MS = [2000, 4000, 8000, 15000];
@@ -409,6 +421,15 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
               @if (joiningWho() && !cutOffShown()) {
                 <p class="note" data-testid="joining-who">{{ joiningWho() }}</p>
               }
+              <!-- Always there, unseen until the join is slow: nothing moves. -->
+              <p
+                class="note slow"
+                aria-hidden="true"
+                data-testid="joining-slow"
+                [class.on]="joiningSlow()"
+              >
+                {{ slowWords() }}
+              </p>
             </div>
           } @else if (rejoining()) {
             <!-- The network took the call: the room brings it back. -->
@@ -459,6 +480,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
           <span>{{ previewProblem() }}</span>
           <span>{{ previewPending() ? text().waitingForCamera : '' }}</span>
           <span>{{ requiredSpoken() }}</span>
+          <span>{{ joiningSlow() ? slowWords() : '' }}</span>
         </div>
         <!-- The call clock: stays in view on a cut-off device. -->
         <ng-content select="[roomClock]" />
@@ -693,6 +715,18 @@ export class MeetingRoomComponent {
    */
   readonly rejoinWithinMs = input(MEETING_REJOIN_WITHIN_MS);
   /**
+   * How long a join the person pressed for may stay "Joining…" when the
+   * adapter's `join()` does not finish. After `MEETING_JOIN_SLOW_MS` it says
+   * "Still connecting… This is taking longer than usual." (`joiningSlow`);
+   * at the limit it leaves the half-open join (`leave()`; an adapter this
+   * room made that will not leave is destroyed and made again) and shows
+   * the `timeout` ending with Try again, telling `failed` (`timeout`). The
+   * room's own tries at bringing a lost call back are bounded by
+   * `rejoinWithinMs` instead. 0: no limit. Default `MEETING_JOIN_TIMEOUT_MS`
+   * (45 s).
+   */
+  readonly joinTimeoutMs = input(MEETING_JOIN_TIMEOUT_MS);
+  /**
    * The meeting requires video (default `false`: the room as before). In a
    * group call a device whose camera is off, blocked, lost or not sending
    * for more than `MEETING_CAMERA_ALLOWANCE_MS` is cut off: its microphone
@@ -778,6 +812,11 @@ export class MeetingRoomComponent {
   private readonly rejoinRunning = signal(false);
   /** No more coming back by itself, until the person enters again. */
   private readonly rejoinStopped = signal(false);
+  /** The join has taken longer than `MEETING_JOIN_SLOW_MS`. */
+  private readonly joinSlow = signal(false);
+  /** The join hit `joinTimeoutMs` and was let go: its ending shows. */
+  private readonly joinTimedOut = signal(false);
+  private joinTimers: ReturnType<typeof setTimeout>[] = [];
   /** The room gave up bringing the call back: Try again says Rejoin. */
   private readonly lostCall = signal(false);
   /** Microphone and camera as the person had them in the call. */
@@ -870,8 +909,11 @@ export class MeetingRoomComponent {
     const failure = this.entryError();
     // At the rejoin limit a cut-off try may still be leaving its join: the
     // offline ending shows at once, not "Joining…" until the leave settles.
+    // So does a join let go at `joinTimeoutMs`.
     const cutOff =
-      this.lostCall() && a.status === 'joining' && !this.requesting();
+      (this.lostCall() || this.joinTimedOut()) &&
+      a.status === 'joining' &&
+      !this.requesting();
     if (
       failure &&
       (NOT_IN_CALL.includes(a.status) || cutOff) &&
@@ -1037,6 +1079,23 @@ export class MeetingRoomComponent {
     }
     return list;
   });
+  /**
+   * Under "Joining…" once the join is slow. A set in another language
+   * without its own words says nothing more: never English inside it.
+   */
+  protected readonly slowWords = computed(() => {
+    const l = this.labels();
+    if (l.joiningSlow) return l.joiningSlow;
+    return l.lang.startsWith('en')
+      ? (MEETING_ROOM_LABELS_EN.joiningSlow ?? '')
+      : '';
+  });
+  protected readonly joiningSlow = computed(
+    () =>
+      this.joinSlow() &&
+      this.connection().status === 'joining' &&
+      !!this.slowWords(),
+  );
   /** What is said aloud: the status, unless the focused notice says it already. */
   protected readonly announcement = computed(() => {
     // A cut-off device is told nothing about the others.
@@ -1276,6 +1335,7 @@ export class MeetingRoomComponent {
       this.explainAbort?.abort();
       clearTimeout(this.cameraStartTimer);
       clearTimeout(this.backInCallTimer);
+      this.clearJoinLimit();
       this.heldEntry = undefined;
       this.stopPreview();
       // A join in flight finishes first; `enter()` then tears down.
@@ -1518,7 +1578,10 @@ export class MeetingRoomComponent {
         before !== 'reconnecting'
       ) {
         this.hasJoined = true;
-        untracked(() => this.callJoined.set(true));
+        untracked(() => {
+          this.clearJoinLimit();
+          this.callJoined.set(true);
+        });
         this.entered.emit();
       }
       if (changed && c.status === 'failed') {
@@ -1785,6 +1848,59 @@ export class MeetingRoomComponent {
     this.maskExpiry.set(false);
   }
 
+  /**
+   * Bounds a join the person pressed for (`joinTimeoutMs`): the slow hint
+   * after `MEETING_JOIN_SLOW_MS`, then, if it is still joining, lets go.
+   */
+  private armJoinLimit(adapter: MeetingMediaAdapter, mine: () => boolean) {
+    this.clearJoinLimit();
+    const joining = () =>
+      mine() &&
+      !this.destroyed &&
+      (this.joinStarted || adapter.connection().status === 'joining');
+    this.joinTimers.push(
+      setTimeout(() => {
+        if (joining()) this.joinSlow.set(true);
+      }, MEETING_JOIN_SLOW_MS),
+    );
+    const limit = this.joinTimeoutMs();
+    if (limit > 0) {
+      this.joinTimers.push(
+        setTimeout(() => {
+          if (joining()) this.abandonJoin(adapter);
+        }, limit),
+      );
+    }
+  }
+
+  private clearJoinLimit(): void {
+    this.joinTimers.forEach(clearTimeout);
+    this.joinTimers = [];
+    this.joinSlow.set(false);
+  }
+
+  /**
+   * The join hit its limit: its late result no longer touches the room, the
+   * adapter is left (the next join waits for that; a room-made adapter that
+   * will not leave is replaced), and the `timeout` ending shows at once.
+   */
+  private abandonJoin(adapter: MeetingMediaAdapter): void {
+    this.clearJoinLimit();
+    this.cutOffTry(false);
+    this.joinTimedOut.set(true);
+    this.entryError.set({ reason: 'timeout', retryable: true });
+    this.rejoinLeave = adapter.leave().catch(() => {
+      if (
+        this.ownsAdapter &&
+        !this.destroyed &&
+        this.adapterRef() === adapter
+      ) {
+        adapter.destroy();
+        this.adapterRef.set(this.factory?.());
+      }
+    });
+  }
+
   /** Stops bringing the call back (Exit). */
   private stopRejoin(): void {
     this.rejoinStopped.set(true);
@@ -2031,6 +2147,8 @@ export class MeetingRoomComponent {
     this.withoutCamera.set(audioOnly);
     this.requesting.set(true);
     this.entryError.set(undefined);
+    this.clearJoinLimit();
+    this.joinTimedOut.set(false);
     this.localEnd.set(false);
     this.joinCancelled.set(false);
     this.leaveUnconfirmed.set(false);
@@ -2129,6 +2247,9 @@ export class MeetingRoomComponent {
         // the camera on: the adapter may hand its camera to the call.
         this.stopPreview(cameraOn ? 'join' : undefined);
         this.previewError.set(undefined);
+        // A join the person pressed for is bounded; the room's own tries are
+        // bounded by the rejoin limit.
+        if (!rejoin) this.armJoinLimit(adapter, mine);
         try {
           // The credential goes straight to the adapter, held in no field.
           const issuedAt = toEpochMs(entry.issuedAt);
@@ -2257,6 +2378,7 @@ export class MeetingRoomComponent {
       return;
     }
     // Still joining: the person never got in, so this is a cancel.
+    this.clearJoinLimit();
     const joining = !this.hasJoined;
     this.exiting.set(true);
     this.userExit = !joining;

@@ -256,6 +256,16 @@ no `exited`, and no second `entered` when it gets back in; giving up tells
 `failed` and `exited` (`failed`) once. `[rejoinWithinMs]="0"` keeps the
 old behaviour (the ending at once).
 
+A join the person pressed for (Start, Join, Try again, Rejoin) is bounded
+too: when the adapter's `join()` does not finish, "Joining…" adds "Still
+connecting… This is taking longer than usual." (`joiningSlow`) after 10 s
+(`MEETING_JOIN_SLOW_MS`), in a line reserved from the start so nothing
+moves. After `joinTimeoutMs` (default `MEETING_JOIN_TIMEOUT_MS`, 45 s; 0: no
+limit) the room leaves the half-open join (an adapter it made that will not
+leave is destroyed and made again) and shows the `timeout` ending ("This is
+taking too long.") with Try again and Back to session, telling `failed`
+(`timeout`).
+
 Focus and speech: when the pressed button gives way to the next step, focus
 moves there (the microphone toggle in the call, the notice after a failure,
 the entry button back at the invitation), never away from something the
@@ -275,14 +285,15 @@ Labels: the words added in this version (`checkCamera`, `hidePreview`,
 `poorConnection`, `showEveryone`, `close`, `waitingForCamera`,
 `joinWithoutCamera`, `checkCameraAgain`, `previewTimeout`, the short
 control words, and the endings `callEnded`, `callEndedForYou`,
-`removedFromCall`, `openedElsewhere`, `rejoinHere`, `rejoinHereNote` and
-`offlineReconnecting`) are optional in
+`removedFromCall`, `openedElsewhere`, `rejoinHere`, `rejoinHereNote`,
+`offlineReconnecting` and `joiningSlow`) are optional in
 `IMeetingRoomLabels`; a set without them gets the English words (the short
 control words fall back to the set's own full words, and a non-English set
-without `offlineReconnecting` keeps its own `reconnecting` words), and `withMeetingLabels`
+without `offlineReconnecting` keeps its own `reconnecting` words, and one
+without `joiningSlow` shows no hint), and `withMeetingLabels`
 warns about them in dev mode. German and Russian words for a call coming
 back are shipped as `MEETING_ROOM_RECONNECT_LABELS_DE` and `_RU`
-(`reconnecting` and `offlineReconnecting`):
+(`reconnecting`, `offlineReconnecting` and `joiningSlow`):
 
 ```ts
 labels = { ...myGermanLabels, ...MEETING_ROOM_RECONNECT_LABELS_DE };

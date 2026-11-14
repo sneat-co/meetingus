@@ -159,6 +159,11 @@ export interface IMeetingRoomLabels {
    * once the network is back (`reconnecting` is said when it is online).
    */
   offlineReconnecting?: string;
+  /**
+   * Under "Joining…" when the join takes longer than usual (10 s). A set in
+   * another language without it shows nothing there.
+   */
+  joiningSlow?: string;
   /*
    * A meeting that requires video (`videoRequired`). The joining notice of a
    * group call, before entry or after a call ended:
@@ -247,10 +252,10 @@ export const MEETING_ROOM_SHORT_LABELS_RU: Required<IMeetingRoomShortLabels> = {
   exitShort: 'Выйти',
 };
 
-/** The words of a call that is coming back after the network went away. */
+/** The words of a call that is coming back after the network went away, or is slow to join. */
 export type IMeetingRoomReconnectLabels = Pick<
   IMeetingRoomLabels,
-  'reconnecting' | 'offlineReconnecting'
+  'reconnecting' | 'offlineReconnecting' | 'joiningSlow'
 >;
 
 /** Recommended German words for a call coming back (`du`, as the entry words). */
@@ -258,6 +263,7 @@ export const MEETING_ROOM_RECONNECT_LABELS_DE: Required<IMeetingRoomReconnectLab
   {
     reconnecting: 'Verbindung unterbrochen. Wird wiederhergestellt…',
     offlineReconnecting: 'Du bist offline. Verbindung wird wiederhergestellt…',
+    joiningSlow: 'Verbindung wird noch aufgebaut… Das dauert länger als sonst.',
   };
 
 /** Recommended Russian words for a call coming back (`вы`, as the entry words). */
@@ -265,6 +271,8 @@ export const MEETING_ROOM_RECONNECT_LABELS_RU: Required<IMeetingRoomReconnectLab
   {
     reconnecting: 'Связь прервалась. Переподключаемся…',
     offlineReconnecting: 'Вы не в сети. Переподключаемся…',
+    joiningSlow:
+      'Всё ещё подключаемся… Это занимает больше времени, чем обычно.',
   };
 
 /** Each short control word and the full word it falls back to. */
@@ -393,6 +401,7 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   rejoinHere: 'Rejoin here',
   rejoinHereNote: 'Your other connection stays connected.',
   offlineReconnecting: "You're offline. Reconnecting…",
+  joiningSlow: 'Still connecting… This is taking longer than usual.',
   videoRequiredLine: 'This group meets with cameras on.',
   videoRequiredBlocked:
     "Your camera is blocked. Allow it in your browser's site settings, then check again.",
