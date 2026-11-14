@@ -825,15 +825,20 @@ describe('MeetingConsentClient', () => {
     class MemoryStorage implements IMeetingConsentStorage {
       readonly items = new Map<string, string>();
       sets = 0;
+      /** Like a full quota: `set` silently keeps nothing. */
+      refuse = false;
       get(k: string) {
         return this.items.get(k) ?? null;
       }
       set(k: string, v: string) {
         this.sets++;
-        this.items.set(k, v);
+        if (!this.refuse) this.items.set(k, v);
       }
       remove(k: string) {
         this.items.delete(k);
+      }
+      keys() {
+        return [...this.items.keys()];
       }
     }
     class FakePageHide implements IMeetingConsentPageHide {
@@ -859,9 +864,32 @@ describe('MeetingConsentClient', () => {
         sendBeaconLike: (endpoint, b) => beacons.push([endpoint, b]),
         ...over,
       });
+    /** This location's kept entry (one per operation: the first). */
     const kept = () => {
-      const raw = storage.items.get(STORE_KEY);
+      const k = [...storage.items.keys()].find(
+        (x) => x === STORE_KEY || x.startsWith(`${STORE_KEY}#`),
+      );
+      const raw = k && storage.items.get(k);
       return raw ? JSON.parse(raw) : undefined;
+    };
+    /** Every kept entry on the device, oldest first. */
+    const entries = () =>
+      [...storage.items.entries()]
+        .filter(([k]) => k.startsWith('sneat.meeting.consent.pending:'))
+        .map(([key, v]) => ({ key, ...JSON.parse(v) }))
+        .sort((a, b) => a.createdAt - b.createdAt);
+    const yesView = (): IMeetingConsentView => ({
+      ...view('fresh'),
+      mine: 'yes_series',
+    });
+    const pressOn = (
+      c: MeetingConsentClient,
+      id: Parameters<typeof consentChoiceResult>[1],
+    ) => {
+      const r = c.state()?.request;
+      if (!r) throw new Error('no request shown');
+      const res = consentChoiceResult(r, id);
+      return 'answered' in res ? res.answered : res.withdrawn;
     };
     const noBody = (): IMeetingConsentAnswerRequest => ({
       requestId: 'd8ee1041613510e578e9747194731be2',
@@ -908,8 +936,15 @@ describe('MeetingConsentClient', () => {
         endpoint: 'room_consent_answer',
         body: answers[0].req,
         createdAt: T0,
+        at: KEY,
       });
-      expect(Object.keys(kept())).toEqual(['endpoint', 'body', 'createdAt']);
+      expect(Object.keys(kept()).sort()).toEqual([
+        'at',
+        'body',
+        'createdAt',
+        'endpoint',
+      ]);
+      expect(kept().at).toEqual(KEY);
       answers[0].answer.reject(notPersisted(false));
       await flush();
       expect(kept()?.body).toEqual(answers[0].req);
@@ -1120,7 +1155,8 @@ describe('MeetingConsentClient', () => {
       const done = client.answer(press('no'));
       answers[0].answer.reject(notPersisted(true));
       await flush();
-      expect(client.notice()).toBe('retrying');
+      // Not the kept notice: closing the page would lose it.
+      expect(client.notice()).toBe('retrying_unkept');
       await vi.advanceTimersByTimeAsync(2000);
       answers[1].answer.resolve({
         outcome: 'recorded',
@@ -1188,6 +1224,330 @@ describe('MeetingConsentClient', () => {
       client.start();
       expect(() => hide.fire()).not.toThrow();
       expect(client.notice()).toBe('retrying');
+    });
+
+    // Review findings on #3584 (two tabs, storage failures, a series
+    // withdrawal kept under another call, terminal statuses, hidden tabs).
+
+    it('F1 two tabs: a tab that finishes removes only its own entry, never the other tab’s newer withdrawal', async () => {
+      // Tab A: a "no" to every call, not stored yet.
+      await startWith(view('open'));
+      const a = client.answer(press('no'));
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      expect(entries().map((e) => e.body.choice)).toEqual(['no_series']);
+      // Tab B, same browser: withdraws from every call, not stored yet.
+      vi.setSystemTime(T0 + 1000);
+      const tabB = keeping();
+      tabB.start();
+      reads[reads.length - 1].answer.resolve(yesView());
+      await flush();
+      void tabB.answer(pressOn(tabB, 'withdraw-series'));
+      const b = answers.length - 1;
+      expect(answers[b].req.choice).toBe('withdraw_series');
+      answers[b].answer.reject(notPersisted(false));
+      await flush();
+      expect(entries().map((e) => e.body.choice)).toEqual([
+        'no_series',
+        'withdraw_series',
+      ]);
+      // A's retry is stored: A removes its own entry and only that.
+      await vi.advanceTimersByTimeAsync(2000);
+      const aRetry = answers.findIndex(
+        (x, i) => i > b && x.req.choice === 'no_series',
+      );
+      answers[aRetry].answer.resolve({
+        outcome: 'recorded',
+        view: { ...view('open'), mine: 'no_series', basedOnSeq: 1, etag: 'a' },
+      });
+      expect(await a).toBe('recorded');
+      expect(entries().map((e) => e.body.choice)).toEqual(['withdraw_series']);
+      // B closes before its withdrawal is stored: the next client sends it.
+      tabB.destroy();
+      client.destroy();
+      const before = answers.length;
+      client = keeping();
+      client.start();
+      expect(answers.length).toBe(before + 1);
+      expect(answers[before].req).toEqual(answers[b].req);
+      expect(client.notice()).toBe('retrying_withdrawal');
+    });
+
+    it('F1 two tabs: one tab’s answer never overwrites the other’s withdrawal; a reopen sends both, oldest first, each removed once settled', async () => {
+      // Both tabs open.
+      await startWith(yesView());
+      const tabB = keeping();
+      tabB.start();
+      reads[reads.length - 1].answer.resolve(view('open'));
+      await flush();
+      // Tab A withdraws from every call; not stored.
+      void client.answer(press('withdraw-series'));
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      // Tab B: a "no", not stored.
+      vi.setSystemTime(T0 + 1000);
+      void tabB.answer(pressOn(tabB, 'no'));
+      answers[answers.length - 1].answer.reject(notPersisted(false));
+      await flush();
+      expect(entries().map((e) => e.body.choice)).toEqual([
+        'withdraw_series',
+        'no_series',
+      ]);
+      tabB.destroy();
+      client.destroy();
+      // Reopen: the oldest first (the withdrawal), the other kept meanwhile.
+      const before = answers.length;
+      client = keeping();
+      client.start();
+      expect(answers.length).toBe(before + 1);
+      expect(answers[before].req.choice).toBe('withdraw_series');
+      expect(entries().length).toBe(2);
+      answers[before].answer.resolve({
+        outcome: 'recorded',
+        view: { ...view('fresh'), mine: 'withdrawn', basedOnSeq: 2, etag: 'w' },
+      });
+      await flush();
+      // The "no" is in force already (withdrawn): settled without a send.
+      expect(entries()).toEqual([]);
+      expect(answers.length).toBe(before + 1);
+      expect(client.pending()).toBe(false);
+    });
+
+    it('F2 a browser that cannot keep it (throws, full quota, cannot list keys): told to stay on the page, never the kept notice', async () => {
+      const boom = () => {
+        throw new Error('quota');
+      };
+      const cases: IMeetingConsentStorage[] = [
+        { get: boom, set: boom, remove: boom, keys: boom },
+        {
+          get: () => null,
+          set: () => undefined,
+          remove: () => undefined,
+          keys: () => [],
+        },
+        {
+          get: (k) => storage.get(k),
+          set: (k, v) => storage.set(k, v),
+          remove: (k) => storage.remove(k),
+        },
+      ];
+      for (const [i, s] of cases.entries()) {
+        client.destroy();
+        answers.length = 0;
+        reads.length = 0;
+        client = keeping({ storage: s });
+        await startWith(yesView());
+        void client.answer(press('withdraw-series'));
+        answers[0].answer.reject(notPersisted(false));
+        await flush();
+        expect(client.notice(), `case ${i}`).toBe('retrying_withdrawal_unkept');
+      }
+      expect(
+        consentNoticeText(
+          'retrying_withdrawal_unkept',
+          MEETING_CONSENT_LABELS_EN,
+          'off',
+        ),
+      ).toBe(
+        'Not saved yet — retrying. We could not save this on this device: stay on this page until it is sent. Recording stops as soon as this is saved.',
+      );
+      expect(
+        consentNoticeText('retrying_unkept', MEETING_CONSENT_LABELS_EN, 'off'),
+      ).toBe(
+        'Not saved yet — retrying. We could not save this on this device: stay on this page until it is sent. Recording stays off.',
+      );
+      expect(
+        consentNoticeText(
+          'retrying_unkept',
+          MEETING_CONSENT_LABELS_EN,
+          'recording',
+        ),
+      ).toBe(
+        consentNoticeText(
+          'retrying_withdrawal_unkept',
+          MEETING_CONSENT_LABELS_EN,
+        ),
+      );
+    });
+
+    it('F2 storage cleared during the retries: kept again on the next retry; when it cannot be, the notice changes to say so', async () => {
+      await startWith(yesView());
+      void client.answer(press('withdraw-series'));
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      const notices = [client.notice()];
+      expect(entries().length).toBe(1);
+      storage.items.clear();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(answers.length).toBe(2);
+      notices.push(client.notice());
+      expect(entries().map((e) => e.body)).toEqual([answers[0].req]);
+      // Cleared again, and now the browser keeps nothing.
+      storage.items.clear();
+      storage.refuse = true;
+      answers[1].answer.reject(notPersisted(false));
+      await flush();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(answers.length).toBe(3);
+      notices.push(client.notice());
+      // It can keep again: the notice goes back.
+      storage.refuse = false;
+      answers[2].answer.reject(notPersisted(false));
+      await flush();
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(answers.length).toBe(4);
+      notices.push(client.notice());
+      expect(notices).toEqual([
+        'retrying_withdrawal',
+        'retrying_withdrawal',
+        'retrying_withdrawal_unkept',
+        'retrying_withdrawal',
+      ]);
+      expect(entries().length).toBe(1);
+    });
+
+    it('F3 a series withdrawal kept under call M1 is sent to M1 when the same user opens call M2, never through M2', async () => {
+      const M1 = { spaceID: 'space1', meetingID: 'm1', userID: 'u1' };
+      client.destroy();
+      client = keeping({ pendingKey: M1 });
+      await startWith(yesView());
+      void client.answer(press('withdraw-series'));
+      answers[0].answer.reject(notPersisted(false));
+      await flush();
+      client.destroy();
+      const withdrawal = answers[0].req;
+      // Another user's entry on this device is not theirs to send.
+      storage.items.set(
+        'sneat.meeting.consent.pending:space1:m9:u2#x',
+        JSON.stringify({
+          endpoint: 'room_consent_answer',
+          body: withdrawal,
+          createdAt: T0,
+          at: { spaceID: 'space1', meetingID: 'm9', userID: 'u2' },
+        }),
+      );
+      const elsewhere: [unknown, IMeetingConsentAnswerRequest][] = [];
+      const reply = deferred<IMeetingConsentAnswerResponse>();
+      const sent = answers.length;
+      client = keeping({
+        pendingKey: { ...M1, meetingID: 'm2' },
+        answerElsewhere: (at, req) => {
+          elsewhere.push([at, req]);
+          return reply.promise;
+        },
+      });
+      client.start();
+      await flush();
+      expect(elsewhere).toEqual([
+        [{ spaceID: 'space1', meetingID: 'm1' }, withdrawal],
+      ]);
+      expect(answers.length).toBe(sent);
+      reply.resolve({
+        outcome: 'recorded',
+        view: { ...view('fresh'), mine: 'withdrawn', etag: 'w' },
+      });
+      await flush();
+      expect(entries().map((e) => e.at.userID)).toEqual(['u2']);
+      // M1's view is not M2's: nothing of it is adopted.
+      expect(client.view()).toBeUndefined();
+    });
+
+    it('F3 without answerElsewhere, or when it fails, the M1 entry stays for the next open', async () => {
+      storage.items.set(
+        'sneat.meeting.consent.pending:space1:m1:u1#a',
+        JSON.stringify({
+          endpoint: 'room_consent_answer',
+          body: withdrawBody(),
+          createdAt: T0,
+          at: { spaceID: 'space1', meetingID: 'm1', userID: 'u1' },
+        }),
+      );
+      const M2 = { spaceID: 'space1', meetingID: 'm2', userID: 'u1' };
+      client.destroy();
+      client = keeping({ pendingKey: M2 });
+      client.start();
+      await flush();
+      expect(answers.length).toBe(0);
+      expect(entries().length).toBe(1);
+      client.destroy();
+      let tries = 0;
+      client = keeping({
+        pendingKey: M2,
+        answerElsewhere: () => {
+          tries++;
+          return Promise.reject(new Error('offline'));
+        },
+      });
+      client.start();
+      await flush();
+      expect(tries).toBe(1);
+      expect(entries().length).toBe(1);
+      client.destroy();
+      client = keeping({
+        pendingKey: M2,
+        answerElsewhere: () => {
+          tries++;
+          return Promise.resolve({
+            outcome: 'replayed',
+            view: { ...view('fresh'), mine: 'withdrawn' },
+          } as IMeetingConsentAnswerResponse);
+        },
+      });
+      client.start();
+      await flush();
+      expect(tries).toBe(2);
+      expect(entries()).toEqual([]);
+    });
+
+    for (const status of [404, 410]) {
+      it(`F4 a ${status} ends the retries with a truthful notice; the entry stays for one try at the next open`, async () => {
+        await startWith(yesView());
+        const done = client.answer(press('withdraw-series'));
+        answers[0].answer.reject(err(status));
+        expect(await done).toBe('failed');
+        expect(client.notice()).toBe('gone');
+        expect(client.pending()).toBe(false);
+        expect(client.error()?.status).toBe(status);
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(answers.length).toBe(1);
+        expect(entries().length).toBe(1);
+        client.destroy();
+        client = keeping();
+        client.start();
+        expect(answers.length).toBe(2);
+        answers[1].answer.reject(err(status));
+        await flush();
+        expect(client.notice()).toBe('gone');
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(answers.length).toBe(2);
+      });
+    }
+
+    it('F4 the "gone" notice says the answer was not saved, and nothing about recording', () => {
+      expect(consentNoticeText('gone', MEETING_CONSENT_LABELS_EN)).toBe(
+        'Your answer was not saved: this meeting is no longer available.',
+      );
+    });
+
+    it('F4 while the tab is hidden a withdrawal is retried at most once a minute, and at once on return', async () => {
+      await startWith(yesView());
+      void client.answer(press('withdraw-series'));
+      vis.set(true);
+      const fail = () => {
+        for (const x of answers) x.answer.reject(new Error('offline'));
+      };
+      for (let s = 0; s < 600; s++) {
+        fail();
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      expect(answers.length).toBeGreaterThanOrEqual(9);
+      expect(answers.length).toBeLessThanOrEqual(11);
+      fail();
+      await flush();
+      const n = answers.length;
+      vis.set(false);
+      await flush();
+      expect(answers.length).toBe(n + 1);
     });
   });
 
@@ -1436,6 +1796,7 @@ describe('MeetingConsentClient', () => {
           get: (k) => stored.get(k) ?? null,
           set: (k, v) => void stored.set(k, v),
           remove: (k) => void stored.delete(k),
+          keys: () => [...stored.keys()],
         },
       });
       await startWith(yesRecording());

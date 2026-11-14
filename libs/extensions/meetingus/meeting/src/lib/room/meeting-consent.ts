@@ -201,6 +201,16 @@ export interface IMeetingConsentLabels {
    * "Recording stays off", since capture goes on until the server stores it.
    */
   noticeRetryingWithdrawal: string;
+  /**
+   * `noticeRetrying` when this browser could not keep the answer (private
+   * mode, a full quota, storage cleared): closing the page would lose it.
+   * Optional: English when left out.
+   */
+  noticeRetryingUnkept?: string;
+  /** `noticeRetryingWithdrawal` when this browser could not keep it. Optional: English when left out. */
+  noticeRetryingWithdrawalUnkept?: string;
+  /** Not saved, and retrying cannot help: the meeting is not there (404/410, `not_found`). Nothing about recording. Optional: English when left out. */
+  noticeGone?: string;
   /** An answer that could not be saved (no answer from the server, or refused). */
   noticeNotSaved: string;
   /** An answer refused because consent is not available right now, while recording is known to be off: ends "Recording stays off." */
@@ -312,6 +322,11 @@ export const MEETING_CONSENT_LABELS_EN: Required<IMeetingConsentLabels> = {
   noticeRetrying: 'Not saved yet — retrying. Recording stays off.',
   noticeRetryingWithdrawal:
     'Not saved yet — retrying. Recording stops as soon as this is saved.',
+  noticeRetryingUnkept:
+    'Not saved yet — retrying. We could not save this on this device: stay on this page until it is sent. Recording stays off.',
+  noticeRetryingWithdrawalUnkept:
+    'Not saved yet — retrying. We could not save this on this device: stay on this page until it is sent. Recording stops as soon as this is saved.',
+  noticeGone: 'Your answer was not saved: this meeting is no longer available.',
   noticeNotSaved: 'Your answer was not saved. Please try again.',
   noticeUnavailable:
     'Your answer was not saved: recording consent is not available right now. Recording stays off.',
@@ -443,6 +458,12 @@ export const MEETING_CONSENT_LABELS_DE: Required<IMeetingConsentLabels> = {
     'Noch nicht gespeichert – wird erneut versucht. Es wird nicht aufgenommen.',
   noticeRetryingWithdrawal:
     'Noch nicht gespeichert – wird erneut versucht. Die Aufnahme endet, sobald das gespeichert ist.',
+  noticeRetryingUnkept:
+    'Noch nicht gespeichert – wird erneut versucht. Auf diesem Gerät konnten wir das nicht sichern: Bleib auf dieser Seite, bis es gesendet ist. Es wird nicht aufgenommen.',
+  noticeRetryingWithdrawalUnkept:
+    'Noch nicht gespeichert – wird erneut versucht. Auf diesem Gerät konnten wir das nicht sichern: Bleib auf dieser Seite, bis es gesendet ist. Die Aufnahme endet, sobald das gespeichert ist.',
+  noticeGone:
+    'Deine Antwort wurde nicht gespeichert: Dieses Treffen ist nicht mehr verfügbar.',
   noticeNotSaved:
     'Deine Antwort wurde nicht gespeichert. Bitte versuche es noch einmal.',
   noticeUnavailable:
@@ -579,6 +600,11 @@ export const MEETING_CONSENT_LABELS_RU: Required<IMeetingConsentLabels> = {
   noticeRetrying: 'Пока не сохранено — пробуем ещё раз. Запись не ведётся.',
   noticeRetryingWithdrawal:
     'Пока не сохранено — пробуем ещё раз. Запись остановится, как только это сохранится.',
+  noticeRetryingUnkept:
+    'Пока не сохранено — пробуем ещё раз. На этом устройстве сохранить не удалось: не уходите с этой страницы, пока это не отправится. Запись не ведётся.',
+  noticeRetryingWithdrawalUnkept:
+    'Пока не сохранено — пробуем ещё раз. На этом устройстве сохранить не удалось: не уходите с этой страницы, пока это не отправится. Запись остановится, как только это сохранится.',
+  noticeGone: 'Ваш ответ не сохранён: эта встреча больше недоступна.',
   noticeNotSaved: 'Ваш ответ не сохранён. Попробуйте ещё раз.',
   noticeUnavailable:
     'Ваш ответ не сохранён: согласие на запись сейчас недоступно. Запись не ведётся.',
@@ -767,6 +793,9 @@ type MeetingConsentOptionalWord =
   | 'noticeUnavailableCapturing'
   | 'decideLaterNoteCapturing'
   | 'askNotAllowed'
+  | 'noticeRetryingUnkept'
+  | 'noticeRetryingWithdrawalUnkept'
+  | 'noticeGone'
   | 'recordingNeutral'
   | 'unknown'
   | 'recordingMayBeOn';
@@ -1228,6 +1257,12 @@ export type MeetingConsentNotice =
   | 'retrying'
   /** A withdrawal not stored yet: retried until it is; recording stops only once it is saved. */
   | 'retrying_withdrawal'
+  /** `retrying`, but this browser could not keep it: stay on the page until it is sent. */
+  | 'retrying_unkept'
+  /** `retrying_withdrawal`, but this browser could not keep it. */
+  | 'retrying_withdrawal_unkept'
+  /** Not saved, and retrying cannot help: the meeting is not there (404/410, `not_found`). */
+  | 'gone'
   | 'not_saved'
   | 'unavailable'
   | 'too_many'
@@ -1260,6 +1295,14 @@ export function consentNoticeText(
       return knownOff(recording)
         ? l.noticeRetrying
         : l.noticeRetryingWithdrawal;
+    case 'retrying_withdrawal_unkept':
+      return word(l, 'noticeRetryingWithdrawalUnkept');
+    case 'retrying_unkept':
+      return knownOff(recording)
+        ? word(l, 'noticeRetryingUnkept')
+        : word(l, 'noticeRetryingWithdrawalUnkept');
+    case 'gone':
+      return word(l, 'noticeGone');
     case 'unavailable':
       return knownOff(recording)
         ? l.noticeUnavailable

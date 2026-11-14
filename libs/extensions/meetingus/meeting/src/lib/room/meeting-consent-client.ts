@@ -44,12 +44,19 @@ import {
 /**
  * Where a "no" or a withdrawal not stored yet is kept across a reload or
  * the client's end. Each method may throw: the client treats a throw as
- * "nothing stored".
+ * "nothing stored". A write is read back: one that does not stick (private
+ * mode, a full quota) counts as not kept, and the person is told so.
  */
 export interface IMeetingConsentStorage {
   get(key: string): string | null;
   set(key: string, value: string): void;
   remove(key: string): void;
+  /**
+   * Every key stored. Each reduction has its own key (one per tab and
+   * press), so a client finds the kept ones by listing. Without it nothing
+   * can be found after a reload: nothing counts as kept.
+   */
+  keys?(): readonly string[];
 }
 
 /** `localStorage`, every call wrapped in try/catch (private mode, quota, no window). */
@@ -83,6 +90,20 @@ export function localMeetingConsentStorage(): IMeetingConsentStorage {
         // Nothing to do.
       }
     },
+    keys: () => {
+      try {
+        const s = ls();
+        if (!s) return [];
+        const out: string[] = [];
+        for (let i = 0; i < s.length; i++) {
+          const k = s.key(i);
+          if (k !== null) out.push(k);
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    },
   };
 }
 
@@ -99,21 +120,53 @@ export type MeetingConsentPendingEndpoint = 'room_consent_answer';
 
 /**
  * What is kept of a reduction not stored yet: the exact body, its endpoint,
- * when it was made. Never a yes. It never expires: a held "no" or
- * withdrawal is resumed however old it is (`createdAt` is a record, not a
- * deadline), and leaves only once stored, replayed, shown in force, or
- * refused with a notice.
+ * when it was made, and where and by whom. Never a yes. It never expires: a
+ * held "no" or withdrawal is resumed however old it is (`createdAt` is a
+ * record and the order of sending, not a deadline), and leaves only once
+ * stored, replayed, shown in force, or refused with a notice.
  */
 export interface IMeetingConsentPendingReduction {
   readonly endpoint: MeetingConsentPendingEndpoint;
   readonly body: IMeetingConsentAnswerRequest;
   /** Epoch milliseconds. */
   readonly createdAt: number;
+  /** The call it was made in and the user (absent in an entry kept before it was added). */
+  readonly at?: IMeetingConsentPendingKey;
 }
 
-/** The storage key of a pending reduction. */
+/** Where a kept reduction goes when it was made in another call (`answerElsewhere`). */
+export interface IMeetingConsentPendingLocation {
+  readonly spaceID: string;
+  readonly meetingID: string;
+}
+
+const PENDING_PREFIX = 'sneat.meeting.consent.pending:';
+
+/**
+ * The storage key prefix of a location's kept reductions. Each reduction
+ * is kept under `<prefix>#<operation id>`, its own key, so one tab never
+ * overwrites or removes another tab's.
+ */
 export function meetingConsentPendingKey(k: IMeetingConsentPendingKey): string {
-  return `sneat.meeting.consent.pending:${k.spaceID}:${k.meetingID}:${k.userID}`;
+  return `${PENDING_PREFIX}${k.spaceID}:${k.meetingID}:${k.userID}`;
+}
+
+let nextOp = 0;
+
+/** A key no other tab or press uses. */
+function operationId(now: number): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  const r =
+    c?.randomUUID?.() ??
+    `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+  return `${now.toString(36)}-${(++nextOp).toString(36)}-${r}`;
+}
+
+/** A kept reduction as found: its own key and exact stored text. */
+interface IKeptEntry {
+  readonly key: string;
+  readonly value: string;
+  readonly kept: IMeetingConsentPendingReduction;
 }
 
 /** The page going away (`pagehide`), and a way to hear it. */
@@ -149,9 +202,24 @@ const reach = (c: MeetingConsentWireChoice): number =>
 /** A reduction refused with `consent_unavailable`: retried like a failure to reach the server. */
 const UNAVAILABLE = { reason: 'consent_unavailable' } as const;
 
-/** The notice while a reduction retries: a withdrawal always says recording stops once saved. */
-const retryNotice = (b: IMeetingConsentAnswerRequest): MeetingConsentNotice =>
-  b.choice.startsWith('withdraw_') ? 'retrying_withdrawal' : 'retrying';
+/**
+ * The notice while a reduction retries: a withdrawal always says recording
+ * stops once saved; one the browser could not keep says to stay on the page.
+ */
+const retryNotice = (
+  b: IMeetingConsentAnswerRequest,
+  kept = true,
+): MeetingConsentNotice =>
+  b.choice.startsWith('withdraw_')
+    ? kept
+      ? 'retrying_withdrawal'
+      : 'retrying_withdrawal_unkept'
+    : kept
+      ? 'retrying'
+      : 'retrying_unkept';
+
+/** HTTP statuses after which a retry can never be stored: the meeting is not there (any more). */
+const GONE: readonly number[] = [404, 410];
 
 /** The view's `mine` values in which a reduction is already in force. */
 const IN_FORCE: Record<string, readonly MeetingConsentWireMine[]> = {
@@ -218,6 +286,11 @@ export interface IMeetingConsentClientOptions {
   unknownAfterFailures?: number;
   /** The longest wait between retries of a "no" or a withdrawal (default 30 s). */
   maxRetryMs?: number;
+  /**
+   * The shortest wait between retries while the tab is hidden (default 60 s);
+   * the next retry goes at once when it shows again.
+   */
+  hiddenRetryMs?: number;
   /** Reads stop while hidden and resume at once on return. Default: the document's; `null`: always visible. */
   visibility?: IMeetingAgendaVisibility | null;
   /** 0..1 for the jitter of retries (default `Math.random`). */
@@ -242,6 +315,20 @@ export interface IMeetingConsentClientOptions {
   ): void;
   /** `pagehide` (default the window's; `null`: none). */
   pageHide?: IMeetingConsentPageHide | null;
+  /**
+   * `room_consent_answer` for ANOTHER call of the host (`at`): a "no" or a
+   * withdrawal this user made there that is still kept on this device.
+   * `start()` sends each such entry once, to the call it was made in (never
+   * through this call's `answer`), and removes it once that call's server
+   * settles it. Throws like `answer`. Without it such entries wait until
+   * their own call is opened again (see the README: a series withdrawal is
+   * kept under the call it was made in, as the host gives no series id).
+   */
+  answerElsewhere?(
+    at: IMeetingConsentPendingLocation,
+    req: IMeetingConsentAnswerRequest,
+    signal?: AbortSignal,
+  ): Promise<IMeetingConsentAnswerResponse>;
   /** The device clock (default `Date.now`): a kept reduction's `createdAt`. */
   now?: () => number;
 }
@@ -445,8 +532,20 @@ export class MeetingConsentClient {
   private readonly pageHide: IMeetingConsentPageHide | undefined;
   /** The reduction being retried, and what stops its retries once the view shows it in force. */
   private reduction:
-    | { readonly body: IMeetingConsentAnswerRequest; readonly stop: () => void }
+    | {
+        readonly body: IMeetingConsentAnswerRequest;
+        readonly stop: () => void;
+        /** Its kept entry (none: the browser could not keep it). */
+        entry: IKeptEntry | undefined;
+        /** Kept entries it replaced: removed once it is settled. */
+        readonly replaced: readonly IKeptEntry[];
+      }
     | undefined;
+  /** Kept reductions of this call still to resume, oldest first. */
+  private queue: IKeptEntry[] = [];
+  /** Wakes a retry waiting while the tab was hidden. */
+  private wakeRetry: (() => void) | undefined;
+  private elsewhereCtl: AbortController | undefined;
   /** Sent through `sendBeaconLike` since the page last hid. */
   private beaconSent = false;
   private unsubscribeHide: (() => void) | undefined;
@@ -496,8 +595,10 @@ export class MeetingConsentClient {
     this.unsubscribe = this.visibility?.subscribe(() => this.onVisibility());
     this.unsubscribeHide = this.pageHide?.subscribe(() => this.onHide());
     if (!this.hidden()) void this.poll();
-    const kept = this.loadPending();
-    if (kept && !this.pendingSig()) void this.resume(kept.body);
+    const { here, elsewhere } = this.loadPending();
+    this.queue = here;
+    this.next();
+    void this.sendElsewhere(elsewhere);
   }
 
   /** Reads now, unless a read or a press is on the wire. */
@@ -525,14 +626,17 @@ export class MeetingConsentClient {
     if (this.pendingSig()) {
       // Only a reduction that covers more replaces one still retrying
       // (a "no" to this call, then a withdrawal from every call).
+      // A withdrawal also replaces a "no" of the same reach (one resumed
+      // from another tab, say): it takes back a yes the "no" did not.
       const r = this.reduction;
-      if (
-        !r ||
-        !REDUCTIONS.includes(choice) ||
-        reach(choice) <= reach(r.body.choice)
-      ) {
-        return 'busy';
-      }
+      const wider =
+        !!r &&
+        REDUCTIONS.includes(choice) &&
+        (reach(choice) > reach(r.body.choice) ||
+          (reach(choice) === reach(r.body.choice) &&
+            choice.startsWith('withdraw_') &&
+            r.body.choice.startsWith('no_')));
+      if (!wider) return 'busy';
       this.pressCtl?.abort();
     }
     const view = this.viewSig();
@@ -570,6 +674,46 @@ export class MeetingConsentClient {
       return yes ? await this.sendYes(body, ctl) : await this.sendNo(body, ctl);
     } finally {
       this.release(ctl);
+    }
+  }
+
+  /** Resumes the next kept reduction of this call, if nothing else is on its way. */
+  private next(): void {
+    if (this.destroyed || this.pendingSig()) return;
+    const e = this.queue.shift();
+    if (e) void this.resume(e);
+  }
+
+  /**
+   * Kept reductions of this user made in other calls of the host: each sent
+   * once to its own call through `answerElsewhere`, oldest first, and
+   * removed once settled there. A failure leaves it for the next open.
+   */
+  private async sendElsewhere(entries: readonly IKeptEntry[]): Promise<void> {
+    const send = this.o.answerElsewhere;
+    if (!send || !entries.length) return;
+    const ctl = new AbortController();
+    this.elsewhereCtl = ctl;
+    for (const e of entries) {
+      const at = e.kept.at;
+      if (this.destroyed || ctl.signal.aborted || !at) return;
+      try {
+        await send.call(
+          this.o,
+          { spaceID: at.spaceID, meetingID: at.meetingID },
+          e.kept.body,
+          ctl.signal,
+        );
+        // Settled there (stored, replayed or refused): its view is that
+        // call's, not this one's, so nothing of it is adopted.
+        if (!this.destroyed) this.removeEntry(e);
+      } catch (err) {
+        if (this.destroyed || ctl.signal.aborted) return;
+        // A 400 will never be stored; anything else waits for the next open.
+        if (transportError(err).reason === 'invalid_request') {
+          this.removeEntry(e);
+        }
+      }
     }
   }
 
@@ -645,6 +789,7 @@ export class MeetingConsentClient {
     clearTimeout(this.timer);
     this.readCtl?.abort();
     this.pressCtl?.abort();
+    this.elsewhereCtl?.abort();
     this.unsubscribe?.();
     this.unsubscribeHide?.();
     this.pendingSig.set(false);
@@ -652,27 +797,26 @@ export class MeetingConsentClient {
   }
 
   /** Retries a kept reduction as if just pressed (the same body). */
-  private async resume(
-    body: IMeetingConsentAnswerRequest,
-  ): Promise<MeetingConsentClientOutcome> {
+  private async resume(e: IKeptEntry): Promise<MeetingConsentClientOutcome> {
     this.pendingSig.set(true);
-    this.noticeSig.set(retryNotice(body));
+    this.noticeSig.set(retryNotice(e.kept.body));
     const ctl = new AbortController();
     this.pressCtl = ctl;
     try {
-      return await this.sendNo(body, ctl, true);
+      return await this.sendNo(e.kept.body, ctl, e);
     } finally {
       this.release(ctl);
     }
   }
 
-  /** A press is over; a press that replaced it keeps `pending`. */
+  /** A press is over; a press that replaced it keeps `pending`. The next kept one follows. */
   private release(ctl: AbortController): void {
     if (this.pressCtl !== ctl) return;
     this.pressCtl = undefined;
     if (!this.destroyed) {
       this.pendingSig.set(false);
       this.schedule(this.cadence());
+      this.next();
     }
   }
 
@@ -681,63 +825,132 @@ export class MeetingConsentClient {
     return this.storage && k ? meetingConsentPendingKey(k) : undefined;
   }
 
-  /** Keeps a reduction (never a yes) until it is stored. */
-  private savePending(body: IMeetingConsentAnswerRequest): void {
+  /** The entry is in storage as written (read back: a write may not stick). */
+  private holds(e: IKeptEntry): boolean {
+    try {
+      return this.storage?.get(e.key) === e.value;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Keeps a reduction (never a yes) under its own key until it is stored.
+   * Undefined when it is not kept: no key, or the browser kept nothing or
+   * cannot list what it keeps (then a reload could not find it).
+   */
+  private savePending(
+    body: IMeetingConsentAnswerRequest,
+  ): IKeptEntry | undefined {
     const key = this.storageKey();
-    if (!key || !REDUCTIONS.includes(body.choice)) return;
+    const at = this.o.pendingKey;
+    if (!key || !at || !REDUCTIONS.includes(body.choice)) return undefined;
     const kept: IMeetingConsentPendingReduction = {
       endpoint: 'room_consent_answer',
       body,
       createdAt: this.now(),
+      at: { spaceID: at.spaceID, meetingID: at.meetingID, userID: at.userID },
     };
-    try {
-      this.storage?.set(key, JSON.stringify(kept));
-    } catch {
-      // Not kept: the retry still runs while the client lives.
-    }
+    const e: IKeptEntry = {
+      key: `${key}#${operationId(kept.createdAt)}`,
+      value: JSON.stringify(kept),
+      kept,
+    };
+    return this.keep(e) ? e : undefined;
   }
 
-  private clearPending(): void {
-    const key = this.storageKey();
-    if (!key) return;
+  /** Writes the entry again if it is gone (storage cleared); true when it is kept and findable. */
+  private keep(e: IKeptEntry): boolean {
+    if (!this.storage?.keys) return false;
+    if (this.holds(e)) return true;
     try {
-      this.storage?.remove(key);
+      this.storage.set(e.key, e.value);
+    } catch {
+      return false;
+    }
+    return this.holds(e);
+  }
+
+  /** Removes exactly this entry, and only while it is still the one written. */
+  private removeEntry(e: {
+    readonly key: string;
+    readonly value: string;
+  }): void {
+    try {
+      if (this.storage?.get(e.key) === e.value) this.storage.remove(e.key);
     } catch {
       // Nothing to do.
     }
   }
 
-  /**
-   * The kept reduction, if any is valid; a yes or a broken entry is
-   * dropped. Never by age: a withdrawal must never be dropped silently, and
-   * a "no" sent late is still safe (no answer is no consent).
-   */
-  private loadPending(): IMeetingConsentPendingReduction | undefined {
-    const key = this.storageKey();
-    if (!key) return undefined;
-    let raw: string | null;
-    try {
-      raw = this.storage?.get(key) ?? null;
-    } catch {
-      return undefined;
-    }
+  private parse(
+    raw: string | null,
+  ): IMeetingConsentPendingReduction | undefined {
     if (!raw) return undefined;
-    let kept: IMeetingConsentPendingReduction | undefined;
     try {
-      kept = JSON.parse(raw) as IMeetingConsentPendingReduction;
+      const kept = JSON.parse(raw) as IMeetingConsentPendingReduction;
+      return kept &&
+        kept.endpoint === 'room_consent_answer' &&
+        kept.body &&
+        REDUCTIONS.includes(kept.body.choice)
+        ? kept
+        : undefined;
     } catch {
-      kept = undefined;
-    }
-    if (
-      !kept ||
-      kept.endpoint !== 'room_consent_answer' ||
-      !kept.body ||
-      !REDUCTIONS.includes(kept.body.choice)
-    ) {
-      this.clearPending();
       return undefined;
     }
-    return kept;
+  }
+
+  /**
+   * The kept reductions of this user, oldest first: this call's (`here`)
+   * and other calls' (`elsewhere`). A yes or a broken entry of this call is
+   * dropped; never by age: a withdrawal must never be dropped silently, and
+   * a "no" sent late is still safe (no answer is no consent). Another
+   * user's entries are never read as theirs.
+   */
+  private loadPending(): {
+    here: IKeptEntry[];
+    elsewhere: IKeptEntry[];
+  } {
+    const here: IKeptEntry[] = [];
+    const elsewhere: IKeptEntry[] = [];
+    const mine = this.storageKey();
+    const me = this.o.pendingKey;
+    if (!mine || !me || !this.storage) return { here, elsewhere };
+    let keys: readonly string[];
+    try {
+      keys = this.storage.keys?.() ?? [mine];
+    } catch {
+      keys = [mine];
+    }
+    for (const key of keys) {
+      if (!key.startsWith(PENDING_PREFIX)) continue;
+      // An entry kept before each had its own key sits at the bare prefix.
+      const ours = key === mine || key.startsWith(`${mine}#`);
+      let value: string | null;
+      try {
+        value = this.storage.get(key);
+      } catch {
+        continue;
+      }
+      const kept = this.parse(value);
+      if (!kept || value === null) {
+        if (ours && value !== null) this.removeEntry({ key, value });
+        continue;
+      }
+      const e: IKeptEntry = { key, value, kept };
+      if (ours) {
+        here.push(e);
+      } else if (
+        kept.at &&
+        kept.at.userID === me.userID &&
+        key.startsWith(meetingConsentPendingKey(kept.at))
+      ) {
+        elsewhere.push(e);
+      }
+    }
+    const order = (a: IKeptEntry, b: IKeptEntry) =>
+      (a.kept.createdAt || 0) - (b.kept.createdAt || 0);
+    return { here: here.sort(order), elsewhere: elsewhere.sort(order) };
   }
 
   /** Hidden or going away: the pending reduction once more, through the host's keepalive hook. */
@@ -786,14 +999,18 @@ export class MeetingConsentClient {
 
   /**
    * A "no" or a withdrawal: kept (see `pendingKey`) and sent with the same
-   * body until it is stored, or until a view shows it in force.
+   * body until it is stored, or until a view shows it in force. `resumed`:
+   * the kept entry it was loaded from.
    */
   private async sendNo(
     body: IMeetingConsentAnswerRequest,
     ctl: AbortController,
-    resumed = false,
+    resumed?: IKeptEntry,
   ): Promise<MeetingConsentClientOutcome> {
-    if (!resumed) this.savePending(body);
+    const prev = this.reduction;
+    const replaced = prev
+      ? [...prev.replaced, ...(prev.entry ? [prev.entry] : [])]
+      : [];
     let inForce = false;
     const wait = new AbortController();
     const reduction = {
@@ -802,14 +1019,27 @@ export class MeetingConsentClient {
         inForce = true;
         wait.abort();
       },
+      entry: resumed ?? this.savePending(body),
+      replaced,
     };
     this.reduction = reduction;
     this.beaconSent = false;
-    const done = (outcome: MeetingConsentClientOutcome) => {
+    /**
+     * Kept now (written again if storage was cleared meanwhile)? Only asked
+     * of a client set to keep (`pendingKey` and storage): one the host set
+     * to keep nothing says what it always said.
+     */
+    const kept = () =>
+      !this.storageKey() || (!!reduction.entry && this.keep(reduction.entry));
+    const done = (outcome: MeetingConsentClientOutcome, keepEntry = false) => {
       // A stronger reduction that replaced this one is not ours to clear.
       if (this.reduction !== reduction) return outcome;
       this.reduction = undefined;
-      if (outcome !== 'aborted') this.clearPending();
+      if (outcome !== 'aborted' && !keepEntry) {
+        // Only what this client wrote or loaded: never another tab's.
+        for (const e of reduction.replaced) this.removeEntry(e);
+        if (reduction.entry) this.removeEntry(reduction.entry);
+      }
       return outcome;
     };
     for (let attempt = 0; ; attempt++) {
@@ -817,6 +1047,7 @@ export class MeetingConsentClient {
         this.noticeSig.set(undefined);
         return done('replayed');
       }
+      if (attempt > 0) this.noticeSig.set(retryNotice(body, kept()));
       try {
         const res = await this.wire(
           () => this.o.answer(body, ctl.signal),
@@ -843,12 +1074,20 @@ export class MeetingConsentClient {
           this.noticeSig.set('not_saved');
           return done('failed');
         }
+        if (err?.status && GONE.includes(err.status)) {
+          // The meeting is not there: retrying cannot store it. Said
+          // plainly; the entry stays for one try at the next open (a
+          // withdrawal is never dropped silently).
+          this.errorSig.set(err);
+          this.noticeSig.set('gone');
+          return done('failed', true);
+        }
         // Not stored (or not known to be): the room may record otherwise.
-        this.noticeSig.set(retryNotice(body));
+        this.noticeSig.set(retryNotice(body, kept()));
         // Reads go on meanwhile (the recording line stays current).
         this.schedule(this.cadence());
         try {
-          await this.sleep(
+          await this.sleepRetry(
             this.retryDelay(e, attempt),
             ctl.signal,
             wait.signal,
@@ -860,10 +1099,41 @@ export class MeetingConsentClient {
     }
   }
 
+  /**
+   * Waits between retries: at least `hiddenRetryMs` while the tab is hidden
+   * (also when it hides during the wait), and not a moment more once it
+   * shows again: then the retry goes at once.
+   */
+  private async sleepRetry(
+    ms: number,
+    ...aborts: AbortSignal[]
+  ): Promise<void> {
+    const started = Date.now();
+    const hiddenMs = Math.max(ms, this.o.hiddenRetryMs ?? 60000);
+    for (;;) {
+      const hidden = this.hidden();
+      const left = (hidden ? hiddenMs : ms) - (Date.now() - started);
+      if (left <= 0) return;
+      const wake = new AbortController();
+      this.wakeRetry = () => wake.abort();
+      try {
+        await this.sleep(left, wake.signal, ...aborts);
+        return;
+      } catch (e) {
+        if (aborts.some((a) => a.aborted)) throw e;
+        // Woken: shown again, the retry goes now; hidden, the wait grows.
+        if (hidden && !this.hidden()) return;
+      } finally {
+        this.wakeRetry = undefined;
+      }
+    }
+  }
+
   private refusalNotice(
     reason: MeetingConsentReason | undefined,
   ): MeetingConsentNotice {
     if (reason && CHANGED.includes(reason)) return 'changed';
+    if (reason === 'not_found') return 'gone';
     return reason === 'consent_unavailable' ? 'unavailable' : 'not_saved';
   }
 
@@ -900,6 +1170,7 @@ export class MeetingConsentClient {
 
   private onVisibility(): void {
     if (this.destroyed) return;
+    this.wakeRetry?.();
     if (this.hidden()) {
       clearTimeout(this.timer);
       this.onHide();
