@@ -6,6 +6,8 @@
 // the call: a turn, or the backend's agenda-items golden with a running topic
 // seen by the master) present=<n> pnames=<a,b> toolbar=1 dark=1
 // notice=<the consent client's notice, e.g. changed or retrying>.
+// rec=<recording state>: the call's recording state over cs's own (e.g. a
+// "can't be shown" line while the call records: cs=mismatch&rec=recording).
 // cs=none: no consent question (the plain room, for the room-state shots).
 // walk=<steps>: a scripted walk for a manual look (see walk.ts).
 // fill=1: the host gives the room the whole screen (fillScreen).
@@ -330,8 +332,12 @@ class HarnessRoomComponent {
     ...MEETING_ROOM_LABELS_EN,
     ...ROOM[LANG],
   };
-  protected readonly consent: IMeetingConsentState | undefined =
-    CONSENT[q.get('cs') ?? 'series'];
+  protected readonly consent: IMeetingConsentState | undefined = ((
+    c = CONSENT[q.get('cs') ?? 'series'],
+  ) =>
+    c && q.has('rec')
+      ? { ...c, recording: q.get('rec') as IMeetingConsentState['recording'] }
+      : c)();
   protected readonly consentLabels = CL;
   protected readonly notice = (q.get('notice') ?? undefined) as
     MeetingConsentNotice | undefined;

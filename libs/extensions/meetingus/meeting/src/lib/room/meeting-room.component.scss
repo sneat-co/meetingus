@@ -109,13 +109,19 @@
       > .consent
         > :is([data-shows='prompt'], [data-shows='problem']):not([data-flow])
     ) {
+    > .stage > .media {
+      right: var(--smr-consent-w);
+    }
+  }
+  /* Only the prompt takes the people row's height: a "can't be shown"
+     line needs no taller stage, so Exit and Mute keep their place. */
+  :host([data-view='call'])
+    ::ng-deep
+    .main:has(> .consent > [data-shows='prompt']:not([data-flow])) {
     --smr-stage-h: max(
       220px,
       calc(var(--smr-fit) + var(--smr-people-h, 100px))
     );
-    > .stage > .media {
-      right: var(--smr-consent-w);
-    }
   }
 }
 :host([data-view='invite']) .stage {
