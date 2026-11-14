@@ -19,7 +19,8 @@ describe('initialsOf', () => {
     ['🇮🇪 Ireland', '🇮🇪I'],
     ['Éamon de Valera', 'ÉV'],
     ['Éamon Valera', 'ÉV'],
-    ['́ Stray', '́S'],
+    ['́ Stray', 'S'],
+    ['́', '?'],
     ['ali̇ Kaya', 'AK'],
     ['محمد علي', 'مع'],
   ])('%j gives %j', (name, initials) => {
