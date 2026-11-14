@@ -144,3 +144,72 @@ test('without fillScreen a narrow room keeps a bounded stage (a sidebar, a modal
   ).toMatch(/^(auto|0px)$/);
   await ctx.close();
 });
+
+// Settings on a phone and a short screen: the panel lies over the lower part
+// of the video, as on a wide screen, so nothing under the thumb moves when
+// it opens (the button just pressed stays where it was), the video keeps its
+// height and the page does not scroll. The panel is on the screen, scrolls
+// when its pickers do not fit, and takes the keyboard's focus.
+for (const [w, h] of [
+  [390, 844],
+  [640, 360],
+] as const) {
+  for (const fill of [true, false]) {
+    test(`settings at ${w}x${h}${fill ? ', fillScreen' : ''}: the controls stay put`, async ({
+      browser,
+    }) => {
+      const ctx = await browser.newContext({
+        viewport: { width: w, height: h },
+        deviceScaleFactor: 1,
+      });
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await page.goto(fill ? FILL : FILL.replace('&fill=1', ''));
+      await inCall(page, 3);
+      const before = await box(page, 'sneat-meeting-room-controls');
+      const stage = await box(page, 'sneat-meeting-room .stage');
+      const scrolled = await page.evaluate(() => scrollY);
+      await page.click('[data-testid="settings"]');
+      await page.waitForTimeout(450);
+      const after = await box(page, 'sneat-meeting-room-controls');
+      expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(2);
+      expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(2);
+      expect(
+        Math.abs(
+          (await box(page, 'sneat-meeting-room .stage')).height - stage.height,
+        ),
+      ).toBeLessThanOrEqual(2);
+      expect(await page.evaluate(() => scrollY)).toBe(scrolled);
+      // The panel: on the screen, above the row, focus inside it.
+      const panel = await box(page, 'sneat-meeting-room-settings');
+      expect(panel.y).toBeGreaterThanOrEqual(0);
+      expect(panel.y + panel.height).toBeLessThanOrEqual(after.y + 1);
+      expect(
+        await page.evaluate(
+          () =>
+            !!document.activeElement?.closest('sneat-meeting-room-settings'),
+        ),
+      ).toBe(true);
+      // Every picker can be reached: the panel scrolls it into view.
+      for (const kind of ['camera', 'microphone', 'speaker']) {
+        const select = page.locator(`[data-testid="${kind}-select"]`);
+        if (!(await select.count())) continue;
+        await select.scrollIntoViewIfNeeded();
+        const b = await select.boundingBox();
+        expect(b, kind).not.toBeNull();
+        if (b) {
+          expect(b.y, kind).toBeGreaterThanOrEqual(panel.y - 1);
+          expect(b.y + b.height, kind).toBeLessThanOrEqual(
+            panel.y + panel.height + 1,
+          );
+        }
+      }
+      // Escape closes it and gives the keyboard back to Settings.
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('settings')).toBeFocused();
+      await ctx.close();
+      expect(errors).toEqual([]);
+    });
+  }
+}
