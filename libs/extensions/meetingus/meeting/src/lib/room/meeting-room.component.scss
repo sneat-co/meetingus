@@ -124,8 +124,13 @@
     );
   }
 }
-:host([data-view='invite']) .stage {
+/* The invitation's column is as wide as its card (the stage and the
+   consent under it): joining moves the column, not the stage within it,
+   and the column slides (meeting-room-motion.ts), never shifts. */
+:host([data-view='invite']) .main {
+  width: 100%;
   max-width: 720px;
+  margin-inline: auto;
 }
 :host([data-view='ended']) .stage {
   display: none;

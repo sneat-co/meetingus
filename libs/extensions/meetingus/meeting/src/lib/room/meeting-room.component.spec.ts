@@ -1130,7 +1130,7 @@ describe('MeetingRoomComponent', () => {
       expect(gear?.getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('scrolls the opened Settings panel into view (it opens under the row on phones)', async () => {
+    it('opens Settings over the stage with focus on its first picker, never scrolling the page', async () => {
       const scrolled: Element[] = [];
       const proto = HTMLElement.prototype as unknown as {
         scrollIntoView?: (o?: unknown) => void;
@@ -1146,7 +1146,14 @@ describe('MeetingRoomComponent', () => {
         q<HTMLButtonElement>('[data-testid="settings"]')?.click();
         fixture.detectChanges();
         await fixture.whenStable();
-        expect(scrolled).toEqual([q('sneat-meeting-room-settings')]);
+        expect(scrolled).toEqual([]);
+        expect(document.activeElement).toBe(q('[data-testid="camera-select"]'));
+        // Bounded to the room above the row: it scrolls, never leaves the screen.
+        expect(
+          q('sneat-meeting-room-settings')?.style.getPropertyValue(
+            '--smr-settings-max',
+          ),
+        ).toMatch(/^\d+px$/);
       } finally {
         proto.scrollIntoView = before;
       }

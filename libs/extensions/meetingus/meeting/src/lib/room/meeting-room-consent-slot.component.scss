@@ -59,13 +59,22 @@
     box-sizing: border-box;
     height: 100%;
     padding: 18px 18px 14px;
-    border-left: 1px solid rgb(255 255 255 / 0.14);
+    /* Its own surface over the stage, dark unless the host sets one
+       (--sneat-meeting-room-stage-panel[-color]): a light stage's dark
+       words never land on the dark panel. */
+    --smr-stage-panel: var(--sneat-meeting-room-stage-panel, #14151a);
+    --smr-stage-panel-text: var(
+      --sneat-meeting-room-stage-panel-color,
+      #e9eaee
+    );
+    --smr-text: var(--smr-stage-panel-text);
+    --smr-surface: color-mix(in srgb, var(--smr-text) 10%, transparent);
+    --smr-line: color-mix(in srgb, var(--smr-text) 28%, transparent);
+    --smc-fade: var(--smr-stage-panel);
+    border-left: 1px solid var(--smr-line);
     border-radius: 0 var(--smr-radius, 12px) var(--smr-radius, 12px) 0;
-    background: #14151a;
-    --smr-text: var(--smr-stage-text, #e9eaee);
-    --smr-surface: rgb(255 255 255 / 0.1);
-    --smr-line: rgb(255 255 255 / 0.28);
-    --smc-fade: #14151a;
+    background: var(--smr-stage-panel);
+    color: var(--smr-text);
   }
   /* "Scroll for more", the one hint: over the text's foot. */
   :host ::ng-deep section .more {
