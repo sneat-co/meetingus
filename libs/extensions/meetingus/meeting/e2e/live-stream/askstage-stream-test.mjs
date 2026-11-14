@@ -518,9 +518,12 @@ async function viewerShot(viewerPage, name) {
 
 async function fullRun() {
   await preflight();
-  const pw = createRequire(
-    path.join(resolveDir('PLAYWRIGHT_DIR', 'playwright'), 'package.json'),
-  )('playwright');
+  // The repo has @playwright/test (it re-exports chromium); a bare
+  // playwright package works too (PLAYWRIGHT_DIR).
+  const pwDir = process.env.PLAYWRIGHT_DIR
+    ? process.env.PLAYWRIGHT_DIR
+    : resolveDir('PLAYWRIGHT_DIR', '@playwright/test');
+  const pw = createRequire(path.join(pwDir, 'package.json'))(pwDir);
   const dailyJs = fs.readFileSync(
     path.join(
       resolveDir('DAILY_JS_DIR', '@daily-co/daily-js'),
