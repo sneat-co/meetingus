@@ -511,14 +511,17 @@ describe('meetingConsentRecording (the room’s one source of truth)', () => {
     ).toBeUndefined();
   });
 
-  it('says the request when the viewer’s answer is needed, or that it cannot be shown', () => {
+  it('says the request when the viewer’s answer is needed; a request that cannot be shown is left to its own status line', () => {
     expect(meetingConsentRecording(state(), L)?.spoken).toBe(
       "Recording request: Record this group's calls?",
     );
     const other: IMeetingConsentState = state({
       request: consentRequest('series', consentDisclosure('de')),
     });
-    expect(meetingConsentRecording(other, L)?.spoken).toBe(L.wordingMismatch);
+    expect(meetingConsentRecording(other, L)).toEqual({
+      state: 'off',
+      spoken: '',
+    });
   });
 
   it('uses the facts only from the disclosure', () => {
@@ -563,7 +566,7 @@ describe('what the server says that the view model mirrors', () => {
       };
       expect(consentProblem(r, set)).toBe('unverified');
       expect(meetingConsentRecording(state({ request: r }), set)?.spoken).toBe(
-        set.requestUnavailable,
+        '',
       );
       expect(consentMineText(state({ request: r, mine: 'no' }), set)).toBe('');
       expect(consentMineText(state({ request: r, mine: 'series' }), set)).toBe(
@@ -858,26 +861,43 @@ describe('the "can\'t be shown" line says "stays off" only when recording is kno
     ).toBe(L.wordingMismatchCapturing);
   });
 
-  it('the screen reader hears the same words as the line', () => {
-    const r = { ...series, unverified: true };
-    for (const [, set] of SETS) {
-      for (const rec of [...ON, ...OFF]) {
-        const said =
-          meetingConsentRecording(state({ request: r, recording: rec }), set)
-            ?.spoken ?? '';
-        expect(said.endsWith(consentProblemText('unverified', set, rec))).toBe(
-          true,
-        );
-        if (ON.includes(rec)) {
-          expect(said).not.toContain(set.requestUnavailable);
+  it('the problem line is said once, by its own status: the room’s live region says only the recording state', () => {
+    for (const p of PROBLEMS) {
+      const r =
+        p === 'unverified'
+          ? { ...series, unverified: true }
+          : p === 'wording'
+            ? consentRequest('series', consentDisclosure('de'))
+            : consentRequest(
+                'series',
+                consentDisclosure('en', { facts: { company: '' } }),
+              );
+      for (const [, set] of SETS) {
+        // The German set renders the German wording: no problem there.
+        if (p === 'wording' && set.locale === 'de') continue;
+        for (const rec of [...ON, ...OFF]) {
+          const s = state({ request: r, recording: rec });
+          expect(consentProblem(r, set), `${p} ${set.locale}`).toBe(p);
+          const said = meetingConsentRecording(s, set)?.spoken ?? '';
+          expect(said, `${p} ${set.locale} ${rec}`).not.toContain(
+            consentProblemText(p, set, rec),
+          );
+          expect(said, `${p} ${set.locale} ${rec}`).toBe(
+            ON.includes(rec) ? consentStatusText(s, set) : '',
+          );
         }
       }
     }
     expect(
-      meetingConsentRecording(state({ request: r, recording: 'unknown' }), L)
-        ?.spoken,
+      meetingConsentRecording(
+        state({
+          request: { ...series, unverified: true },
+          recording: 'unknown',
+        }),
+        L,
+      )?.spoken,
     ).toBe(
-      "We can't confirm whether this call is being recorded. Assume it is. The recording request can't be shown right now.",
+      "We can't confirm whether this call is being recorded. Assume it is.",
     );
   });
 });

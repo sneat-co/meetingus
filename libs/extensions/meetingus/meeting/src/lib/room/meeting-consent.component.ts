@@ -87,8 +87,8 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
     }
     @switch (shown()) {
       @case ('problem') {
-        <!-- Not a live region: the room's live region says it (one announcement). -->
-        <p class="problem" data-testid="consent-problem">
+        <!-- Its own status; the room's live region leaves it out (one announcement). -->
+        <p class="problem" role="status" data-testid="consent-problem">
           {{ problemText() }}
         </p>
       }

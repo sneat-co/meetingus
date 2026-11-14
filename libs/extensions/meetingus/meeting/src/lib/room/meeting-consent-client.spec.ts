@@ -18,7 +18,6 @@ import {
   IMeetingConsentClientOptions,
   IMeetingConsentPageHide,
   IMeetingConsentStorage,
-  MEETING_CONSENT_PENDING_TTL_MS,
   localMeetingConsentStorage,
   meetingConsentPendingKey,
   MeetingConsentClient,
@@ -963,22 +962,70 @@ describe('MeetingConsentClient', () => {
       expect(client.pending()).toBe(false);
     });
 
-    it('an entry older than 24 h is dropped, not resumed; one from the future too', async () => {
-      keep({ createdAt: T0 - MEETING_CONSENT_PENDING_TTL_MS - 1 });
+    const HOUR = 60 * 60 * 1000;
+    const withdrawBody = (): IMeetingConsentAnswerRequest => ({
+      ...noBody(),
+      choice: 'withdraw_series',
+    });
+
+    it('a withdrawal kept 25 h ago is sent on reopen, says it is not saved yet, and stays kept until stored', async () => {
+      keep({ body: withdrawBody(), createdAt: T0 - 25 * HOUR });
       client.start();
-      expect(answers.length).toBe(0);
+      expect(client.notice()).toBe('retrying_withdrawal');
+      expect(client.pending()).toBe(true);
+      expect(answers.length).toBe(1);
+      expect(answers[0].req).toEqual(withdrawBody());
+      reads[0].answer.resolve(view('open'));
+      await flush();
+      answers[0].answer.reject(notPersisted(true));
+      await flush();
+      expect(client.notice()).toBe('retrying_withdrawal');
+      expect(kept()?.body).toEqual(withdrawBody());
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(answers[1].req).toEqual(withdrawBody());
+      answers[1].answer.resolve({
+        outcome: 'recorded',
+        view: { ...view('open'), mine: 'withdrawn', basedOnSeq: 1, etag: 'w' },
+      });
+      await flush();
       expect(kept()).toBeUndefined();
-      client.destroy();
-      keep({ createdAt: T0 - MEETING_CONSENT_PENDING_TTL_MS });
-      client = keeping();
+      expect(client.notice()).toBeUndefined();
+      expect(client.pending()).toBe(false);
+    });
+
+    it('a held withdrawal never expires: a week old, or dated after the clock moved back, it is still sent', async () => {
+      for (const createdAt of [T0 - 7 * 24 * HOUR, T0 + 60_000, undefined]) {
+        client.destroy();
+        answers.length = 0;
+        keep({ body: withdrawBody(), createdAt });
+        client = keeping();
+        client.start();
+        expect(answers.length).toBe(1);
+        expect(answers[0].req).toEqual(withdrawBody());
+        expect(client.notice()).toBe('retrying_withdrawal');
+        expect(kept()?.body).toEqual(withdrawBody());
+      }
+    });
+
+    it('a "no" kept 25 h ago is still sent on reopen (no answer is no consent, so a late no is safe)', async () => {
+      keep({ createdAt: T0 - 25 * HOUR });
       client.start();
       expect(answers.length).toBe(1);
-      client.destroy();
-      keep({ createdAt: T0 + 60_000 });
-      client = keeping();
-      client.start();
-      expect(answers.length).toBe(1);
-      expect(kept()).toBeUndefined();
+      expect(answers[0].req).toEqual(noBody());
+      expect(client.notice()).toBe('retrying');
+      expect(kept()?.body).toEqual(noBody());
+    });
+
+    it('a kept yes is dropped whatever its age: a yes is never resumed', async () => {
+      for (const createdAt of [T0 - 60_000, T0 - 25 * HOUR]) {
+        client.destroy();
+        keep({ body: { ...noBody(), choice: 'yes_series' }, createdAt });
+        client = keeping();
+        client.start();
+        expect(answers.length).toBe(0);
+        expect(kept()).toBeUndefined();
+        expect(client.notice()).toBeUndefined();
+      }
     });
 
     it('a broken entry or another endpoint is dropped', async () => {

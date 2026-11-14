@@ -703,9 +703,9 @@ describe('MeetingConsentComponent', () => {
     );
   });
 
-  it('m4: the problem line is said once, by the room’s live region, not by its own status role', async () => {
+  it('the problem line is its own status (the room’s live region leaves it out, so it is said once)', async () => {
     await set({ request: { ...consentRequest('series'), unverified: true } });
-    expect(must('consent-problem').getAttribute('role')).toBeNull();
+    expect(must('consent-problem').getAttribute('role')).toBe('status');
     expect(must('consent-problem').hasAttribute('aria-live')).toBe(false);
   });
 

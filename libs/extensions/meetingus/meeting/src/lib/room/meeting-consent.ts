@@ -1185,19 +1185,21 @@ export function meetingConsentRecording(
   const needed = !!r && (state.mine ?? 'needed') === 'needed';
   const problem = needed && r ? consentProblem(r, l) : undefined;
   const asked =
-    needed && r
-      ? problem
-        ? consentProblemText(problem, l, recording)
-        : l.promptAnnouncement(
-            r.scope === 'series' ? l.seriesTitle(consentText(r)) : l.callTitle,
-          )
+    needed && r && !problem
+      ? l.promptAnnouncement(
+          r.scope === 'series' ? l.seriesTitle(consentText(r)) : l.callTitle,
+        )
       : '';
   // Joining while capture is (or may be) on: that first, then the request.
+  // The "can't be shown" line is its own status (the consent component):
+  // never said here too, and with capture off it says all there is.
   const said = asked
     ? capturing(recording)
       ? `${consentStatusText(state, l)} ${asked}`
       : asked
-    : consentStatusText(state, l);
+    : problem && !capturing(recording)
+      ? ''
+      : consentStatusText(state, l);
   switch (recording) {
     case 'starting':
     case 'recording':
@@ -1211,7 +1213,7 @@ export function meetingConsentRecording(
         label: word(l, 'recordingMayBeOn'),
       };
     default:
-      return said ? { state: 'off', spoken: said } : undefined;
+      return said || problem ? { state: 'off', spoken: said } : undefined;
   }
 }
 

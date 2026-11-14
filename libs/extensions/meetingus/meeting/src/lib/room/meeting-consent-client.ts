@@ -97,16 +97,19 @@ export interface IMeetingConsentPendingKey {
 /** The endpoint a kept reduction goes to. */
 export type MeetingConsentPendingEndpoint = 'room_consent_answer';
 
-/** What is kept of a reduction not stored yet: the exact body, its endpoint, when it was made. Never a yes. */
+/**
+ * What is kept of a reduction not stored yet: the exact body, its endpoint,
+ * when it was made. Never a yes. It never expires: a held "no" or
+ * withdrawal is resumed however old it is (`createdAt` is a record, not a
+ * deadline), and leaves only once stored, replayed, shown in force, or
+ * refused with a notice.
+ */
 export interface IMeetingConsentPendingReduction {
   readonly endpoint: MeetingConsentPendingEndpoint;
   readonly body: IMeetingConsentAnswerRequest;
   /** Epoch milliseconds. */
   readonly createdAt: number;
 }
-
-/** A kept reduction older than this is dropped, not resumed. */
-export const MEETING_CONSENT_PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** The storage key of a pending reduction. */
 export function meetingConsentPendingKey(k: IMeetingConsentPendingKey): string {
@@ -239,7 +242,7 @@ export interface IMeetingConsentClientOptions {
   ): void;
   /** `pagehide` (default the window's; `null`: none). */
   pageHide?: IMeetingConsentPageHide | null;
-  /** The device clock (default `Date.now`): `createdAt` and the 24 h expiry. */
+  /** The device clock (default `Date.now`): a kept reduction's `createdAt`. */
   now?: () => number;
 }
 
@@ -388,8 +391,9 @@ function uiDisclosure(
  * - A "no" or a withdrawal not stored yet is kept (`storage`, under
  *   `pendingKey`: space, meeting and user): the exact body, its endpoint and
  *   when it was made, never a yes. `start()` resumes retrying it (notice
- *   `retrying`) unless it is older than 24 h; it is dropped once stored or
- *   replayed, once a view shows it in force, or after a 400. As the page
+ *   `retrying`, or `retrying_withdrawal`) however old it is: a withdrawal
+ *   is never dropped silently. It is dropped once stored or replayed, once
+ *   a view shows it in force, or when refused (with its notice). As the page
  *   hides or goes away, it is sent once more through `sendBeaconLike`.
  * - `destroy()` aborts everything and clears every timer; a kept reduction
  *   stays kept for the next client.
@@ -484,7 +488,7 @@ export class MeetingConsentClient {
 
   /**
    * Starts reading (at once, when visible), and resumes retrying a "no" or
-   * a withdrawal kept from before a reload (unless older than 24 h).
+   * a withdrawal kept from before a reload, however old (it never expires).
    */
   start(): void {
     if (this.started || this.destroyed) return;
@@ -703,7 +707,11 @@ export class MeetingConsentClient {
     }
   }
 
-  /** The kept reduction, if any is valid; a yes, a broken or an expired entry is dropped. */
+  /**
+   * The kept reduction, if any is valid; a yes or a broken entry is
+   * dropped. Never by age: a withdrawal must never be dropped silently, and
+   * a "no" sent late is still safe (no answer is no consent).
+   */
   private loadPending(): IMeetingConsentPendingReduction | undefined {
     const key = this.storageKey();
     if (!key) return undefined;
@@ -720,13 +728,11 @@ export class MeetingConsentClient {
     } catch {
       kept = undefined;
     }
-    const age = kept ? this.now() - kept.createdAt : NaN;
     if (
       !kept ||
       kept.endpoint !== 'room_consent_answer' ||
       !kept.body ||
-      !REDUCTIONS.includes(kept.body.choice) ||
-      !(age >= 0 && age <= MEETING_CONSENT_PENDING_TTL_MS)
+      !REDUCTIONS.includes(kept.body.choice)
     ) {
       this.clearPending();
       return undefined;

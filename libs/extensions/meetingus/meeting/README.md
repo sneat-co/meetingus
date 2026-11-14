@@ -810,7 +810,8 @@ off." is said only while recording is known to be off (`off`, `waiting`,
 `failed`); while capture is or may be on (`starting`, `recording`,
 `stopping`, `unknown`) the line ends before it (`wordingMismatchCapturing`,
 `requestUnavailableCapturing`, via `consentProblemText`): the pill carries
-the truth. `(answered)` and
+the truth. The line is its own `role="status"`; `meetingConsentRecording`
+leaves it out of `spoken`, so it is announced once. `(answered)` and
 `(withdrawn)` echo `wordingId`, `locale`, `version`, `hash` and `kind`
 exactly as they came.
 
@@ -982,8 +983,9 @@ pill. It exposes `state()` (the component's `state`),
 userID}`, a pending "no" or withdrawal is kept in `storage` (default
   `localStorage`, every call in try/catch) as exactly `{endpoint:
 'room_consent_answer', body, createdAt}`. `start()` resumes retrying the
-  same body with the same notice as above; an entry older
-  than 24 h (or broken, or dated in the future) is dropped. It is removed
+  same body with the same notice as above, however old it is: a held
+  withdrawal (or "no") never expires, so it is never dropped silently;
+  only a broken entry is. It is removed
   when the retries end as above; `destroy()` leaves it for the next client.
   A yes is never kept or resumed (a kept yes is dropped unsent). As the
   page hides (`visibilitychange` → hidden) or goes away (`pagehide`), the
