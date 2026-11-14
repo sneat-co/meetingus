@@ -392,6 +392,36 @@ describe('DailyStage', () => {
     expect(play.mock.calls.length).toBe(before + 1);
     stage.clear();
   });
+
+  it("paints its gutters, empty cells and tiles from the host's tokens, today's colours by default", () => {
+    const stage = new DailyStage(document, {
+      names: true,
+      onPlayFailed: () => undefined,
+    });
+    document.body.append(stage.root);
+    // Three people in two columns: one cell stays empty (the root shows).
+    stage.render(
+      ['a', 'b', 'c'].map((id) => ({
+        sessionId: id,
+        key: id,
+        name: id,
+        isLocal: id === 'a',
+        speaking: false,
+      })),
+    );
+    const css = (el: Element) =>
+      (el.getAttribute('style') ?? '').replace(/\s+/g, '');
+    const root = css(stage.root);
+    expect(root).toContain('background:var(--smr-tiles-bg,#000)');
+    expect(root).not.toMatch(/background:#000/);
+    const tiles = [...stage.root.querySelectorAll('.sneat-daily-tile')];
+    expect(tiles).toHaveLength(3);
+    for (const tile of tiles) {
+      expect(css(tile)).toContain('background:var(--smr-tile-bg,#202124)');
+      expect(css(tile)).toContain('color:var(--smr-tile-text,#e8eaed)');
+    }
+    stage.clear();
+  });
 });
 
 describe('DailyRoomAdapter', () => {

@@ -54,6 +54,7 @@ import { MeetingRoomPeopleComponent } from './meeting-room-people.component';
 import { MeetingRoomRosterComponent } from './meeting-room-roster.component';
 import { MeetingSpinnerComponent } from './meeting-spinner.component';
 import { MeetingRoomConsentSlotComponent } from './meeting-room-consent-slot.component';
+import { watchRoomMotion } from './meeting-room-motion';
 
 let nextId = 0;
 
@@ -249,6 +250,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
     '[attr.lang]': 'text().lang',
     '[style.--smr-auto-offset]': "autoOffset() + 'px'",
     '[attr.data-fill]': "fillScreen() ? '' : null",
+    '[attr.data-motion]': "effects().layoutTransition ? '' : null",
   },
   template: `
     <svg class="sprite" aria-hidden="true" focusable="false">
@@ -477,6 +479,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
   styleUrls: [
     './meeting-room.component.scss',
     './meeting-room-viewport.component.scss',
+    './meeting-room-motion.component.scss',
   ],
 })
 export class MeetingRoomComponent {
@@ -980,6 +983,9 @@ export class MeetingRoomComponent {
     afterNextRender(() => {
       this.inBrowser.set(true);
       if (this.factory && !this.destroyed) this.adapterRef.set(this.factory());
+      destroyRef.onDestroy(
+        watchRoomMotion(host, () => this.effects().layoutTransition),
+      );
       this.watchOffset(host, destroyRef);
       this.watchOnline(host, destroyRef);
     });
