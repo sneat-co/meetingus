@@ -15,7 +15,10 @@ import {
   MEETING_CONSENT_LABELS_EN,
   MeetingConsentNotice,
 } from './meeting-consent';
-import { MeetingConsentComponent } from './meeting-consent.component';
+import {
+  MEETING_CONSENT_STATUS_PRIME_MS,
+  MeetingConsentComponent,
+} from './meeting-consent.component';
 import { MeetingRecordingStatusComponent } from './meeting-recording-status.component';
 
 @Component({
@@ -94,6 +97,9 @@ describe('MeetingConsentComponent', () => {
     fixture = TestBed.createComponent(HostComponent);
     host = fixture.componentInstance;
     document.body.appendChild(fixture.nativeElement);
+    await render();
+    // The status lines get their words once primed (empty first).
+    await new Promise((r) => setTimeout(r, MEETING_CONSENT_STATUS_PRIME_MS));
     await render();
   });
   afterEach(() => {
@@ -709,6 +715,93 @@ describe('MeetingConsentComponent', () => {
     expect(must('consent-problem').hasAttribute('aria-live')).toBe(false);
   });
 
+  describe('F5: the status lines exist empty first, then are filled (announced, not inserted filled)', () => {
+    const consent = () =>
+      root().querySelector('sneat-meeting-consent') as HTMLElement;
+    const region = (name: string) =>
+      consent().querySelector<HTMLElement>(`[data-status="${name}"]`);
+    const said = (e: HTMLElement | null) =>
+      (e?.textContent ?? '').trim().replace(/\s+/g, ' ');
+    const unverified = { ...consentRequest('series'), unverified: true };
+    const PROBLEM =
+      "The recording request can't be shown right now. Recording stays off.";
+
+    it('the problem line: the same status element, empty before the problem, then its words', async () => {
+      const seen: [HTMLElement | null, string][] = [];
+      const look = () => {
+        const e = region('problem');
+        seen.push([e, said(e)]);
+      };
+      look();
+      await set({ request: unverified, recording: 'off' });
+      look();
+      await set({});
+      look();
+      expect(seen.map(([, t]) => t)).toEqual(['', PROBLEM, '']);
+      expect(seen[0][0]).not.toBeNull();
+      expect(seen.every(([e]) => e === seen[0][0])).toBe(true);
+      expect(seen[0][0]?.getAttribute('role')).toBe('status');
+      // In the accessibility tree all along: never under [hidden].
+      expect(consent().hidden).toBe(false);
+      expect(consent().closest('[hidden]')).toBeNull();
+    });
+
+    it('created already in the problem state, the line is rendered empty and filled after', async () => {
+      fixture.nativeElement.remove();
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({});
+      fixture = TestBed.createComponent(HostComponent);
+      host = fixture.componentInstance;
+      host.state.set(consentState({ request: unverified, recording: 'off' }));
+      document.body.appendChild(fixture.nativeElement);
+      fixture.detectChanges();
+      const first = region('problem');
+      const firstText = said(first);
+      await new Promise((r) => setTimeout(r, 200));
+      await render();
+      expect([firstText, said(region('problem'))]).toEqual(['', PROBLEM]);
+      expect(region('problem')).toBe(first);
+    });
+
+    it('the notice line outside the prompt: the same status element, empty, then the notice, then empty', async () => {
+      await set({ mine: 'series', recording: 'off' });
+      const seen: [HTMLElement | null, string][] = [];
+      const look = () => {
+        const e = region('notice');
+        seen.push([e, said(e)]);
+      };
+      look();
+      host.notice.set('retrying');
+      await render();
+      look();
+      host.notice.set(undefined);
+      await render();
+      look();
+      expect(seen.map(([, t]) => t)).toEqual([
+        '',
+        'Not saved yet — retrying. Recording stays off.',
+        '',
+      ]);
+      expect(seen[0][0]?.getAttribute('role')).toBe('status');
+      expect(seen.every(([e]) => e === seen[0][0])).toBe(true);
+      expect(consent().closest('[hidden]')).toBeNull();
+    });
+
+    it('the notice in the prompt’s foot: the same status element, empty before the press, then the notice', async () => {
+      const before = region('foot-notice');
+      const t0 = said(before);
+      host.notice.set('changed');
+      await render();
+      expect([t0, said(region('foot-notice'))]).toEqual([
+        '',
+        'Your answer was not saved. The recording request changed. Please read it again.',
+      ]);
+      expect(before).not.toBeNull();
+      expect(region('foot-notice')).toBe(before);
+      expect(before?.getAttribute('role')).toBe('status');
+    });
+  });
+
   it('the "can’t be shown" line says "Recording stays off." only when it is known to be off', async () => {
     const wording = consentRequest('series', consentDisclosure('de'));
     const unverified = { ...consentRequest('series'), unverified: true };
@@ -775,17 +868,18 @@ describe('MeetingConsentComponent', () => {
       const consent = root().querySelector(
         'sneat-meeting-consent',
       ) as HTMLElement;
-      expect(consent.hidden).toBe(true);
+      expect(consent.hasAttribute('data-empty')).toBe(true);
       host.notice.set('retrying');
       await render();
-      expect(consent.hidden).toBe(false);
+      expect(consent.hasAttribute('data-empty')).toBe(false);
       expect(el('consent')).toBeNull();
       expect(text('consent-notice')).toBe(
         'Not saved yet — retrying. Recording stays off.',
       );
       host.notice.set(undefined);
       await render();
-      expect(consent.hidden).toBe(true);
+      expect(consent.hasAttribute('data-empty')).toBe(true);
+      expect(consent.hidden).toBe(false);
     });
 
     it('a withdrawal retried while the call records says recording stops once saved', async () => {

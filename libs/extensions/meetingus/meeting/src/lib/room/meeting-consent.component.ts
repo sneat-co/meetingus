@@ -40,6 +40,14 @@ import {
 
 let nextId = 0;
 
+/**
+ * How long the status lines stay empty after the element first renders.
+ * A live region that appears already filled is not announced by every
+ * screen reader (NVDA in particular): it must be in the accessibility tree,
+ * empty, before its text arrives (WCAG ARIA22).
+ */
+export const MEETING_CONSENT_STATUS_PRIME_MS = 100;
+
 /** What a request is: a new one resets "Decide later" and the busy press. */
 function requestKey(r: IMeetingConsentRequest | undefined): string {
   return r
@@ -73,25 +81,36 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '[attr.lang]': 'labels().locale',
-    '[attr.hidden]': 'shown() || noticeText() ? null : ""',
+    // Never [hidden] (that would take the status lines out of the
+    // accessibility tree): with nothing to show it is visually hidden.
+    '[attr.data-empty]': 'shown() || noticeText() ? null : ""',
     '[attr.data-shows]': 'shown()',
     '[attr.data-flow]': 'flow() ? "" : null',
     '(keydown.escape)': 'escape()',
     '(window:resize)': 'measure()',
   },
   template: `
-    @if (noticeText() && shown() !== 'prompt') {
-      <p class="notice" role="status" data-testid="consent-notice">
-        {{ noticeText() }}
-      </p>
-    }
+    <!-- Always there, empty until it has words: announced when filled. -->
+    <p
+      class="notice"
+      role="status"
+      data-status="notice"
+      [class.blank]="!noticeSaid()"
+      [attr.data-testid]="noticeSaid() ? 'consent-notice' : null"
+    >
+      {{ noticeSaid() }}
+    </p>
+    <!-- Its own status; the room's live region leaves it out (one announcement). -->
+    <p
+      class="problem"
+      role="status"
+      data-status="problem"
+      [class.blank]="!problemSaid()"
+      [attr.data-testid]="problemSaid() ? 'consent-problem' : null"
+    >
+      {{ problemSaid() }}
+    </p>
     @switch (shown()) {
-      @case ('problem') {
-        <!-- Its own status; the room's live region leaves it out (one announcement). -->
-        <p class="problem" role="status" data-testid="consent-problem">
-          {{ problemText() }}
-        </p>
-      }
       @case ('chip') {
         <button
           type="button"
@@ -156,11 +175,15 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
               }
             </div>
             <div class="foot">
-              @if (noticeText()) {
-                <p class="notice" role="status" data-testid="consent-notice">
-                  {{ noticeText() }}
-                </p>
-              }
+              <p
+                class="notice"
+                role="status"
+                data-status="foot-notice"
+                [class.blank]="!footNoticeSaid()"
+                [attr.data-testid]="footNoticeSaid() ? 'consent-notice' : null"
+              >
+                {{ footNoticeSaid() }}
+              </p>
               <div
                 class="choices"
                 role="group"
@@ -291,6 +314,19 @@ export class MeetingConsentComponent {
     return n ? consentNoticeText(n, this.labels(), this.state().recording) : '';
   });
 
+  /** The status lines have been in the page, empty, long enough to be announced when filled. */
+  private readonly primed = signal(false);
+  /** The notice line outside the prompt (the prompt's foot has its own). */
+  protected readonly noticeSaid = computed(() =>
+    this.primed() && this.shown() !== 'prompt' ? this.noticeText() : '',
+  );
+  protected readonly footNoticeSaid = computed(() =>
+    this.primed() ? this.noticeText() : '',
+  );
+  protected readonly problemSaid = computed(() =>
+    this.primed() && this.shown() === 'problem' ? this.problemText() : '',
+  );
+
   protected readonly problem = computed(() => {
     const r = this.state().request;
     return r ? consentProblem(r, this.labels()) : undefined;
@@ -347,7 +383,18 @@ export class MeetingConsentComponent {
 
   constructor() {
     let busyTimer: ReturnType<typeof setTimeout> | undefined;
-    inject(DestroyRef).onDestroy(() => clearTimeout(busyTimer));
+    let primeTimer: ReturnType<typeof setTimeout> | undefined;
+    inject(DestroyRef).onDestroy(() => {
+      clearTimeout(busyTimer);
+      clearTimeout(primeTimer);
+    });
+    // The status lines render empty first and get their words after.
+    afterNextRender(() => {
+      primeTimer = setTimeout(
+        () => this.primed.set(true),
+        MEETING_CONSENT_STATUS_PRIME_MS,
+      );
+    });
     // The buttons stay disabled until the server's answer arrives: the
     // person's own answer changes, or the request does. Anything else (the
     // recording state, someone else's answer) leaves them disabled. A

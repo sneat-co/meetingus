@@ -825,7 +825,15 @@ off." is said only while recording is known to be off (`off`, `waiting`,
 `stopping`, `unknown`) the line ends before it (`wordingMismatchCapturing`,
 `requestUnavailableCapturing`, via `consentProblemText`): the pill carries
 the truth. The line is its own `role="status"`; `meetingConsentRecording`
-leaves it out of `spoken`, so it is announced once. `(answered)` and
+leaves it out of `spoken`, so it is announced once. The status lines (this
+one, the notice beside the prompt and the notice alone) are always in the
+page, empty until they have words, and get words only
+`MEETING_CONSENT_STATUS_PRIME_MS` (100 ms) after the element first
+renders: a live region inserted already filled is not announced by every
+screen reader (NVDA in particular; WCAG ARIA22). With nothing to show the
+element is visually hidden (`data-empty`), never `[hidden]` or
+`display: none`, which would take its status lines out of the
+accessibility tree; the room's consent slot does the same. `(answered)` and
 `(withdrawn)` echo `wordingId`, `locale`, `version`, `hash` and `kind`
 exactly as they came.
 
@@ -996,16 +1004,57 @@ pill. It exposes `state()` (the component's `state`),
 - **Kept across a reload:** with `pendingKey: {spaceID, meetingID,
 userID}`, a pending "no" or withdrawal is kept in `storage` (default
   `localStorage`, every call in try/catch) as exactly `{endpoint:
-'room_consent_answer', body, createdAt}`. `start()` resumes retrying the
-  same body with the same notice as above, however old it is: a held
-  withdrawal (or "no") never expires, so it is never dropped silently;
-  only a broken entry is. It is removed
-  when the retries end as above; `destroy()` leaves it for the next client.
-  A yes is never kept or resumed (a kept yes is dropped unsent). As the
-  page hides (`visibilitychange` → hidden) or goes away (`pagehide`), the
-  pending reduction is sent once more through the optional
+'room_consent_answer', body, createdAt, at}` (`at`: the `pendingKey` it
+  was made under), each under **its own key**
+  `sneat.meeting.consent.pending:<spaceID>:<meetingID>:<userID>#<operation id>`.
+  Two tabs never share a slot: a tab removes only the entry it wrote or
+  loaded (compared by key and exact stored text), never another tab's, so
+  one tab finishing a "no" cannot erase the other's newer withdrawal, and
+  neither can overwrite the other's. `start()` lists the storage (the
+  storage's `keys()`), and resumes this call's kept entries one after the
+  other, oldest first, with the same body and the same notice as above,
+  however old they are: a held withdrawal (or "no") never expires, so it is
+  never dropped silently; only a broken entry is. Each is removed when its
+  retries end as above; `destroy()` leaves it for the next client. A yes is
+  never kept or resumed (a kept yes is dropped unsent). A withdrawal also
+  replaces a resumed "no" of the same reach (a "no" kept by another tab must
+  not block it). As the page hides (`visibilitychange` → hidden) or goes away
+  (`pagehide`), the pending reduction is sent once more through the optional
   `sendBeaconLike(endpoint, body)` hook (the host's `fetch(…, {keepalive:
 true})` with its auth); its errors are ignored.
+- **When the browser cannot keep it** (private mode, a full quota, storage
+  cleared during the retries, or a storage without `keys()`, so a reload
+  could not find it): every write is read back, and before every retry the
+  entry is written again if it is gone. While it is not kept, the notice is
+  `retrying_unkept` / `retrying_withdrawal_unkept`, never the kept one: "Not
+  saved yet — retrying. We could not save this on this device: stay on this
+  page until it is sent." (then "Recording stops as soon as this is saved."
+  or, for a "no" while recording is known off, "Recording stays off."). It
+  goes back to the kept notice once a write sticks again. A host that passes
+  no `pendingKey` (or `storage: null`) keeps nothing and keeps the plain
+  notices: pass a `pendingKey` in every room.
+- **A series withdrawal made in another call.** The host's location is
+  `{product, spaceID, meetingID}`, and `meetingID` is one call: the series
+  is the server's (backend `roomconsent4meetingus`: a meeting without a
+  series is its own series), and no view carries a series id. So an entry
+  is kept under the call it was made in, and must be sent there ("in the
+  meeting it was made in", below): sending it through another call's
+  endpoint would misroute it. Instead, `start()` in ANY call also finds this
+  user's entries kept under other calls of the host (any space; another
+  user's are never read), and sends each once, oldest first, to its own call
+  through the host's `answerElsewhere({spaceID, meetingID}, body, signal)`;
+  it is removed once that call's server settles it (stored, replayed,
+  refused, or a 400), and a failure leaves it for the next open. That call's
+  view is not adopted. **Without `answerElsewhere`, such an entry waits until
+  its own call is opened again**: a host whose calls of one series have
+  different `meetingID`s must give `answerElsewhere`.
+- **A meeting that is not there** (HTTP 404 or 410, or a `not_found`
+  refusal): retrying cannot store it, so the retries stop with notice
+  `gone`: "Your answer was not saved: this meeting is no longer available."
+  (nothing about recording). After a 404/410 the entry stays, for one try at
+  the next open (a withdrawal is never dropped silently).
+- **While the tab is hidden** a "no" or withdrawal is retried at most every
+  `hiddenRetryMs` (60 s); as the tab shows again the retry goes at once.
 - One press at a time: a second one while `pending` is `busy`, except a
   reduction that covers more (every call, after a "no" to one call), which
   replaces the one being retried.
@@ -1020,7 +1069,7 @@ throw `{status, error, held, retryAfter}` for a non-200, `retryAfter` from
 the `Retry-After` header in seconds), `id()` (request ids,
 `[A-Za-z0-9_-]{16,64}`), `name(contactId)` (the asker's display name, or
 undefined), `locale` (the viewer's language), `pendingKey`, optionally
-`storage` and `sendBeaconLike` (above), and, if the product gives the
+`storage`, `sendBeaconLike` and `answerElsewhere` (above), and, if the product gives the
 server text digests, `textDigest({wordingId, locale, version})`. Call
 `remap()` when names arrive later.
 

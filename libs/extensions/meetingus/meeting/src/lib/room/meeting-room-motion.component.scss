@@ -38,8 +38,13 @@
       opacity 0.18s ease,
       display 0.18s allow-discrete;
   }
-  ::ng-deep .consent > [hidden] {
+  ::ng-deep .consent > :is([hidden], [data-empty]) {
     opacity: 0;
+  }
+  /* An empty slot is out of sight (kept in the accessibility tree, see
+     meeting-room.component.scss): nothing of it moves. */
+  ::ng-deep .consent:not(:has(> :not([hidden], [data-empty]))) {
+    transition: none;
   }
   ::ng-deep .consent > [data-shows='prompt'] {
     animation: smr-rise var(--smr-motion);
