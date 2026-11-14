@@ -15,8 +15,11 @@ import { IMeetingTile } from './meeting-room-view';
 
 /** The strip's inline padding: chips end this far inside its edge. */
 const STRIP_PAD = 6;
-/** A chip shortened to fit keeps at least this many `em` of its name. */
-const MIN_NAME_EM = 3;
+/**
+ * A chip shortened to fit keeps at least this many `em` of its name;
+ * with less room it shows its initials only.
+ */
+const MIN_NAME_EM = 2.5;
 
 const reducedMotion = () =>
   typeof matchMedia === 'function' &&
@@ -27,7 +30,7 @@ const reducedMotion = () =>
  * scrolls to, with a "+N" chip that opens the full list), or that full list.
  * A name is never cut by the strip's edge: the chip at the edge shortens its
  * name to end there (the full name stays in its title), or, with too little
- * room for a few letters, it is left to the "+N" chip. Internal to the room.
+ * room for a few letters, shows its initials only. Internal to the room.
  */
 @Component({
   selector: 'sneat-meeting-room-people',
@@ -144,14 +147,18 @@ export class MeetingRoomPeopleComponent {
 
   /**
    * Shortens the chip that runs past the strip's end so it ends at the edge,
-   * when its name keeps a few letters; the chips after it are then out of
-   * view and counted by "+N". Positions are measured with the strip at rest
-   * (scroll does not move `offsetLeft`), so a scroll never refits.
+   * when its name keeps a few letters, or else drops its name (initials
+   * only), so no name is cut by the edge; the chips after it are then out
+   * of view and counted by "+N". Positions are measured with the strip at
+   * rest (scroll does not move `offsetLeft`), so a scroll never refits.
    */
   private fit(): void {
     const ul = this.list().nativeElement;
     const items = Array.from(ul.children) as HTMLElement[];
-    for (const li of items) li.style.removeProperty('--smr-chip-max');
+    for (const li of items) {
+      li.style.removeProperty('--smr-chip-max');
+      li.classList.remove('bare');
+    }
     if (this.layout() !== 'strip') return;
     const edge = ul.clientWidth - STRIP_PAD;
     for (const li of items) {
@@ -162,6 +169,8 @@ export class MeetingRoomPeopleComponent {
       const fontSize = name ? parseFloat(getComputedStyle(name).fontSize) : 0;
       if (name && room >= rest + MIN_NAME_EM * (fontSize || 16)) {
         li.style.setProperty('--smr-chip-max', `${Math.floor(room)}px`);
+      } else if (room > 0) {
+        li.classList.add('bare');
       }
       break;
     }
