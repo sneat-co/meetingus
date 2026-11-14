@@ -497,3 +497,82 @@ for (const [name, query, words] of [
     await expect(page.getByTestId('consent-notice')).toHaveText(words);
   });
 }
+
+// A "can't be shown" line during the call, whatever the call records: the
+// stage stays the height it has without it (a line needs no taller stage),
+// and Exit and Mute stay on the screen, at a short wide window, a phone and
+// a desktop. MEETING_SHOTS=<dir> saves a screenshot of each.
+const PROBLEM_SIZES: Size[] = [
+  [640, 360],
+  [390, 844],
+  [1280, 800],
+];
+for (const cs of ['mismatch', 'unverified'] as const) {
+  for (const rec of ['recording', 'unknown', 'off'] as const) {
+    test(`consent problem line in the call, ${cs}, ${rec}: ${PROBLEM_SIZES.map(([w, h]) => `${w}x${h}`).join(' ')}`, async ({
+      browser,
+    }) => {
+      const failures: string[] = [];
+      for (const [w, h] of PROBLEM_SIZES) {
+        const ctx = await browser.newContext({
+          viewport: { width: w, height: h },
+        });
+        const errors: string[] = [];
+        const open = async (query: string) => {
+          const page = await ctx.newPage();
+          page.on('pageerror', (e) => errors.push(String(e)));
+          await page.goto(`./?${query}&lang=en`);
+          await page.waitForSelector('sneat-meeting-room .room');
+          await page.waitForTimeout(150);
+          await join()(page);
+          await page.evaluate(() => scrollTo(0, 0));
+          await page.waitForTimeout(250);
+          return page;
+        };
+        const stageH = (page: Page) =>
+          page.evaluate(
+            () =>
+              document
+                .querySelector('sneat-meeting-room .stage')
+                ?.getBoundingClientRect().height ?? 0,
+          );
+        // The same call without the line.
+        const plain = await stageH(await open(`present=3&cs=none&rec=${rec}`));
+        const page = await open(`present=3&cs=${cs}&rec=${rec}`);
+        const shots = process.env['MEETING_SHOTS'];
+        if (shots)
+          await page.screenshot({
+            path: `${shots}/${cs}-${rec}-${w}x${h}.png`,
+          });
+        const stage = await stageH(page);
+        if (stage > plain + 0.5)
+          failures.push(
+            `${w}x${h} stage grew ${Math.round(plain)} -> ${Math.round(stage)}`,
+          );
+        const bad = Object.entries(await page.evaluate(check, 'problem'))
+          .filter(([, v]) => v)
+          .map(([k, v]) => `${w}x${h} ${k}: ${v}`);
+        failures.push(...bad);
+        // Exit and Mute on the screen, whatever the stage's height.
+        const off = await page.evaluate(() =>
+          ['exit', 'mic-toggle']
+            .map((id) => {
+              const b = document
+                .querySelector(`[data-testid="${id}"]`)
+                ?.getBoundingClientRect();
+              return !b || b.height <= 0
+                ? `${id} missing`
+                : b.top < 0 || b.bottom > innerHeight + 0.5
+                  ? `${id} off screen ${Math.round(b.top)}..${Math.round(b.bottom)}/${innerHeight}`
+                  : '';
+            })
+            .filter(Boolean),
+        );
+        failures.push(...off.map((m) => `${w}x${h} ${m}`));
+        await ctx.close();
+        expect(errors, 'page errors').toEqual([]);
+      }
+      expect(failures).toEqual([]);
+    });
+  }
+}
