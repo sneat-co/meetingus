@@ -55,7 +55,7 @@ for (const [w, h] of PHONES) {
       // Nothing to scroll to, and no empty screen under the call.
       expect(
         await page.evaluate(
-          () => document.scrollingElement!.scrollHeight - innerHeight,
+          () => document.documentElement.scrollHeight - innerHeight,
         ),
       ).toBeLessThanOrEqual(0);
       expect(h - (room.y + room.height)).toBeLessThanOrEqual(16 + 1);
@@ -106,8 +106,8 @@ for (const [w, h, what] of SHORT) {
     const controls = await box(page, 'sneat-meeting-room-controls');
     const stage = await box(page, 'sneat-meeting-room .stage');
     const scroll = await page.evaluate(() => ({
-      x: document.scrollingElement!.scrollWidth - innerWidth,
-      y: document.scrollingElement!.scrollHeight - innerHeight,
+      x: document.documentElement.scrollWidth - innerWidth,
+      y: document.documentElement.scrollHeight - innerHeight,
     }));
     expect(scroll).toEqual({ x: 0, y: 0 });
     expect(controls.y).toBeGreaterThanOrEqual(0);
@@ -137,8 +137,10 @@ test('without fillScreen a narrow room keeps a bounded stage (a sidebar, a modal
   expect(
     await page.evaluate(
       () =>
-        getComputedStyle(document.querySelector('sneat-meeting-room .main')!)
-          .minHeight,
+        document.querySelector('sneat-meeting-room .main') &&
+        getComputedStyle(
+          document.querySelector('sneat-meeting-room .main') as Element,
+        ).minHeight,
     ),
   ).toMatch(/^(auto|0px)$/);
   await ctx.close();
