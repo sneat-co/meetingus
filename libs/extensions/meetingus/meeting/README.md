@@ -672,7 +672,14 @@ disclosure: {
 ```
 
 Pick the set with `consentLabelsFor(disclosure)` (`MEETING_CONSENT_LABEL_SETS`
-or your own sets). The component renders a request only when the set's
+or your own sets). **Your own sets:** the words added in 0.3.0 for a call
+that is or may be recording (`wordingMismatchCapturing`,
+`requestUnavailableCapturing`, `noticeUnavailableCapturing`,
+`decideLaterNoteCapturing`, `unknown`, `recordingMayBeOn`,
+`recordingNeutral`, `askNotAllowed`) are optional: a set without them gets
+the English ones, which never say recording is off. Give them in your
+language. (`MeetingConsentNotice` also gained members; a host that
+switches over it exhaustively must add them.) The component renders a request only when the set's
 `wordingId` and `locale` are the disclosure's and every fact is present
 (none has a default; `oneToOne` must agree with `kind`). Otherwise it shows
 no answer and one line: for a wording it does not have, "We can't show the
@@ -697,7 +704,8 @@ fails closed:** any other value, or none, is read as `unknown`
 (`consentRecordingState`): the pill stays red and says "Recording may be
 on" (`recordingMayBeOn`), the line says "We can't confirm whether this call
 is being recorded. Assume it is." (`unknown`), never "stopping", and nobody
-is offered Start or a busy Stop. A request may carry `unverified` (not what the server hashed, or no
+is offered Start. Whoever may control recording is offered Stop: act as if
+it records (stopping a stopped recording is harmless). A request may carry `unverified` (not what the server hashed, or no
 wording in this locale: "can't be shown right now", no answer) and
 `withdrawOnly` (no request is open but a yes stands: only taking it back
 is offered). **A yes in force can always be taken back:** beside a request
@@ -716,7 +724,8 @@ replaces a narrower "no" still being retried.
   disclosure in full, and the choices, none of them selected. A series: "Yes,
   record all calls", "Only this call", "No". One call: "Yes, record this
   call", "No". Both add "Decide later" ("Recording stays off until you
-  answer."), the same size as the answers but the quiet one, which puts the
+  answer." while recording is known to be off; while it is or may be on,
+  "Not answering counts as no.", `decideLaterNoteCapturing`), the same size as the answers but the quiet one, which puts the
   prompt away without answering (it counts as not agreed) and leaves a small "Recording
   request · Answer" chip that brings it back. One-to-one requests (series
   and single call) leave out every sentence about a group or sharing.
@@ -819,7 +828,9 @@ is not off and every 15 s otherwise (never under 2 s), sends the last
 the tab is hidden. After `unknownAfterFailures` (2) failed reads in a row,
 or a `consent_unavailable` read, the last state stays with `recording:
 'unknown'` (the answer and its withdrawal stay; never "not recording" from
-a stale read) until a read succeeds. It exposes `state()` (the component's `state`),
+a stale read) until a read succeeds. With nothing shown yet, the state is
+`{ recording: 'unknown' }` alone: the "Recording may be on" pill, never no
+pill. It exposes `state()` (the component's `state`),
 `labels()`, `notice()`, `pending()`, `canRequest()`, `view()` and
 `error()`.
 
@@ -830,10 +841,12 @@ a stale read) until a read succeeds. It exposes `state()` (the component's `stat
   it again." A yes whose request changed on screen since it was drawn, or
   that is `unverified`, is not sent. No answer: "Your answer was not saved.
   Please try again."; a 429: "Too many tries…"; `consent_unavailable`:
-  "…not available right now. Recording stays off."
+  "…not available right now." ("Recording stays off." added only while
+  recording is known to be off).
 - **A "no" or a withdrawal** is retried with the same body (so the server
   replays it) until it is stored: after a 503 (`not_persisted`, `held`
-  true or false: the same words), a 429 or no answer, waiting at least
+  true or false: the same words), a 429, no answer, or a refusal with
+  `consent_unavailable` (never dropped: kept and sent again), waiting at least
   `Retry-After`, doubling up to 30 s. Meanwhile, for **any withdrawal**
   (notice `retrying_withdrawal`, whatever the recording state, even when
   no reply came at all): "Not saved yet — retrying. Recording stops as

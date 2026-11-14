@@ -285,6 +285,10 @@ function check(want: Shows): Record<string, string> {
   const ctl = q('sneat-meeting-room-controls');
   // Exit and Mute in view (the room's promise above its 220 px stage
   // floor: a window under ~460 px less a toolbar cannot hold both).
+  // NOTE: skipped when the stage is 221 px or less (at its floor): there
+  // the room makes no such promise, so a state that squeezes the stage to
+  // its floor is not checked here. Tests that must hold Exit and Mute at
+  // any stage height check them on their own (see the in-call problem line).
   const stage = q('sneat-meeting-room .stage');
   if (call && (!stage || R(stage).height > 221)) {
     out['exit'] = seen(q('[data-testid="exit"]'), 'exit');
@@ -606,9 +610,19 @@ const PROBLEM_SIZES: Size[] = [
   [390, 844],
   [1280, 800],
 ];
+// English in every recording state; German and Russian (longer lines) in
+// a capturing and a known-off one.
+const PROBLEM_RUNS = [
+  ...(['recording', 'unknown', 'off'] as const).map(
+    (rec) => ['en', rec] as const,
+  ),
+  ...(['de', 'ru'] as const).flatMap((lang) =>
+    (['unknown', 'off'] as const).map((rec) => [lang, rec] as const),
+  ),
+];
 for (const cs of ['mismatch', 'unverified'] as const) {
-  for (const rec of ['recording', 'unknown', 'off'] as const) {
-    test(`consent problem line in the call, ${cs}, ${rec}: ${PROBLEM_SIZES.map(([w, h]) => `${w}x${h}`).join(' ')}`, async ({
+  for (const [lang, rec] of PROBLEM_RUNS) {
+    test(`consent problem line in the call, ${cs}, ${rec}, ${lang}: ${PROBLEM_SIZES.map(([w, h]) => `${w}x${h}`).join(' ')}`, async ({
       browser,
     }) => {
       const failures: string[] = [];
@@ -620,7 +634,7 @@ for (const cs of ['mismatch', 'unverified'] as const) {
         const open = async (query: string) => {
           const page = await ctx.newPage();
           page.on('pageerror', (e) => errors.push(String(e)));
-          await page.goto(`./?${query}&lang=en`);
+          await page.goto(`./?${query}&lang=${lang}`);
           await page.waitForSelector('sneat-meeting-room .room');
           await page.waitForTimeout(150);
           await join()(page);
@@ -641,7 +655,7 @@ for (const cs of ['mismatch', 'unverified'] as const) {
         const shots = process.env['MEETING_SHOTS'];
         if (shots)
           await page.screenshot({
-            path: `${shots}/${cs}-${rec}-${w}x${h}.png`,
+            path: `${shots}/${cs}-${rec}-${lang}-${w}x${h}.png`,
           });
         const stage = await stageH(page);
         if (stage > plain + 0.5)
@@ -668,10 +682,138 @@ for (const cs of ['mismatch', 'unverified'] as const) {
             .filter(Boolean),
         );
         failures.push(...off.map((m) => `${w}x${h} ${m}`));
+        // The line itself on the screen (not only present and non-empty),
+        // never under the controls.
+        const line = await page.evaluate(() => {
+          const el = document.querySelector('[data-testid="consent-problem"]');
+          const b = el?.getBoundingClientRect();
+          const c = document
+            .querySelector('sneat-meeting-room-controls')
+            ?.getBoundingClientRect();
+          if (!b || b.height <= 0 || !el?.textContent?.trim())
+            return 'problem line missing';
+          if (
+            b.top < -0.5 ||
+            b.left < -0.5 ||
+            b.bottom > innerHeight + 0.5 ||
+            b.right > innerWidth + 0.5
+          )
+            return `problem line off screen ${Math.round(b.top)}..${Math.round(b.bottom)}/${innerHeight}`;
+          if (
+            c &&
+            b.left < c.right - 1 &&
+            c.left < b.right - 1 &&
+            b.top < c.bottom - 1 &&
+            c.top < b.bottom - 1
+          )
+            return 'problem line over the controls';
+          return '';
+        });
+        if (line) failures.push(`${w}x${h} ${line}`);
         await ctx.close();
         expect(errors, 'page errors').toEqual([]);
       }
       expect(failures).toEqual([]);
     });
   }
+}
+
+// Review of #3573 (round 4): words that say recording is or stays off only
+// when it is known to be off; unknown always shows the pill, and whoever
+// controls recording is offered Stop. MEETING_CONSENT_SHOTS=<dir> saves a
+// screenshot of each at a phone and a desktop size.
+const LATER_STAYS_OFF = 'Recording stays off until you answer.';
+for (const [name, query, off] of [
+  ['asked-waiting', 'present=3&cs=series&ag=turn', true],
+  ['asked-while-recording', 'present=3&cs=askedrec&ag=turn', false],
+  ['asked-unknown', 'present=3&cs=askedunknown&ag=turn', false],
+] as const) {
+  for (const [size, w, h] of SHOT_SIZES) {
+    test(`consent decide-later note ${name} ${size}`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`./?${query}&lang=en`);
+      await page.waitForSelector('sneat-meeting-room .room');
+      await join()(page);
+      const later = page.getByTestId('consent-later');
+      await expect(later).toBeVisible();
+      if (off) await expect(later).toContainText(LATER_STAYS_OFF);
+      else {
+        await expect(later).toContainText('Not answering counts as no.');
+        await expect(page.locator('sneat-meeting-room')).not.toContainText(
+          /stays off/,
+        );
+      }
+      if (SHOTS) {
+        await later.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `${SHOTS}/later-${name}-${size}.png` });
+      }
+    });
+  }
+}
+for (const [name, query, words] of [
+  [
+    'unavailable-recording',
+    'present=3&cs=recording&ag=turn&notice=unavailable',
+    'Your answer was not saved: recording consent is not available right now.',
+  ],
+  [
+    'unavailable-unknown',
+    'present=3&cs=unknown&ag=turn&notice=unavailable',
+    'Your answer was not saved: recording consent is not available right now.',
+  ],
+  [
+    'unavailable-off',
+    'present=3&cs=no&ag=turn&notice=unavailable',
+    'Your answer was not saved: recording consent is not available right now. Recording stays off.',
+  ],
+] as const) {
+  test(`consent ${name} words`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`./?${query}&lang=en`);
+    await page.waitForSelector('sneat-meeting-room .room');
+    await join()(page);
+    await expect(page.getByTestId('consent-notice')).toHaveText(words);
+    if (SHOTS) {
+      await page.screenshot({ path: `${SHOTS}/notice-${name}-phone.png` });
+    }
+  });
+}
+for (const [size, w, h] of SHOT_SIZES) {
+  test(`consent unknown with nothing shown yet: the pill ${size}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto(`./?present=3&cs=unknownonly&ag=turn&lang=en`);
+    await page.waitForSelector('sneat-meeting-room .room');
+    await join()(page);
+    const pill = page.getByTestId('recording');
+    await expect(pill).toHaveText('Recording may be on');
+    await expect(pill).toHaveAttribute('data-state', 'unknown');
+    await expect(page.getByTestId('recording-line')).toHaveText(
+      UNKNOWN_WORDS.en.line,
+    );
+    // Announced once: by the room's live region.
+    await expect(page.locator('[aria-live]')).toHaveCount(1);
+    if (SHOTS) {
+      await page.screenshot({ path: `${SHOTS}/unknown-only-${size}.png` });
+    }
+  });
+
+  test(`consent unknown: whoever controls recording gets Stop ${size}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto(`./?present=3&cs=unknownhost&ag=turn&lang=en`);
+    await page.waitForSelector('sneat-meeting-room .room');
+    await join()(page);
+    const ctl = page.getByTestId('recording-control');
+    await expect(ctl).toHaveText('Stop recording');
+    await expect(ctl).toBeEnabled();
+    await expect(page.getByTestId('consent-change')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(/Start recording/);
+    if (SHOTS) {
+      await ctl.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${SHOTS}/unknown-stop-${size}.png` });
+    }
+  });
 }

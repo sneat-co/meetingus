@@ -633,7 +633,7 @@ describe('MeetingConsentComponent', () => {
   });
 
   // Review of #3573 (round 3).
-  it('recording unknown: says to assume it is, and offers no "Stopping…" button', async () => {
+  it('recording unknown: says to assume it is, and offers Stop (never Start) to who may', async () => {
     await set({
       mine: 'series',
       recording: 'unknown',
@@ -642,8 +642,71 @@ describe('MeetingConsentComponent', () => {
     expect(text('recording-line')).toBe(
       "We can't confirm whether this call is being recorded. Assume it is.",
     );
-    expect(el('recording-control')).toBeNull();
-    expect(root().textContent).not.toMatch(/stopping/i);
+    const stop = must('recording-control');
+    expect(stop.getAttribute('data-control')).toBe('stop');
+    expect(stop.textContent?.trim()).toBe('Stop recording');
+    expect(stop.hasAttribute('disabled')).toBe(false);
+    expect(root().textContent).not.toMatch(/stopping|start recording/i);
+    stop.click();
+    expect(host.stopped).toBe(1);
+    expect(host.started).toBe(0);
+    // "Change my answer" stays: a withdrawal is always one press away.
+    expect(el('consent-change')).not.toBeNull();
+  });
+
+  it('keyboard focus stays on Stop when recording turns unknown', async () => {
+    await set({
+      mine: 'series',
+      recording: 'recording',
+      canControlRecording: true,
+    });
+    const stop = must('recording-control');
+    stop.focus();
+    await set({
+      mine: 'series',
+      recording: 'unknown',
+      canControlRecording: true,
+    });
+    expect(must('recording-control')).toBe(stop);
+    expect(document.activeElement).toBe(stop);
+  });
+
+  // Review of #3573 (round 4).
+  it('B2: "Decide later" says recording stays off only when it is known off', async () => {
+    const cases: [IMeetingConsentState['recording'], string][] = [
+      ['off', 'Recording stays off until you answer.'],
+      ['waiting', 'Recording stays off until you answer.'],
+      ['failed', 'Recording stays off until you answer.'],
+      ['starting', 'Not answering counts as no.'],
+      ['recording', 'Not answering counts as no.'],
+      ['stopping', 'Not answering counts as no.'],
+      ['unknown', 'Not answering counts as no.'],
+    ];
+    for (const [recording, note] of cases) {
+      await set({ mine: 'needed', recording });
+      const later = must('consent-later');
+      expect(later.querySelector('.n')?.textContent?.trim(), recording).toBe(
+        note,
+      );
+    }
+  });
+
+  it('B1: a refused answer says "stays off" only when recording is known off', async () => {
+    host.notice.set('unavailable');
+    await set({ mine: 'series', recording: 'unknown' });
+    expect(text('consent-notice')).toBe(
+      'Your answer was not saved: recording consent is not available right now.',
+    );
+    await set({ mine: 'series', recording: 'off' });
+    expect(text('consent-notice')).toBe(
+      'Your answer was not saved: recording consent is not available right now. Recording stays off.',
+    );
+  });
+
+  it('m4: the problem line is said once, by the room’s live region, not by its own status role', async () => {
+    await set({ request: { ...consentRequest('series'), unverified: true } });
+    expect(must('consent-problem').getAttribute('role')).toBeNull();
+    expect(must('consent-problem').hasAttribute('aria-live')).toBe(false);
   });
 
   it('the "can’t be shown" line says "Recording stays off." only when it is known to be off', async () => {

@@ -143,6 +143,9 @@ const REDUCTIONS: readonly MeetingConsentWireChoice[] = [
 const reach = (c: MeetingConsentWireChoice): number =>
   c === 'no_series' || c === 'withdraw_series' ? 2 : 1;
 
+/** A reduction refused with `consent_unavailable`: retried like a failure to reach the server. */
+const UNAVAILABLE = { reason: 'consent_unavailable' } as const;
+
 /** The notice while a reduction retries: a withdrawal always says recording stops once saved. */
 const retryNotice = (b: IMeetingConsentAnswerRequest): MeetingConsentNotice =>
   b.choice.startsWith('withdraw_') ? 'retrying_withdrawal' : 'retrying';
@@ -814,6 +817,12 @@ export class MeetingConsentClient {
           ctl,
           (r) => r.view,
         );
+        // Consent is down for now: the answer is not stored, and the server
+        // still takes a withdrawal once it is back. Kept and sent again,
+        // never dropped (capture may be on meanwhile).
+        if (res.outcome === 'refused' && res.reason === 'consent_unavailable') {
+          throw UNAVAILABLE;
+        }
         this.noticeSig.set(
           res.outcome === 'refused'
             ? this.refusalNotice(res.reason)
@@ -822,8 +831,8 @@ export class MeetingConsentClient {
         return done(res.outcome);
       } catch (e) {
         if (this.destroyed || ctl.signal.aborted) return done('aborted');
-        const err = transportError(e);
-        if (err.reason === 'invalid_request') {
+        const err = e === UNAVAILABLE ? undefined : transportError(e);
+        if (err?.reason === 'invalid_request') {
           this.errorSig.set(err);
           this.noticeSig.set('not_saved');
           return done('failed');
@@ -1006,9 +1015,10 @@ export class MeetingConsentClient {
     if (seq <= this.adopted || !isMeetingConsentReasonView(body)) return false;
     this.adopted = seq;
     this.errorSig.set({ reason: body.reason });
-    if (body.reason === 'consent_unavailable' && this.stateSig()) {
-      // The disclosure source is down mid-call: the server still takes a
-      // withdrawal, and capture may be on. Keep the answer, fail closed.
+    if (body.reason === 'consent_unavailable') {
+      // The disclosure source is down: the server still takes a
+      // withdrawal, and capture may be on. Keep the answer (if any is
+      // shown), fail closed: "Recording may be on".
       this.unknown();
     } else {
       // A stranger (not_found): nothing of theirs to show.
@@ -1021,15 +1031,19 @@ export class MeetingConsentClient {
 
   /**
    * Fails closed: the last state stays (the answer, its withdrawal) with
-   * `recording: 'unknown'`: the pill stays and nobody is offered Start.
+   * `recording: 'unknown'`: the pill says "Recording may be on" and nobody
+   * is offered Start. With nothing shown yet, a state of `unknown` alone:
+   * never no pill, which would read as "not recording".
    */
   private unknown(): void {
     const s = this.stateSig();
-    if (!s) return;
     this.stale = true;
     this.mapped++;
-    if (s.recording !== 'unknown')
+    if (!s) {
+      this.stateSig.set({ recording: 'unknown', canControlRecording: false });
+    } else if (s.recording !== 'unknown') {
       this.stateSig.set({ ...s, recording: 'unknown' });
+    }
   }
 
   /** The view as the component's state; only the newest mapping lands. */

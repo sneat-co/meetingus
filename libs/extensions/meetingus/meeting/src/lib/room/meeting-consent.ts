@@ -183,12 +183,12 @@ export interface IMeetingConsentLabels {
   draftNotice: string;
   /** Shown instead of a request in a wording this set is not, while recording is known to be off: ends "Recording stays off." */
   wordingMismatch: string;
-  /** `wordingMismatch` while the call is, or may be, recording (`starting`, `recording`, `stopping`, `unknown`): nothing about recording, the pill carries it. */
-  wordingMismatchCapturing: string;
+  /** `wordingMismatch` while the call is, or may be, recording (`starting`, `recording`, `stopping`, `unknown`): nothing about recording, the pill carries it. Optional: English when left out. */
+  wordingMismatchCapturing?: string;
   /** Shown instead of a request whose disclosure lacks a fact, or that is not what the server hashed, while recording is known to be off: ends "Recording stays off." */
   requestUnavailable: string;
-  /** `requestUnavailable` while the call is, or may be, recording: nothing about recording, the pill carries it. */
-  requestUnavailableCapturing: string;
+  /** `requestUnavailable` while the call is, or may be, recording: nothing about recording, the pill carries it. Optional: English when left out. */
+  requestUnavailableCapturing?: string;
   /** Who asked, when the host has no name for them (never an id). */
   askedByUnknown: (t: IMeetingConsentFacts) => string;
   /** An answer refused because the request changed (`stale_disclosure`, `state_changed`): NOT saved. */
@@ -203,8 +203,10 @@ export interface IMeetingConsentLabels {
   noticeRetryingWithdrawal: string;
   /** An answer that could not be saved (no answer from the server, or refused). */
   noticeNotSaved: string;
-  /** An answer refused because consent is not available right now. */
+  /** An answer refused because consent is not available right now, while recording is known to be off: ends "Recording stays off." */
   noticeUnavailable: string;
+  /** `noticeUnavailable` while the call is, or may be, recording: nothing about recording. Optional: English when left out. */
+  noticeUnavailableCapturing?: string;
   /** Too many answers or requests in a short time (429). */
   noticeTooMany: string;
   /** Asking refused: someone else's request is open. */
@@ -214,7 +216,7 @@ export interface IMeetingConsentLabels {
   /** Asking failed or was refused for another reason. */
   askNotSent: string;
   /** Asking refused: the viewer may not ask now (no right, not connected, a cancelled meeting). Trying again does not help. */
-  askNotAllowed: string;
+  askNotAllowed?: string;
   seriesTitle: (t: IMeetingConsentText) => string;
   callTitle: string;
   changeTitle: string;
@@ -231,8 +233,10 @@ export interface IMeetingConsentLabels {
   yesCall: string;
   /** Closes the prompt without answering (counts as not agreed). */
   decideLater: string;
-  /** Under "Decide later": what putting it off means. */
+  /** Under "Decide later": what putting it off means, while recording is known to be off ("Recording stays off until you answer."). */
   decideLaterNote: string;
+  /** Under "Decide later" while the call is, or may be, recording: nothing about recording being off. Optional: English when left out. */
+  decideLaterNoteCapturing?: string;
   /** On the text's foot while more of it is below (a scroll hint). */
   scrollForMore: string;
   /** The chip that re-opens a prompt put off: "Recording request · Answer". */
@@ -265,13 +269,13 @@ export interface IMeetingConsentLabels {
   /** Recording, said to a viewer whose yes covers this call. */
   recording: string;
   /** Recording, said to anyone else (never "everyone here agreed" to someone who has not). */
-  recordingNeutral: string;
+  recordingNeutral?: string;
   starting: string;
   stopping: string;
-  /** Not known whether capture is on (`unknown`): assume it is. Never "stopping". */
-  unknown: string;
-  /** The room's pill while `unknown`: "Recording may be on" (red, as recording). */
-  recordingMayBeOn: string;
+  /** Not known whether capture is on (`unknown`): assume it is. Never "stopping". Optional: English when left out. */
+  unknown?: string;
+  /** The room's pill while `unknown`: "Recording may be on" (red, as recording). Optional: English when left out. */
+  recordingMayBeOn?: string;
   failed: string;
   /** After a series withdrawal only. */
   withdrawnNote: (t: IMeetingConsentText) => string;
@@ -289,7 +293,7 @@ const by = (t: IMeetingConsentText, mentor: string, creator: string) =>
   t.approver === 'mentor' ? mentor : creator;
 
 /** English, matching consent wording draft v1 (DRAFT: not approved legal text). */
-export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
+export const MEETING_CONSENT_LABELS_EN: Required<IMeetingConsentLabels> = {
   wordingId: MEETING_CONSENT_WORDING_V1_DRAFT,
   locale: 'en',
   draftNotice: 'Draft wording, not yet reviewed',
@@ -311,6 +315,8 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
   noticeNotSaved: 'Your answer was not saved. Please try again.',
   noticeUnavailable:
     'Your answer was not saved: recording consent is not available right now. Recording stays off.',
+  noticeUnavailableCapturing:
+    'Your answer was not saved: recording consent is not available right now.',
   noticeTooMany: 'Too many tries. Please wait a moment and try again.',
   askOpen: 'Someone else has already asked. Their request is still open.',
   askLimit:
@@ -367,6 +373,7 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
   yesCall: 'Yes, record this call',
   decideLater: 'Decide later',
   decideLaterNote: 'Recording stays off until you answer.',
+  decideLaterNoteCapturing: 'Not answering counts as no.',
   scrollForMore: 'Scroll for more',
   deferredChip: 'Recording request',
   deferredAnswer: 'Answer',
@@ -416,7 +423,7 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
 };
 
 /** German translation of draft v1 (DRAFT, not reviewed). */
-export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
+export const MEETING_CONSENT_LABELS_DE: Required<IMeetingConsentLabels> = {
   wordingId: MEETING_CONSENT_WORDING_V1_DRAFT,
   locale: 'de',
   draftNotice: 'Entwurf, noch nicht geprüft',
@@ -440,6 +447,8 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
     'Deine Antwort wurde nicht gespeichert. Bitte versuche es noch einmal.',
   noticeUnavailable:
     'Deine Antwort wurde nicht gespeichert: Die Zustimmung zur Aufnahme ist gerade nicht verfügbar. Es wird nicht aufgenommen.',
+  noticeUnavailableCapturing:
+    'Deine Antwort wurde nicht gespeichert: Die Zustimmung zur Aufnahme ist gerade nicht verfügbar.',
   noticeTooMany:
     'Zu viele Versuche. Bitte warte einen Moment und versuche es dann noch einmal.',
   askOpen: 'Jemand anderes hat schon gefragt. Diese Anfrage ist noch offen.',
@@ -501,6 +510,7 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
   yesCall: 'Ja, dieses Treffen aufnehmen',
   decideLater: 'Später entscheiden',
   decideLaterNote: 'Bis zu deiner Antwort wird nicht aufgenommen.',
+  decideLaterNoteCapturing: 'Keine Antwort zählt als Nein.',
   scrollForMore: 'Nach unten scrollen',
   deferredChip: 'Anfrage zur Aufnahme',
   deferredAnswer: 'Antworten',
@@ -551,7 +561,7 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
 };
 
 /** Russian translation of draft v1 (DRAFT, not reviewed). */
-export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
+export const MEETING_CONSENT_LABELS_RU: Required<IMeetingConsentLabels> = {
   wordingId: MEETING_CONSENT_WORDING_V1_DRAFT,
   locale: 'ru',
   draftNotice: 'Черновик текста, ещё не проверен',
@@ -572,6 +582,8 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
   noticeNotSaved: 'Ваш ответ не сохранён. Попробуйте ещё раз.',
   noticeUnavailable:
     'Ваш ответ не сохранён: согласие на запись сейчас недоступно. Запись не ведётся.',
+  noticeUnavailableCapturing:
+    'Ваш ответ не сохранён: согласие на запись сейчас недоступно.',
   noticeTooMany: 'Слишком много попыток. Подождите немного и попробуйте снова.',
   askOpen: 'Кто-то уже предложил запись. Этот запрос ещё открыт.',
   askLimit:
@@ -627,6 +639,7 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
   yesCall: 'Да, записать эту встречу',
   decideLater: 'Решить позже',
   decideLaterNote: 'Пока вы не ответите, запись не ведётся.',
+  decideLaterNoteCapturing: 'Если не ответить, это считается отказом.',
   scrollForMore: 'Прокрутите вниз',
   deferredChip: 'Запрос на запись',
   deferredAnswer: 'Ответить',
@@ -747,6 +760,43 @@ export function consentProblem(
   return undefined;
 }
 
+/** The label words a set may leave out: English stands in. */
+type MeetingConsentOptionalWord =
+  | 'wordingMismatchCapturing'
+  | 'requestUnavailableCapturing'
+  | 'noticeUnavailableCapturing'
+  | 'decideLaterNoteCapturing'
+  | 'askNotAllowed'
+  | 'recordingNeutral'
+  | 'unknown'
+  | 'recordingMayBeOn';
+
+/** A word a set may leave out (a set of its own made before it): the safe English one stands in. */
+function word(l: IMeetingConsentLabels, k: MeetingConsentOptionalWord): string {
+  return l[k] || MEETING_CONSENT_LABELS_EN[k];
+}
+
+/** Recording is known to be off (`off`, `waiting`, `failed`): only then may words say it is or stays off. */
+function knownOff(
+  recording: MeetingConsentRecordingState | undefined,
+): boolean {
+  return !capturing(consentRecordingState(recording));
+}
+
+/**
+ * Under "Decide later": "Recording stays off until you answer." only while
+ * recording is known to be off; otherwise words that say nothing about
+ * recording being off (`decideLaterNoteCapturing`).
+ */
+export function consentDecideLaterNote(
+  l: IMeetingConsentLabels,
+  recording: MeetingConsentRecordingState | undefined,
+): string {
+  return knownOff(recording)
+    ? l.decideLaterNote
+    : word(l, 'decideLaterNoteCapturing');
+}
+
 /**
  * The "can't be shown" line for a `consentProblem`. It says "Recording
  * stays off." only while recording is known to be off (`off`, `waiting`,
@@ -759,14 +809,14 @@ export function consentProblemText(
   l: IMeetingConsentLabels,
   recording: MeetingConsentRecordingState,
 ): string {
-  const on = capturing(consentRecordingState(recording));
+  const off = knownOff(recording);
   return problem === 'wording'
-    ? on
-      ? l.wordingMismatchCapturing
-      : l.wordingMismatch
-    : on
-      ? l.requestUnavailableCapturing
-      : l.requestUnavailable;
+    ? off
+      ? l.wordingMismatch
+      : word(l, 'wordingMismatchCapturing')
+    : off
+      ? l.requestUnavailable
+      : word(l, 'requestUnavailableCapturing');
 }
 
 /**
@@ -1068,11 +1118,11 @@ export function consentStatusText(
       // "Everyone here agreed" only to someone whose yes covers this call.
       return state.mine === 'series' || state.mine === 'call'
         ? l.recording
-        : l.recordingNeutral;
+        : word(l, 'recordingNeutral');
     case 'stopping':
       return l.stopping;
     case 'unknown':
-      return l.unknown;
+      return word(l, 'unknown');
     case 'failed':
       return l.failed;
     default:
@@ -1104,10 +1154,12 @@ export function consentControl(
       return 'stop';
     case 'starting':
       return 'starting';
+    // Not known: act as if it records. Stop (harmless if it does not),
+    // never Start.
+    case 'unknown':
+      return 'stop';
     case 'stopping':
       return 'stopping';
-    // Not known: neither a busy "Stopping…" (it would claim a stop) nor Start.
-    case 'unknown':
     case 'waiting':
       return undefined;
     default:
@@ -1153,7 +1205,11 @@ export function meetingConsentRecording(
     case 'stopping':
       return { state: recording, spoken: said };
     case 'unknown':
-      return { state: recording, spoken: said, label: l.recordingMayBeOn };
+      return {
+        state: recording,
+        spoken: said,
+        label: word(l, 'recordingMayBeOn'),
+      };
     default:
       return said ? { state: 'off', spoken: said } : undefined;
   }
@@ -1181,10 +1237,10 @@ export type MeetingConsentNotice =
 
 /**
  * The sentence of a notice. `retrying_withdrawal` always says recording
- * stops once saved. Give `recording` (the state's) for `retrying`:
- * while capture is or may be on (`starting`, `recording`, `stopping`,
- * `unknown`) the words say recording stops once the answer is saved, never
- * that it "stays off".
+ * stops once saved. Give `recording` (the state's) for `retrying` and
+ * `unavailable`: they say recording is or stays off only while it is known
+ * to be off (`off`, `waiting`, `failed`). While capture is or may be on, or
+ * no state is given, they never do.
  */
 export function consentNoticeText(
   notice: MeetingConsentNotice,
@@ -1197,13 +1253,15 @@ export function consentNoticeText(
     case 'retrying_withdrawal':
       return l.noticeRetryingWithdrawal;
     case 'retrying':
-      // A "no": capture on (or maybe on) means it stops once this is saved.
-      return recording !== undefined &&
-        capturing(consentRecordingState(recording))
-        ? l.noticeRetryingWithdrawal
-        : l.noticeRetrying;
+      // A "no": capture on (or maybe on, or not given) means it stops once
+      // this is saved; "stays off" only when it is known off.
+      return knownOff(recording)
+        ? l.noticeRetrying
+        : l.noticeRetryingWithdrawal;
     case 'unavailable':
-      return l.noticeUnavailable;
+      return knownOff(recording)
+        ? l.noticeUnavailable
+        : word(l, 'noticeUnavailableCapturing');
     case 'too_many':
       return l.noticeTooMany;
     case 'ask_open':
@@ -1213,7 +1271,7 @@ export function consentNoticeText(
     case 'ask_not_sent':
       return l.askNotSent;
     case 'ask_not_allowed':
-      return l.askNotAllowed;
+      return word(l, 'askNotAllowed');
     default:
       return l.noticeNotSaved;
   }

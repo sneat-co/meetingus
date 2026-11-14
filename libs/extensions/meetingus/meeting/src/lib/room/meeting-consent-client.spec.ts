@@ -7,6 +7,7 @@ import {
   IMeetingConsentWithdrawal,
   MEETING_CONSENT_LABELS_DE,
   MEETING_CONSENT_LABELS_EN,
+  MEETING_CONSENT_LABELS_RU,
   consentChoiceResult,
   consentNoticeText,
   consentProblem,
@@ -597,7 +598,11 @@ describe('MeetingConsentClient', () => {
       await flush();
       expect(client.notice()).toBe('retrying');
       expect(client.pending()).toBe(true);
-      const retrying = consentNoticeText('retrying', MEETING_CONSENT_LABELS_EN);
+      const retrying = consentNoticeText(
+        'retrying',
+        MEETING_CONSENT_LABELS_EN,
+        client.state()?.recording,
+      );
       expect(retrying).toBe('Not saved yet — retrying. Recording stays off.');
       await vi.advanceTimersByTimeAsync(1999);
       expect(answers.length).toBe(1);
@@ -798,9 +803,16 @@ describe('MeetingConsentClient', () => {
       'ask_open',
       'ask_limit',
       'ask_not_sent',
+      'retrying_withdrawal',
+      'ask_not_allowed',
     ] as const;
-    for (const l of [MEETING_CONSENT_LABELS_EN, MEETING_CONSENT_LABELS_DE]) {
-      const texts = notices.map((n) => consentNoticeText(n, l));
+    for (const l of [
+      MEETING_CONSENT_LABELS_EN,
+      MEETING_CONSENT_LABELS_DE,
+      MEETING_CONSENT_LABELS_RU,
+    ]) {
+      // Known off, so "retrying" (a "no") and "retrying_withdrawal" differ.
+      const texts = notices.map((n) => consentNoticeText(n, l, 'off'));
       expect(new Set(texts).size).toBe(notices.length);
       for (const t of texts) expect(t.trim()).not.toBe('');
     }
@@ -1340,6 +1352,114 @@ describe('MeetingConsentClient', () => {
       answers[0].answer.reject(new Error('offline'));
       await flush();
       expect(await client.answer(press('no'))).toBe('busy');
+    });
+
+    // Review of #3573 (round 4).
+    it('B1: a yes refused with consent_unavailable while capture may be on: "unavailable", never "stays off"', async () => {
+      await startWith(yesRecording());
+      await vi.advanceTimersByTimeAsync(5000);
+      reads[1].answer.resolve(V['consentUnavailable']);
+      await flush();
+      expect(client.state()?.recording).toBe('unknown');
+      const done = client.answer(press('call'));
+      answers[0].answer.resolve({
+        outcome: 'refused',
+        reason: 'consent_unavailable',
+      } as IMeetingConsentAnswerResponse);
+      expect(await done).toBe('refused');
+      expect(client.notice()).toBe('unavailable');
+      const said = consentNoticeText(
+        'unavailable',
+        MEETING_CONSENT_LABELS_EN,
+        client.state()?.recording,
+      );
+      expect(said).toBe(
+        'Your answer was not saved: recording consent is not available right now.',
+      );
+      expect(said).not.toMatch(/stays off/);
+    });
+
+    it('B1: a withdrawal refused with consent_unavailable is kept and retried, never dropped', async () => {
+      const pendingKey = { spaceID: 's', meetingID: 'm', userID: 'u' };
+      const stored = new Map<string, string>();
+      client.destroy();
+      client = make({
+        pendingKey,
+        storage: {
+          get: (k) => stored.get(k) ?? null,
+          set: (k, v) => void stored.set(k, v),
+          remove: (k) => void stored.delete(k),
+        },
+      });
+      await startWith(yesRecording());
+      const done = client.answer(press('withdraw-series'));
+      const sent = answers[0].req;
+      expect(sent.choice).toBe('withdraw_series');
+      answers[0].answer.resolve({
+        outcome: 'refused',
+        reason: 'consent_unavailable',
+      } as IMeetingConsentAnswerResponse);
+      await flush();
+      expect(client.notice()).toBe('retrying_withdrawal');
+      expect(client.pending()).toBe(true);
+      expect(stored.size).toBe(1);
+      // Sent again, the same body, until it is stored.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(answers.length).toBe(2);
+      expect(answers[1].req).toEqual(sent);
+      answers[1].answer.resolve({
+        outcome: 'recorded',
+        view: { ...yesRecording(), mine: 'withdrawn', etag: 'w2' },
+      });
+      expect(await done).toBe('recorded');
+      expect(client.notice()).toBeUndefined();
+      expect(client.pending()).toBe(false);
+      expect(stored.size).toBe(0);
+    });
+
+    it('B1: a "no" refused with consent_unavailable is retried too', async () => {
+      await startWith(view('open'));
+      void client.answer(press('no'));
+      answers[0].answer.resolve({
+        outcome: 'refused',
+        reason: 'consent_unavailable',
+      } as IMeetingConsentAnswerResponse);
+      await flush();
+      expect(client.notice()).toBe('retrying');
+      expect(client.pending()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(answers.length).toBe(2);
+    });
+
+    it('M1 (round 4): failed first reads, with nothing shown yet, show "unknown"', async () => {
+      client.start();
+      reads[0].answer.reject(new Error('offline'));
+      await flush();
+      expect(client.state()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(60_000);
+      reads[1].answer.reject(new Error('offline'));
+      await flush();
+      expect(client.state()).toEqual({
+        recording: 'unknown',
+        canControlRecording: false,
+      });
+      // A real view replaces it.
+      await vi.advanceTimersByTimeAsync(60_000);
+      reads[2].answer.resolve(view('fresh'));
+      await flush();
+      expect(client.state()?.recording).toBe('off');
+    });
+
+    it('M1 (round 4): a first read of consent_unavailable shows "unknown"; not_found still clears', async () => {
+      await startWith(V['consentUnavailable']);
+      expect(client.state()).toEqual({
+        recording: 'unknown',
+        canControlRecording: false,
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+      reads[1].answer.resolve(V['notFound']);
+      await flush();
+      expect(client.state()).toBeUndefined();
     });
   });
 });

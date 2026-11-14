@@ -30,6 +30,7 @@ import {
   consentNoticeText,
   consentDisclosureRef,
   consentFactsProblem,
+  consentDecideLaterNote,
   consentProblem,
   consentProblemText,
   consentPrompt,
@@ -86,7 +87,8 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
     }
     @switch (shown()) {
       @case ('problem') {
-        <p class="problem" role="status" data-testid="consent-problem">
+        <!-- Not a live region: the room's live region says it (one announcement). -->
+        <p class="problem" data-testid="consent-problem">
           {{ problemText() }}
         </p>
       }
@@ -197,7 +199,7 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
                   @if (p.mode === 'ask') {
                     <span class="c">{{ labels().decideLater }}</span>
                     <span class="n" [id]="id + '-later'">{{
-                      labels().decideLaterNote
+                      decideLaterNote()
                     }}</span>
                   } @else {
                     <span class="c">{{ labels().keepAnswer }}</span>
@@ -293,6 +295,11 @@ export class MeetingConsentComponent {
     const r = this.state().request;
     return r ? consentProblem(r, this.labels()) : undefined;
   });
+
+  /** "Recording stays off until you answer." only while recording is known to be off. */
+  protected readonly decideLaterNote = computed(() =>
+    consentDecideLaterNote(this.labels(), this.state().recording),
+  );
 
   /** "Recording stays off." only while recording is known to be off. */
   protected readonly problemText = computed(() => {
