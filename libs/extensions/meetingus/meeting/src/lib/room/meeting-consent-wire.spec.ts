@@ -193,6 +193,7 @@ const VIEW = obj<IMeetingConsentView>('view', {
   canRequest: ['boolean', false],
   canControlRecording: ['boolean', false],
   etag: ['string', true],
+  mineHeld: ['boolean', true],
 });
 const NOT_MODIFIED = obj<IMeetingConsentNotModified>('notModified', {
   notModified: ['true', false],
@@ -334,8 +335,12 @@ function checkAll(): string[] {
 
 /** Declared keys no golden carries yet (the server can send them; no golden shows them). */
 const NOT_IN_GOLDENS = [
-  // A pending server field (the product's text digest).
+  // The server sends both since after the goldens copied here (dd5f065):
+  // its own goldens for them (consent-view-text-digest-wire.json,
+  // consent-view-held-wire.json) are not copied yet (the re-sync waits for
+  // the consent storage to be settled).
   'disclosure.textDigest',
+  'view.mineHeld',
   'askBody.locale',
   'answerResponse.recordedAs',
 ];

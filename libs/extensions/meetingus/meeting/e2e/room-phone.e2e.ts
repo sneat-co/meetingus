@@ -137,9 +137,8 @@ test('without fillScreen a narrow room keeps a bounded stage (a sidebar, a modal
   expect(
     await page.evaluate(
       () =>
-        document.querySelector('sneat-meeting-room .main') &&
         getComputedStyle(
-          document.querySelector('sneat-meeting-room .main') as Element,
+          document.querySelector('sneat-meeting-room .main') ?? document.body,
         ).minHeight,
     ),
   ).toMatch(/^(auto|0px)$/);

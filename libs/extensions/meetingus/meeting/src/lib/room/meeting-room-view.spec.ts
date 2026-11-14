@@ -635,6 +635,17 @@ describe('names and recording', () => {
     expect(meetingRecordingText({ state: 'stopping' }, L)).toBe(
       'Recording is stopping…',
     );
+    // Not known: capture may be on, never "stopping".
+    expect(meetingRecordingText({ state: 'unknown' }, L)).toBe(
+      'Recording may be on',
+    );
+    // A pill word the host gives (the consent set's language) wins.
+    expect(
+      meetingRecordingText(
+        { state: 'unknown', label: 'Aufnahme läuft möglicherweise' },
+        L,
+      ),
+    ).toBe('Aufnahme läuft möglicherweise');
   });
 });
 
