@@ -13,6 +13,11 @@ import {
 } from '@angular/core';
 import { IMeetingTile } from './meeting-room-view';
 
+/** The strip's inline padding: chips end this far inside its edge. */
+const STRIP_PAD = 6;
+/** A chip shortened to fit keeps at least this many `em` of its name. */
+const MIN_NAME_EM = 3;
+
 const reducedMotion = () =>
   typeof matchMedia === 'function' &&
   matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -20,7 +25,9 @@ const reducedMotion = () =>
 /**
  * The people in the room: one horizontal strip (fading at the edge it
  * scrolls to, with a "+N" chip that opens the full list), or that full list.
- * Internal to the room.
+ * A name is never cut by the strip's edge: the chip at the edge shortens its
+ * name to end there (the full name stays in its title), or, with too little
+ * room for a few letters, it is left to the "+N" chip. Internal to the room.
  */
 @Component({
   selector: 'sneat-meeting-room-people',
@@ -117,7 +124,10 @@ export class MeetingRoomPeopleComponent {
     afterNextRender(() => {
       const ul = this.list().nativeElement;
       if (typeof ResizeObserver === 'undefined') return;
-      const ro = new ResizeObserver(() => this.measure());
+      const ro = new ResizeObserver(() => {
+        this.fit();
+        this.measure();
+      });
       ro.observe(ul);
       destroyRef.onDestroy(() => ro.disconnect());
     });
@@ -126,9 +136,35 @@ export class MeetingRoomPeopleComponent {
     afterRenderEffect(() => {
       this.tiles();
       const before = this.placed;
+      this.fit();
       this.measure();
       this.slide(before);
     });
+  }
+
+  /**
+   * Shortens the chip that runs past the strip's end so it ends at the edge,
+   * when its name keeps a few letters; the chips after it are then out of
+   * view and counted by "+N". Positions are measured with the strip at rest
+   * (scroll does not move `offsetLeft`), so a scroll never refits.
+   */
+  private fit(): void {
+    const ul = this.list().nativeElement;
+    const items = Array.from(ul.children) as HTMLElement[];
+    for (const li of items) li.style.removeProperty('--smr-chip-max');
+    if (this.layout() !== 'strip') return;
+    const edge = ul.clientWidth - STRIP_PAD;
+    for (const li of items) {
+      if (li.offsetLeft + li.offsetWidth <= edge + 0.5) continue;
+      const name = li.querySelector<HTMLElement>('.name');
+      const room = edge - li.offsetLeft;
+      const rest = li.offsetWidth - (name?.offsetWidth ?? 0);
+      const fontSize = name ? parseFloat(getComputedStyle(name).fontSize) : 0;
+      if (name && room >= rest + MIN_NAME_EM * (fontSize || 16)) {
+        li.style.setProperty('--smr-chip-max', `${Math.floor(room)}px`);
+      }
+      break;
+    }
   }
 
   /**
@@ -151,7 +187,15 @@ export class MeetingRoomPeopleComponent {
     const strip = this.layout() === 'strip';
     this.hidden.set(strip ? hidden : 0);
     this.fadeStart.set(strip && ul.scrollLeft > 1);
-    this.fadeEnd.set(strip && ul.scrollLeft + view < ul.scrollWidth - 1);
+    // The end fades only where a chip runs under it; a strip that ends
+    // between chips (the last one shortened to fit) has "+N" to say more.
+    const right = ul.scrollLeft + view;
+    const cut = (Array.from(ul.children) as HTMLElement[]).some(
+      (li) =>
+        li.offsetLeft < right - 0.5 &&
+        li.offsetLeft + li.offsetWidth > right + 0.5,
+    );
+    this.fadeEnd.set(strip && ul.scrollLeft + view < ul.scrollWidth - 1 && cut);
   }
 
   private slide(before: Map<string, number>): void {
