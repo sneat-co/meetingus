@@ -173,6 +173,49 @@ const CONSENT: Record<string, IMeetingConsentState> = {
     mine: 'needed',
     recording: 'waiting',
   },
+  // A yes in force beside a request that cannot be shown: still withdrawable.
+  yesunverified: {
+    request: { ...series, unverified: true },
+    mine: 'series',
+    recording: 'recording',
+  },
+  // Joined while the others record: asked, told recording is on.
+  askedrec: { request: series, mine: 'needed', recording: 'recording' },
+  // Asked while recording is not known: capture may be on.
+  askedunknown: { request: series, mine: 'needed', recording: 'unknown' },
+  // Nothing shown yet and the service down: "Recording may be on" alone.
+  unknownonly: { recording: 'unknown', canControlRecording: false },
+  // Not known, seen by whoever controls recording: Stop, never Start.
+  unknownhost: {
+    request: series,
+    mine: 'series',
+    recording: 'unknown',
+    canControlRecording: true,
+  },
+  // The server did not answer (or sent a value this app does not know).
+  unknown: { request: series, mine: 'series', recording: 'unknown' },
+  // A request that cannot be shown, in each recording state: the problem
+  // line says "Recording stays off." only when recording is known off.
+  unverifiedrec: {
+    request: { ...series, unverified: true },
+    mine: 'needed',
+    recording: 'recording',
+  },
+  unverifiedunknown: {
+    request: { ...series, unverified: true },
+    mine: 'needed',
+    recording: 'unknown',
+  },
+  mismatchrec: {
+    request: req('series', {}, { locale: LANG === 'en' ? 'fr' : 'en' }),
+    mine: 'needed',
+    recording: 'recording',
+  },
+  mismatchunknown: {
+    request: req('series', {}, { locale: LANG === 'en' ? 'fr' : 'en' }),
+    mine: 'needed',
+    recording: 'unknown',
+  },
 };
 
 const fake = new FakeMeetingMediaAdapter();

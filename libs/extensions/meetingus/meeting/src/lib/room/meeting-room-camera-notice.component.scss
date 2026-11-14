@@ -1,0 +1,46 @@
+:host {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  text-align: center;
+  color: var(--smr-stage-text, #fff);
+}
+:host([data-mode='cut-off']) {
+  inset: 0;
+  padding: 48px 16px 20px;
+  background: var(--smr-stage, #000);
+}
+:host([data-mode='one-to-one']) {
+  inset: auto 8px 8px;
+  max-height: calc(100% - 56px);
+  padding: 12px 14px;
+  border-radius: var(--smr-radius, 12px);
+  background: rgb(0 0 0 / 0.78);
+  color: #fff;
+}
+p {
+  max-width: 34em;
+  margin: 0;
+  line-height: 1.4;
+}
+.message {
+  font-weight: 600;
+}
+.note {
+  opacity: 0.85;
+}
+.icon {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
