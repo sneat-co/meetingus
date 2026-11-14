@@ -679,7 +679,12 @@ no answer and one line: for a wording it does not have, "We can't show the
 recording request in this version of the app. Recording stays off." and
 `(wordingMismatch)`; for a missing fact (a server or host defect, which no
 update fixes), "The recording request can't be shown right now. Recording
-stays off." and, in dev mode, a log naming the fact. `(answered)` and
+stays off." and, in dev mode, a log naming the fact. "Recording stays
+off." is said only while recording is known to be off (`off`, `waiting`,
+`failed`); while capture is or may be on (`starting`, `recording`,
+`stopping`, `unknown`) the line ends before it (`wordingMismatchCapturing`,
+`requestUnavailableCapturing`, via `consentProblemText`): the pill carries
+the truth. `(answered)` and
 `(withdrawn)` echo `wordingId`, `locale`, `version`, `hash` and `kind`
 exactly as they came.
 
@@ -689,8 +694,10 @@ canControlRecording? }`, with `mine` one of `needed`, `series`, `call`,
 `no-call`, `withdrawn`, and `recording` one of `off`, `waiting`,
 `starting`, `recording`, `stopping`, `failed`, `unknown`. **Recording
 fails closed:** any other value, or none, is read as `unknown`
-(`consentRecordingState`): the pill stays (as stopping), nobody is offered
-Start. A request may carry `unverified` (not what the server hashed, or no
+(`consentRecordingState`): the pill stays red and says "Recording may be
+on" (`recordingMayBeOn`), the line says "We can't confirm whether this call
+is being recorded. Assume it is." (`unknown`), never "stopping", and nobody
+is offered Start or a busy Stop. A request may carry `unverified` (not what the server hashed, or no
 wording in this locale: "can't be shown right now", no answer) and
 `withdrawOnly` (no request is open but a yes stands: only taking it back
 is offered). **A yes in force can always be taken back:** beside a request
@@ -740,8 +747,9 @@ answer"; after a full withdrawal, how to have earlier recordings deleted
 `canControlRecording` is set.
 
 One source of truth: pass `meetingConsentRecording(state, labels)` as the
-room's `[recording]`. The pill shows only while capture is starting, on or
-stopping; while the room asks or waits it is neutral, not red. The live
+room's `[recording]`. The pill shows only while capture is starting, on,
+stopping or unknown (its word from the consent set, `IMeetingRecording.label`);
+while the room asks or waits it is neutral, not red. The live
 region says the status sentence once (`IMeetingRecording.spoken`). Joining
 while capture is (or may be) on, with an answer needed, it says that
 first, then the request ("This call is being recorded. Recording request:

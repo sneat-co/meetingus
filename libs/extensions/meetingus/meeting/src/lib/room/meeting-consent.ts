@@ -108,7 +108,9 @@ export type MeetingConsentRecordingState =
   | 'stopping'
   /**
    * Not known: a stop not confirmed, a value this app does not know, or the
-   * server not answering. Shown as stopping (the pill stays, no Start).
+   * server not answering. Capture may be on: the red pill says "Recording
+   * may be on" and the line says to assume it is (never "stopping"); no
+   * Start and no Stop.
    */
   | 'unknown'
   /** A start failed: nothing is being recorded. */
@@ -179,10 +181,14 @@ export interface IMeetingConsentLabels {
   locale: string;
   /** Shown on the prompt while the wording is a draft; '' hides it. */
   draftNotice: string;
-  /** Shown instead of a request in a wording this set is not. */
+  /** Shown instead of a request in a wording this set is not, while recording is known to be off: ends "Recording stays off." */
   wordingMismatch: string;
-  /** Shown instead of a request whose disclosure lacks a fact, or that is not what the server hashed. */
+  /** `wordingMismatch` while the call is, or may be, recording (`starting`, `recording`, `stopping`, `unknown`): nothing about recording, the pill carries it. */
+  wordingMismatchCapturing: string;
+  /** Shown instead of a request whose disclosure lacks a fact, or that is not what the server hashed, while recording is known to be off: ends "Recording stays off." */
   requestUnavailable: string;
+  /** `requestUnavailable` while the call is, or may be, recording: nothing about recording, the pill carries it. */
+  requestUnavailableCapturing: string;
   /** Who asked, when the host has no name for them (never an id). */
   askedByUnknown: (t: IMeetingConsentFacts) => string;
   /** An answer refused because the request changed (`stale_disclosure`, `state_changed`): NOT saved. */
@@ -262,6 +268,10 @@ export interface IMeetingConsentLabels {
   recordingNeutral: string;
   starting: string;
   stopping: string;
+  /** Not known whether capture is on (`unknown`): assume it is. Never "stopping". */
+  unknown: string;
+  /** The room's pill while `unknown`: "Recording may be on" (red, as recording). */
+  recordingMayBeOn: string;
   failed: string;
   /** After a series withdrawal only. */
   withdrawnNote: (t: IMeetingConsentText) => string;
@@ -285,8 +295,12 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
   draftNotice: 'Draft wording, not yet reviewed',
   wordingMismatch:
     "We can't show the recording request in this version of the app. Recording stays off.",
+  wordingMismatchCapturing:
+    "We can't show the recording request in this version of the app.",
   requestUnavailable:
     "The recording request can't be shown right now. Recording stays off.",
+  requestUnavailableCapturing:
+    "The recording request can't be shown right now.",
   askedByUnknown: (t) =>
     t.oneToOne ? 'The other person' : 'Someone in this group',
   noticeChanged:
@@ -389,6 +403,9 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
   recordingNeutral: 'This call is being recorded.',
   starting: 'Recording is starting…',
   stopping: 'Stopping…',
+  unknown:
+    "We can't confirm whether this call is being recorded. Assume it is.",
+  recordingMayBeOn: 'Recording may be on',
   failed: 'Recording could not start. Nothing is being recorded.',
   withdrawnNote: (t) =>
     `Calls you join will not be recorded from now on. Recordings already made are deleted 30 days after the call. To ask for one to be deleted sooner, email ${t.privacyEmail}.`,
@@ -405,8 +422,12 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
   draftNotice: 'Entwurf, noch nicht geprüft',
   wordingMismatch:
     'Die Anfrage zur Aufnahme kann in dieser App-Version nicht angezeigt werden. Es wird nicht aufgenommen.',
+  wordingMismatchCapturing:
+    'Die Anfrage zur Aufnahme kann in dieser App-Version nicht angezeigt werden.',
   requestUnavailable:
     'Die Anfrage zur Aufnahme kann gerade nicht angezeigt werden. Es wird nicht aufgenommen.',
+  requestUnavailableCapturing:
+    'Die Anfrage zur Aufnahme kann gerade nicht angezeigt werden.',
   askedByUnknown: (t) =>
     t.oneToOne ? 'Die andere Person' : 'Jemand aus dieser Gruppe',
   noticeChanged:
@@ -517,6 +538,9 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
   recordingNeutral: 'Dieses Treffen wird aufgenommen.',
   starting: 'Die Aufnahme startet…',
   stopping: 'Wird beendet…',
+  unknown:
+    'Wir können nicht bestätigen, ob dieses Treffen aufgenommen wird. Geh davon aus, dass es so ist.',
+  recordingMayBeOn: 'Aufnahme läuft möglicherweise',
   failed: 'Die Aufnahme konnte nicht starten. Es wird nichts aufgenommen.',
   withdrawnNote: (t) =>
     `Treffen, an denen du teilnimmst, werden ab jetzt nicht aufgenommen. Bereits gemachte Aufnahmen werden 30 Tage nach dem Treffen gelöscht. Für eine frühere Löschung schreib an ${t.privacyEmail}.`,
@@ -533,8 +557,11 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
   draftNotice: 'Черновик текста, ещё не проверен',
   wordingMismatch:
     'В этой версии приложения нельзя показать запрос на запись. Запись не ведётся.',
+  wordingMismatchCapturing:
+    'В этой версии приложения нельзя показать запрос на запись.',
   requestUnavailable:
     'Запрос на запись сейчас нельзя показать. Запись не ведётся.',
+  requestUnavailableCapturing: 'Запрос на запись сейчас нельзя показать.',
   askedByUnknown: (t) =>
     t.oneToOne ? 'Ваш собеседник' : 'Один из участников группы',
   noticeChanged:
@@ -637,6 +664,9 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
   recordingNeutral: 'Эта встреча записывается.',
   starting: 'Запись начинается…',
   stopping: 'Останавливаем…',
+  unknown:
+    'Мы не можем подтвердить, записывается ли эта встреча. Считайте, что записывается.',
+  recordingMayBeOn: 'Возможно, идёт запись',
   failed: 'Запись не удалось начать. Ничего не записывается.',
   withdrawnNote: (t) =>
     `Встречи с вашим участием больше не будут записываться. Уже сделанные записи удаляются через 30 дней после встречи. Чтобы удалить запись раньше, напишите на ${t.privacyEmail}.`,
@@ -715,6 +745,28 @@ export function consentProblem(
   if (consentFactsProblem(request.disclosure)) return 'facts';
   if (!consentWordingMatches(request.disclosure, l)) return 'wording';
   return undefined;
+}
+
+/**
+ * The "can't be shown" line for a `consentProblem`. It says "Recording
+ * stays off." only while recording is known to be off (`off`, `waiting`,
+ * `failed`); while capture is or may be on, nothing about recording: the
+ * pill carries the truth. A value it does not know fails closed (no "stays
+ * off").
+ */
+export function consentProblemText(
+  problem: 'wording' | 'facts' | 'unverified',
+  l: IMeetingConsentLabels,
+  recording: MeetingConsentRecordingState,
+): string {
+  const on = capturing(consentRecordingState(recording));
+  return problem === 'wording'
+    ? on
+      ? l.wordingMismatchCapturing
+      : l.wordingMismatch
+    : on
+      ? l.requestUnavailableCapturing
+      : l.requestUnavailable;
 }
 
 /**
@@ -1018,8 +1070,9 @@ export function consentStatusText(
         ? l.recording
         : l.recordingNeutral;
     case 'stopping':
-    case 'unknown':
       return l.stopping;
+    case 'unknown':
+      return l.unknown;
     case 'failed':
       return l.failed;
     default:
@@ -1052,8 +1105,9 @@ export function consentControl(
     case 'starting':
       return 'starting';
     case 'stopping':
-    case 'unknown':
       return 'stopping';
+    // Not known: neither a busy "Stopping…" (it would claim a stop) nor Start.
+    case 'unknown':
     case 'waiting':
       return undefined;
     default:
@@ -1065,9 +1119,9 @@ export function consentControl(
 /**
  * The room's `recording` input from the consent state: the ONE source of
  * the recording pill and of what the room says aloud. The pill shows only
- * while capture is (or may be) on: starting, recording, stopping (an
- * unconfirmed stop shows as stopping). Waiting and a failed start have no
- * pill, only their sentence, said once.
+ * while capture is (or may be) on: starting, recording, stopping, and
+ * unknown (red, "Recording may be on" in the set's language). Waiting and a
+ * failed start have no pill, only their sentence, said once.
  */
 export function meetingConsentRecording(
   state: IMeetingConsentState | undefined,
@@ -1077,12 +1131,11 @@ export function meetingConsentRecording(
   const recording = consentRecordingState(state.recording);
   const r = state.request;
   const needed = !!r && (state.mine ?? 'needed') === 'needed';
+  const problem = needed && r ? consentProblem(r, l) : undefined;
   const asked =
     needed && r
-      ? consentProblem(r, l)
-        ? consentProblem(r, l) !== 'wording'
-          ? l.requestUnavailable
-          : l.wordingMismatch
+      ? problem
+        ? consentProblemText(problem, l, recording)
         : l.promptAnnouncement(
             r.scope === 'series' ? l.seriesTitle(consentText(r)) : l.callTitle,
           )
@@ -1098,8 +1151,9 @@ export function meetingConsentRecording(
     case 'recording':
       return { state: recording, spoken: said };
     case 'stopping':
+      return { state: recording, spoken: said };
     case 'unknown':
-      return { state: 'stopping', spoken: said };
+      return { state: recording, spoken: said, label: l.recordingMayBeOn };
     default:
       return said ? { state: 'off', spoken: said } : undefined;
   }

@@ -31,6 +31,7 @@ import {
   consentDisclosureRef,
   consentFactsProblem,
   consentProblem,
+  consentProblemText,
   consentPrompt,
   consentText,
   consentYesInForce,
@@ -86,11 +87,7 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
     @switch (shown()) {
       @case ('problem') {
         <p class="problem" role="status" data-testid="consent-problem">
-          {{
-            problem() === 'wording'
-              ? labels().wordingMismatch
-              : labels().requestUnavailable
-          }}
+          {{ problemText() }}
         </p>
       }
       @case ('chip') {
@@ -295,6 +292,14 @@ export class MeetingConsentComponent {
   protected readonly problem = computed(() => {
     const r = this.state().request;
     return r ? consentProblem(r, this.labels()) : undefined;
+  });
+
+  /** "Recording stays off." only while recording is known to be off. */
+  protected readonly problemText = computed(() => {
+    const p = this.problem();
+    return p
+      ? consentProblemText(p, this.labels(), this.state().recording)
+      : '';
   });
 
   protected readonly prompt = computed(() => {

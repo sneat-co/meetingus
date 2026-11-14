@@ -181,6 +181,28 @@ const CONSENT: Record<string, IMeetingConsentState> = {
   askedrec: { request: series, mine: 'needed', recording: 'recording' },
   // The server did not answer (or sent a value this app does not know).
   unknown: { request: series, mine: 'series', recording: 'unknown' },
+  // A request that cannot be shown, in each recording state: the problem
+  // line says "Recording stays off." only when recording is known off.
+  unverifiedrec: {
+    request: { ...series, unverified: true },
+    mine: 'needed',
+    recording: 'recording',
+  },
+  unverifiedunknown: {
+    request: { ...series, unverified: true },
+    mine: 'needed',
+    recording: 'unknown',
+  },
+  mismatchrec: {
+    request: req('series', {}, { locale: LANG === 'en' ? 'fr' : 'en' }),
+    mine: 'needed',
+    recording: 'recording',
+  },
+  mismatchunknown: {
+    request: req('series', {}, { locale: LANG === 'en' ? 'fr' : 'en' }),
+    mine: 'needed',
+    recording: 'unknown',
+  },
 };
 
 const fake = new FakeMeetingMediaAdapter();

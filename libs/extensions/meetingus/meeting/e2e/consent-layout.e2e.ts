@@ -512,3 +512,87 @@ for (const [name, query, words] of [
     await expect(page.getByTestId('consent-notice')).toHaveText(words);
   });
 }
+
+// Review of #3573 (round 3): an unknown recording state is "may be on",
+// red like recording, never "stopping"; and the "can't be shown" line says
+// "Recording stays off." only when recording is known to be off.
+const SHOTS = process.env['MEETING_CONSENT_SHOTS'];
+const SHOT_SIZES = [
+  ['phone', 390, 844],
+  ['desktop', 1280, 800],
+] as const;
+const UNKNOWN_WORDS = {
+  en: {
+    pill: 'Recording may be on',
+    line: "We can't confirm whether this call is being recorded. Assume it is.",
+  },
+  de: {
+    pill: 'Aufnahme läuft möglicherweise',
+    line: 'Wir können nicht bestätigen, ob dieses Treffen aufgenommen wird. Geh davon aus, dass es so ist.',
+  },
+  ru: {
+    pill: 'Возможно, идёт запись',
+    line: 'Мы не можем подтвердить, записывается ли эта встреча. Считайте, что записывается.',
+  },
+} as const;
+for (const [lang, words] of Object.entries(UNKNOWN_WORDS)) {
+  for (const [size, w, h] of SHOT_SIZES) {
+    test(`consent unknown pill ${lang} ${size}`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`./?present=3&cs=unknown&ag=turn&lang=${lang}`);
+      await page.waitForSelector('sneat-meeting-room .room');
+      await join()(page);
+      const pill = page.getByTestId('recording');
+      await expect(pill).toHaveText(words.pill);
+      await expect(pill).toHaveAttribute('data-state', 'unknown');
+      await expect(page.getByTestId('recording-line')).toHaveText(words.line);
+      // The screen reader hears the line, never "stopping".
+      await expect(page.getByTestId('live')).toContainText(words.line);
+      await expect(page.locator('body')).not.toContainText(
+        /stopping|Wird beendet|Останавлива/i,
+      );
+      // Red like recording, never the calm grey of asking or waiting.
+      const bg = await pill.evaluate(
+        (e) => getComputedStyle(e).backgroundColor,
+      );
+      expect(bg).not.toBe('rgba(0, 0, 0, 0.65)');
+      expect(bg).toMatch(/^rgb\(/);
+      if (SHOTS && lang === 'en') {
+        await page.screenshot({
+          path: `${SHOTS}/unknown-pill-${size}.png`,
+        });
+      }
+    });
+  }
+}
+const STAYS_OFF = 'Recording stays off.';
+for (const [name, query, off] of [
+  ['recording', 'present=3&cs=unverifiedrec', false],
+  ['unknown', 'present=3&cs=unverifiedunknown', false],
+  ['off', 'present=3&cs=unverified', true],
+  ['mismatch-recording', 'present=3&cs=mismatchrec', false],
+  ['mismatch-unknown', 'present=3&cs=mismatchunknown', false],
+  ['mismatch-off', 'present=3&cs=mismatch', true],
+] as const) {
+  for (const [size, w, h] of SHOT_SIZES) {
+    test(`consent problem line ${name} ${size}`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`./?${query}&ag=turn&lang=en`);
+      await page.waitForSelector('sneat-meeting-room .room');
+      await join()(page);
+      const line = page.getByTestId('consent-problem');
+      await expect(line).toBeVisible();
+      if (off) {
+        await expect(line).toContainText(STAYS_OFF);
+        await expect(page.getByTestId('recording')).toHaveCount(0);
+      } else {
+        await expect(line).not.toContainText(STAYS_OFF);
+        await expect(page.getByTestId('recording')).toBeVisible();
+        await expect(page.getByTestId('live')).not.toContainText(STAYS_OFF);
+      }
+      if (SHOTS) {
+        await page.screenshot({ path: `${SHOTS}/problem-${name}-${size}.png` });
+      }
+    });
+  }
+}

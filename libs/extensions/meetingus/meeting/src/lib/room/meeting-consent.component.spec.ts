@@ -632,6 +632,48 @@ describe('MeetingConsentComponent', () => {
     expect(must('recording-control').hasAttribute('disabled')).toBe(true);
   });
 
+  // Review of #3573 (round 3).
+  it('recording unknown: says to assume it is, and offers no "Stopping…" button', async () => {
+    await set({
+      mine: 'series',
+      recording: 'unknown',
+      canControlRecording: true,
+    });
+    expect(text('recording-line')).toBe(
+      "We can't confirm whether this call is being recorded. Assume it is.",
+    );
+    expect(el('recording-control')).toBeNull();
+    expect(root().textContent).not.toMatch(/stopping/i);
+  });
+
+  it('the "can’t be shown" line says "Recording stays off." only when it is known to be off', async () => {
+    const wording = consentRequest('series', consentDisclosure('de'));
+    const unverified = { ...consentRequest('series'), unverified: true };
+    const cases: [IMeetingConsentState['recording'], boolean][] = [
+      ['off', true],
+      ['waiting', true],
+      ['failed', true],
+      ['starting', false],
+      ['recording', false],
+      ['stopping', false],
+      ['unknown', false],
+    ];
+    for (const [recording, off] of cases) {
+      await set({ request: wording, recording });
+      expect(text('consent-problem'), recording).toBe(
+        off
+          ? "We can't show the recording request in this version of the app. Recording stays off."
+          : "We can't show the recording request in this version of the app.",
+      );
+      await set({ request: unverified, recording });
+      expect(text('consent-problem'), recording).toBe(
+        off
+          ? "The recording request can't be shown right now. Recording stays off."
+          : "The recording request can't be shown right now.",
+      );
+    }
+  });
+
   it('does not take the keyboard from someone using the page', async () => {
     await set({ mine: 'series' });
     must('outside').focus();
