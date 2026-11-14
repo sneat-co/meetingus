@@ -104,6 +104,39 @@ for (const theme of THEMES)
         );
         for (const t of tints) expect(t).not.toMatch(/255,\s*255,\s*255|1 1 1/);
       }
+      // The pickers and secondary buttons recede: a faint, blurred fill, a
+      // fine line, never a solid panel (on either stage).
+      const quiet = await page.evaluate(() => {
+        const alpha = (c: string) => {
+          const m =
+            c.match(/\/\s*([\d.]+)\s*\)$/) ??
+            c.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)/);
+          return m ? Number(m[1]) : c === 'transparent' ? 0 : 1;
+        };
+        return Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '[data-testid="check-panel"] select, [data-testid="check-sound"], sneat-meeting-room-check .toggle:not(.primary)',
+          ),
+          (el) => {
+            const cs = getComputedStyle(el);
+            return {
+              id: el.getAttribute('data-testid'),
+              alpha: alpha(cs.backgroundColor),
+              blur: (
+                cs.backdropFilter ||
+                cs.getPropertyValue('-webkit-backdrop-filter')
+              ).includes('blur'),
+              height: el.getBoundingClientRect().height,
+            };
+          },
+        );
+      });
+      expect(quiet.length).toBe(5);
+      for (const q of quiet) {
+        expect(q.alpha, `${q.id} fill`).toBeLessThanOrEqual(0.3);
+        expect(q.blur, `${q.id} blur`).toBe(true);
+        expect(q.height, `${q.id} touch height`).toBeGreaterThanOrEqual(44);
+      }
       await shot(page, `${w}x${h}-2-check-open`, theme);
 
       // Speaking: the bar moves.

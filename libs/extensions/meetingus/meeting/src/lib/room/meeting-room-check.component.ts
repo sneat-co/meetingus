@@ -102,6 +102,7 @@ export const MEETING_CHECK_QUIET_MS = 8000;
             [devices]="devices()"
             [labels]="labels()"
             [all]="true"
+            [quiet]="true"
             only="camera"
             (selected)="selectDevice.emit($event)"
           />
@@ -143,6 +144,7 @@ export const MEETING_CHECK_QUIET_MS = 8000;
             [devices]="devices()"
             [labels]="labels()"
             [all]="true"
+            [quiet]="true"
             only="microphone"
             (selected)="selectDevice.emit($event)"
           />
@@ -193,6 +195,7 @@ export const MEETING_CHECK_QUIET_MS = 8000;
             [devices]="devices()"
             [labels]="labels()"
             [all]="true"
+            [quiet]="true"
             only="speaker"
             (selected)="selectDevice.emit($event)"
           />

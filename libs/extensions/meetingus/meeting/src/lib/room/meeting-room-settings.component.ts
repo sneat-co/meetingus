@@ -19,6 +19,7 @@ import { IMeetingRoomLabels } from './meeting-room-view';
   host: {
     role: 'group',
     '[attr.aria-label]': 'labels().settings',
+    '[class.quiet]': 'quiet()',
   },
   template: `
     @for (g of groups(); track g.kind) {
@@ -52,6 +53,11 @@ export class MeetingRoomSettingsComponent {
   readonly all = input(false);
   /** Only this kind's picker, its name said to screen readers only (it sits in its own row). */
   readonly only = input<MeetingDeviceKind | undefined>(undefined);
+  /**
+   * Pickers that recede (the setup check): a faint, blurred fill and a
+   * fine line instead of a solid panel, a smaller chevron.
+   */
+  readonly quiet = input(false);
   readonly selected = output<{ kind: MeetingDeviceKind; id: string }>();
 
   protected readonly groups = computed(() => {

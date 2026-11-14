@@ -47,9 +47,24 @@ p {
   font-weight: 600;
   cursor: pointer;
 }
+/* Quiet controls: the pickers and the secondary buttons recede behind
+   the switches and the level bar (a faint, blurred fill and a fine line,
+   from the stage's own tokens, so dark and light stages both read). */
+.toggle:not(.primary),
+.sound {
+  border: 1px solid var(--smr-line);
+  background-color: color-mix(in srgb, var(--smr-surface) 30%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--smr-text, inherit);
+  transition: background-color 150ms ease-out;
+}
+:is(.toggle:not(.primary), .sound):is(:hover, :active):not(:disabled) {
+  background-color: color-mix(in srgb, var(--smr-surface) 60%, transparent);
+}
 .toggle:focus-visible,
 .sound:focus-visible {
-  outline: 3px solid currentColor;
+  outline: 2px solid var(--smr-accent, currentColor);
   outline-offset: 2px;
 }
 .sound:disabled {
@@ -112,6 +127,7 @@ li {
 }
 .pick {
   grid-area: pick;
+  min-width: 0;
 }
 .meter {
   grid-area: meter;
@@ -168,17 +184,7 @@ li {
   transition: transform 90ms linear;
 }
 .sound {
-  min-height: 40px;
   padding: 0 14px;
-}
-.pick {
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  box-shadow: none;
-  text-align: start;
-  --smr-panel: var(--smr-surface);
 }
 .foot {
   display: flex;
@@ -227,8 +233,11 @@ li {
     transform: translateY(6px);
   }
 }
-.pick ::ng-deep select {
-  min-height: 40px;
+@media (prefers-reduced-motion: reduce) {
+  .toggle,
+  .sound {
+    transition: none;
+  }
 }
 .toggle.primary {
   min-width: 160px;
