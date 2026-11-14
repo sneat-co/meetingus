@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 
 // Room UX audit F3: after this person answers No, the recording line says
-// "Not recording. You said no." in a calm style, never "Waiting for
+// "Not recording." in a calm style, above their own answer ("You said no
+// to…"), never "Waiting for
 // everyone to agree." (as if recording could still start). A yes with
 // others pending keeps the waiting line. Screen readers hear the line the
 // screen shows, once (the room's one live region), and no "Recording" pill
@@ -14,9 +15,14 @@ const SIZES = [
 ] as const;
 
 const SAID_NO = {
-  en: 'Not recording. You said no.',
-  de: 'Keine Aufnahme. Du hast abgelehnt.',
-  ru: 'Запись не идёт. Вы отказались.',
+  en: 'Not recording.',
+  de: 'Keine Aufnahme.',
+  ru: 'Запись не идёт.',
+} as const;
+const MINE_NO = {
+  en: "You said no to recording this group's calls.",
+  de: 'Du hast die Aufnahme der Treffen dieser Gruppe abgelehnt.',
+  ru: 'Вы отказались от записи встреч этой группы.',
 } as const;
 const WAITING = {
   en: 'Not recording. Waiting for everyone to agree.',
@@ -41,6 +47,10 @@ const line = (page: Page) =>
     const live = document.querySelectorAll('[aria-live]');
     return {
       text: el?.textContent?.trim() ?? '',
+      mine:
+        document
+          .querySelector('[data-testid="recording-mine"]')
+          ?.textContent?.trim() ?? '',
       calm: !!el?.classList.contains('calm'),
       weight: el ? getComputedStyle(el).fontWeight : '',
       inLive: !!el?.closest('[aria-live]'),
@@ -61,7 +71,7 @@ const line = (page: Page) =>
 
 for (const lang of ['en', 'de', 'ru'] as const) {
   for (const [name, w, h] of SIZES) {
-    test(`F3 ${lang} ${name}: after No, "You said no." (calm); a yes keeps "waiting"`, async ({
+    test(`F3 ${lang} ${name}: after No, "Not recording." (calm) above the answer; a yes keeps "waiting"`, async ({
       browser,
     }) => {
       const ctx = await browser.newContext({
@@ -75,6 +85,8 @@ for (const lang of ['en', 'de', 'ru'] as const) {
       await inCall(page, `cs=no&rec=waiting&lang=${lang}`);
       const no = await line(page);
       expect(no.text).toBe(SAID_NO[lang]);
+      // Why, said once, by the answer's own line below.
+      expect(no.mine).toBe(MINE_NO[lang]);
       expect(no.page).not.toContain(WAITING[lang]);
       expect(no.calm).toBe(true);
       expect(no.weight).toBe('400');

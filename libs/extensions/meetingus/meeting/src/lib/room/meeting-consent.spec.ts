@@ -1046,12 +1046,66 @@ describe('F3: the recording line after this person said no', () => {
     }
   };
 
-  it('ships the said-no line in English, German and Russian', () => {
+  it('ships the said-no lines in English, German and Russian', () => {
     expect(SETS.map(([, set]) => set.waitingSaidNo)).toEqual([
+      'Not recording.',
+      'Keine Aufnahme.',
+      'Запись не идёт.',
+    ]);
+    expect(SETS.map(([, set]) => set.waitingSaidNoAlone)).toEqual([
       'Not recording. You said no.',
       'Keine Aufnahme. Du hast abgelehnt.',
       'Запись не идёт. Вы отказались.',
     ]);
+  });
+
+  // The short "Not recording." leans on the answer's own line below it.
+  it('every said-no answer has its own line whenever its request can be shown', () => {
+    for (const [lang, set] of SETS) {
+      for (const scope of ['series', 'call'] as const) {
+        const request = consentRequest(scope, consentDisclosure(lang));
+        for (const mine of ['no', ...OTHER_NO] as MeetingConsentMine[]) {
+          const s = state({ mine, recording: 'waiting', request });
+          expect(consentMineText(s, set), `${lang} ${scope} ${mine}`).not.toBe(
+            '',
+          );
+          expect(consentStatusText(s, set)).toBe(set.waitingSaidNo);
+        }
+      }
+    }
+  });
+
+  // No line of its own (a request that cannot be shown, or none): the
+  // status says "You said no." itself.
+  it('without the answer\'s own line: "Not recording. You said no."', () => {
+    for (const [lang, set] of SETS) {
+      const other = lang === 'en' ? 'de' : 'en';
+      const REQUESTS = {
+        none: undefined,
+        wording: consentRequest('series', consentDisclosure(other)),
+        unverified: {
+          ...consentRequest('series', consentDisclosure(lang)),
+          unverified: true,
+        },
+      };
+      for (const [why, request] of Object.entries(REQUESTS)) {
+        for (const mine of ['no', ...OTHER_NO] as MeetingConsentMine[]) {
+          const s = state({ mine, recording: 'waiting', request });
+          const text = consentStatusText(s, set);
+          // A "Not this call" is a yes in force: its line always reads
+          // beside a request (taking it back never depends on the wording).
+          const alone = !consentMineText(s, set);
+          expect(alone, `${lang} ${why} ${mine}`).toBe(
+            !request || mine !== 'series-except-call',
+          );
+          expect(text, `${lang} ${why} ${mine}`).toBe(
+            alone ? set.waitingSaidNoAlone : set.waitingSaidNo,
+          );
+          expect(consentSaidNo(s)).toBe(true);
+          expect(meetingConsentRecording(s, set)?.spoken).toBe(text);
+        }
+      }
+    }
   });
 
   for (const [lang, set] of SETS) {
@@ -1061,7 +1115,11 @@ describe('F3: the recording line after this person said no', () => {
     ]) {
       for (const recording of RECORDING) {
         it(`${lang}, ${answer}, ${recording}`, () => {
-          const s = state({ mine, recording });
+          const s = state({
+            mine,
+            recording,
+            request: consentRequest('series', consentDisclosure(lang)),
+          });
           const text = consentStatusText(s, set);
           expect(text).toBe(expected(set, mine, recording));
           expect(consentSaidNo(s)).toBe(
@@ -1073,6 +1131,7 @@ describe('F3: the recording line after this person said no', () => {
           if (recording === 'recording' || recording === 'unknown') {
             expect(text).not.toBe(set.waiting);
             expect(text).not.toBe(set.waitingSaidNo);
+            expect(text).not.toBe(set.waitingSaidNoAlone);
           }
           // Screen readers hear the line the screen shows, once, with no
           // pill while nothing is captured (a request still to answer is
@@ -1094,12 +1153,18 @@ describe('F3: the recording line after this person said no', () => {
     }
   }
 
-  it('a set of its own without the newer word gets the safe English one', () => {
-    const { waitingSaidNo, ...rest } = L;
-    void waitingSaidNo;
+  it('a set of its own without the newer words gets the safe English ones', () => {
+    const { waitingSaidNo, waitingSaidNoAlone, ...rest } = L;
+    void [waitingSaidNo, waitingSaidNoAlone];
     const old: IMeetingConsentLabels = rest;
     expect(
       consentStatusText(state({ mine: 'no', recording: 'waiting' }), old),
+    ).toBe('Not recording.');
+    expect(
+      consentStatusText(
+        state({ mine: 'no', recording: 'waiting', request: undefined }),
+        old,
+      ),
     ).toBe('Not recording. You said no.');
     expect(
       consentStatusText(state({ mine: 'series', recording: 'waiting' }), old),
