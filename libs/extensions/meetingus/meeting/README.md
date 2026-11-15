@@ -631,7 +631,7 @@ of your own must be complete: there is no silent English fallback).
   }
   <sneat-meeting-recording-status [state]="consent" [labels]="consentLabels" (changeAnswer)="changing.set(true)" (startRecording)="..." (stopRecording)="..." />
   <!-- 2. the question that outlives Join -->
-  <sneat-meeting-consent roomConsent [state]="consent" [labels]="consentLabels" [inCall]="inCall" [notice]="consentClient.notice()" [pending]="consentClient.pending()" [(changing)]="changing" [(deferred)]="deferred" (answered)="consentClient.answer($event)" (withdrawn)="consentClient.answer($event)" (privacy)="openPrivacyNotice()" (wordingMismatch)="report($event)" />
+  <sneat-meeting-consent roomConsent [state]="consent" [labels]="consentLabels" [inCall]="inCall" [notice]="consentClient.notice()" [result]="consentClient.result()" (resultDismissed)="consentClient.dismissResult()" [pending]="consentClient.pending()" [(changing)]="changing" [(deferred)]="deferred" (answered)="consentClient.answer($event)" (withdrawn)="consentClient.answer($event)" (privacy)="openPrivacyNotice()" (wordingMismatch)="report($event)" />
   <!-- 3. under the busy Join while the entry waits to ask again -->
   <sneat-meeting-entry-wait roomPrejoin [state]="entry.state()" [labels]="entryLabels" />
 </sneat-meeting-room>
@@ -856,8 +856,11 @@ not have), the viewer's answer and "Change my answer" stay, and the change
 offers only the withdrawals.
 `askedBy` is a display name; '' reads as the set's neutral
 `askedByUnknown` ("Someone in this group", one-to-one "The other
-person"). `notice` (`MeetingConsentNotice`) is a line in the prompt's
-foot, or alone (over the video's foot, wide) when no prompt is open;
+person"). `notice` (`MeetingConsentNotice`, what a running retry says
+now) is a line in the prompt's foot, or alone (over the video's foot,
+wide) when no prompt is open. `result` (a failure or refusal not closed
+yet) is its own status line beside it, never hiding it, with an "OK"
+control (`noticeDismiss`) that emits `resultDismissed`;
 `pending` disables the answers but never the way out ("Decide later",
 "Keep my answer"), and leaves "No, stop recording my calls" pressable: it
 replaces a narrower "no" still being retried.
@@ -950,8 +953,8 @@ the consent storage is settled.
 | `{reason: not_found \| consent_unavailable}`                                                                                                                     | `client.error()`; `not_found` clears the state, `consent_unavailable` keeps it with `recording: 'unknown'`                                 |
 | `basedOnSeq`, `etag`, `{notModified: true}`                                                                                                                      | echoed by the answer; sent back by the next read                                                                                           |
 | answer `{requestId?, choice, basedOnSeq, disclosure, occurrence}`; `choice` `yes_series`, `yes_call`, `no_series`, `no_call`, `withdraw_series`, `withdraw_call` | from the component's `(answered)` / `(withdrawn)` (`meetingConsentWireChoice`); `requestId` is the open request's id                       |
-| answer `{outcome: recorded \| replayed \| refused, reason?, recordedAs?, mismatch?, view}`                                                                       | the view is adopted; a refusal sets `notice`                                                                                               |
-| ask `{requestID, scope, locale?}` → `{outcome: requested \| refused, reason?, view}` (`request_open`, `request_limit`, `request_conflict`, `not_allowed`)        | `client.ask(scope)`: a fresh `requestID`, the same one on its retries; `notice` `ask_open`, `ask_limit`, `ask_not_allowed`, `ask_not_sent` |
+| answer `{outcome: recorded \| replayed \| refused, reason?, recordedAs?, mismatch?, view}`                                                                       | the view is adopted; a refusal sets `result`                                                                                               |
+| ask `{requestID, scope, locale?}` → `{outcome: requested \| refused, reason?, view}` (`request_open`, `request_limit`, `request_conflict`, `not_allowed`)        | `client.ask(scope)`: a fresh `requestID`, the same one on its retries; `result` `ask_open`, `ask_limit`, `ask_not_allowed`, `ask_not_sent` |
 | 400 `invalid_request`, 429 `rate_limited` + `Retry-After`, 503 `{error: not_persisted, held}` + `Retry-After`, 503 `service_unavailable`                         | thrown by the host's transport as `{status, error, held?, retryAfter?}`                                                                    |
 
 The disclosure hash (`meetingConsentDisclosureHash`, WebCrypto SHA-256 of
@@ -973,8 +976,11 @@ or a `consent_unavailable` read, the last state stays with `recording:
 a stale read) until a read succeeds. With nothing shown yet, the state is
 `{ recording: 'unknown' }` alone: the "Recording may be on" pill, never no
 pill. It exposes `state()` (the component's `state`),
-`labels()`, `notice()`, `pending()`, `canRequest()`, `view()` and
-`error()`.
+`labels()`, `notice()` (the live retry line), `result()` (the oldest
+result not dismissed, closed with `dismissResult()`), `pending()`,
+`canRequest()`, `view()` and `error()`. Every read, ask and answer is
+bounded by `requestTimeoutMs` (30 s): then its signal aborts and it counts
+as no answer, so a hung request never stops the retries or the reads.
 
 - **A yes** is sent once, never resubmitted. Refused as
   `stale_disclosure`, `state_changed`, `no_request` or
@@ -986,9 +992,11 @@ pill. It exposes `state()` (the component's `state`),
   "…not available right now." ("Recording stays off." added only while
   recording is known to be off).
 - **A "no" or a withdrawal** is retried with the same body (so the server
-  replays it) until it is stored: after a 503 (`not_persisted`, `held`
-  true or false: the same words), a 429, no answer, or a refusal with
-  `consent_unavailable` (never dropped: kept and sent again), waiting at least
+  replays it) until the server answers `recorded` or `replayed` for that
+  exact body: after a 503 (`not_persisted`, `held` true or false: the same
+  words), a 429, no answer, a timeout, an outcome this build does not know,
+  or a refusal with `consent_unavailable` (never dropped: kept and sent
+  again), waiting at least
   `Retry-After`, doubling up to 30 s. Meanwhile, for **any withdrawal**
   (notice `retrying_withdrawal`, whatever the recording state, even when
   no reply came at all): "Not saved yet — retrying. Recording stops as
@@ -998,19 +1006,24 @@ pill. It exposes `state()` (the component's `state`),
   sentence while the call is or may be recording. The answers are
   disabled, reads go on. Hosts that render the notice themselves pass the
   state's `recording` to `consentNoticeText(notice, labels, recording)`.
-  It stops once stored or replayed, once a view shows it in force (a series
-  no or withdrawal: `no_series` / `withdrawn`; a call one: `no_call`,
-  `series_except_call` or `withdrawn`), or after a 400.
+  A view never counts as stored, not even one that shows it in force:
+  `mineHeld: true` means the server holds it without having stored it, so
+  only the answer to this body ends the retries. Any other refusal (for
+  example `not_found`), or a 400, is for good: the retries stop and the
+  entry is kept, marked (below).
 - **Kept across a reload:** with `pendingKey: {spaceID, meetingID,
 userID}`, a pending "no" or withdrawal is kept in `storage` (default
   `localStorage`, every call in try/catch) as exactly `{endpoint:
 'room_consent_answer', body, createdAt, at}` (`at`: the `pendingKey` it
   was made under), each under **its own key**
-  `sneat.meeting.consent.pending:<spaceID>:<meetingID>:<userID>#<operation id>`,
-  each id encoded with `encodeURIComponent` (so user `alice#second` is
-  `alice%23second` and never matches user `alice`). An entry is resumed
-  only when its key is exactly this user's and its stored `at` names the
-  same user, space and meeting.
+  `sneat.meeting.consent.pending.2:<spaceID>:<meetingID>:<userID>#<operation id>`
+  (key format 2), each id encoded with `encodeURIComponent` (so user
+  `alice#second` is `alice%23second` and never matches user `alice`). An
+  entry is read only when its key is exactly the one its stored `at` gives
+  and `at` names this user. No host built the client before key format 2,
+  so no device holds an entry in an earlier format: keys of any other
+  shape (a bare key, an entry without `at`, the older prefix) are never
+  read, sent or removed, and no owner is guessed from an ambiguous key.
   Two tabs never share a slot: a tab removes only the entry it wrote or
   loaded (compared by key and exact stored text), never another tab's, so
   one tab finishing a "no" cannot erase the other's newer withdrawal, and
@@ -1018,11 +1031,15 @@ userID}`, a pending "no" or withdrawal is kept in `storage` (default
   storage's `keys()`), and resumes this call's kept entries one after the
   other, oldest first, with the same body and the same notice as above,
   however old they are: a held withdrawal (or "no") never expires, so it is
-  never dropped silently; only a broken entry is. Each is removed when its
-  retries end as above; `destroy()` leaves it for the next client. A yes is
-  never kept or resumed (a kept yes is dropped unsent). A withdrawal also
+  never dropped silently. Only unparseable text, or a kept yes, under this
+  user's own key is removed unsent; an entry this build does not know (a
+  newer build's endpoint or choice, after a rollback) is left as it is.
+  Each is removed once stored or replayed; `destroy()` leaves it for the
+  next client. A yes is never kept or resumed. A withdrawal also
   replaces a resumed "no" of the same reach (a "no" kept by another tab must
-  not block it). As the page hides (`visibilitychange` → hidden) or goes away
+  not block it). What a wider press replaced is removed only once the wider
+  one is stored; if the wider one is refused or gets a 400, the replaced
+  entries are resumed again. As the page hides (`visibilitychange` → hidden) or goes away
   (`pagehide`), the pending reduction is sent once more through the optional
   `sendBeaconLike(endpoint, body)` hook (the host's `fetch(…, {keepalive:
 true})` with its auth); its errors are ignored.
@@ -1046,29 +1063,43 @@ true})` with its auth); its errors are ignored.
   endpoint would misroute it. Instead, `start()` in ANY call also finds this
   user's entries kept under other calls of the host (any space; another
   user's are never read), and sends each once, oldest first, to its own call
-  through the host's `answerElsewhere({spaceID, meetingID}, body, signal)`;
-  it is removed only once that call's server stored or replayed it.
-  Anything else (a refusal such as `consent_unavailable` or `not_found`, a
-  400, no answer) leaves it kept, for the next open; its own call, opened
-  again, sends it through the main path and shows the right notice. This
-  call then says so (notice `elsewhere_not_saved`): "An answer you gave in
-  another meeting is not saved yet. It is sent again the next time you open
-  a meeting." That call's view is not adopted. **Without `answerElsewhere`, such an entry waits until
+  through the host's `answerElsewhere({spaceID, meetingID}, body, signal)`,
+  all at once (one that hangs or fails never holds up another), and retries
+  each with the same backoff as this call's while the room stays open; it
+  is removed only once that call's server stored or replayed it. While one
+  is not stored (no answer, a 503, `consent_unavailable`), the result
+  `elsewhere_not_saved` shows once: "An answer you gave in another meeting
+  is not saved yet — retrying." It goes by itself once none is failing. A
+  refusal for good there (`not_found`, any refusal but
+  `consent_unavailable`, or a 400) stops its retries and keeps it, marked:
+  result `elsewhere_refused` ("…was not saved, and is not sent again. If
+  that meeting is still there, please answer in it again."), never sent
+  again at any open. That call's view is not adopted. **Without `answerElsewhere`, such an entry waits until
   its own call is opened again**: a host whose calls of one series have
   different `meetingID`s must give `answerElsewhere`.
 - **A meeting that is not there:** this route answers it with a 200
-  `not_found` refusal, and only that ends the retries, with notice `gone`:
+  `not_found` refusal, and that ends the retries, with result `gone`:
   "Your answer was not saved: this meeting is no longer available."
   (nothing about recording). A bare HTTP 404 or 410 is a deploy or proxy
   fault (the person may be in a call being recorded), so it is retried like
   a 503: at most `maxRetryMs` apart while visible, at least `hiddenRetryMs`
   while hidden.
-- **A result stays until it is seen.** A failure or refusal notice
-  (`not_saved`, `gone`, `changed`, `unavailable`, `too_many`, the ask
-  notices, `elsewhere_not_saved`) is not replaced by what follows on its own
-  (the next kept entry starting, retrying or being stored): it stays until
-  `dismissNotice()` or the person's next press. Several wait in order,
-  oldest first; once all are dismissed the running retry's notice shows.
+- **Two lines: the live retry, and results until closed.** `notice()` is
+  only what a running retry says now, so a result never hides "Not saved
+  yet — retrying". A failure or refusal (`not_saved`, `gone`, `changed`,
+  `unavailable`, `too_many`, the ask notices, `elsewhere_not_saved`,
+  `elsewhere_refused`) is a `result()`: it stays through whatever follows
+  (the next kept entry, a retry, a press) until `dismissResult()` (the
+  component's "OK"). Several wait in order, oldest first.
+- **A refusal for good is kept, and shows until closed.** A kept "no" or
+  withdrawal refused for good is not removed: its entry is marked
+  `refused` (the server's reason, or `invalid_request`) and never sent
+  again. Its result shows at every open, even after a reload, until the
+  person closes it; closing it removes the entry (only while it is still
+  the text written). So no withdrawal that was never stored leaves the
+  device without the person having seen that it was not saved.
+- **A browser that cannot keep it says so at once:** when the first write
+  does not stick, the `_unkept` notice shows before the first reply.
 - **A change of signed-in user:** the host must call `destroy()` on the
   client before the signed-in user changes (and build a new one with the
   new `pendingKey`): a client still retrying would otherwise send the old

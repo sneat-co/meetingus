@@ -122,16 +122,23 @@ export type MeetingConsentPendingEndpoint = 'room_consent_answer';
  * What is kept of a reduction not stored yet: the exact body, its endpoint,
  * when it was made, and where and by whom. Never a yes. It never expires: a
  * held "no" or withdrawal is resumed however old it is (`createdAt` is a
- * record and the order of sending, not a deadline), and leaves only once
- * stored, replayed, shown in force, or refused with a notice.
+ * record and the order of sending, not a deadline). It leaves only once its
+ * call's server answered `recorded` or `replayed` for this exact body, or
+ * once the person dismissed the notice of a refusal for good (`refused`).
  */
 export interface IMeetingConsentPendingReduction {
   readonly endpoint: MeetingConsentPendingEndpoint;
   readonly body: IMeetingConsentAnswerRequest;
   /** Epoch milliseconds. */
   readonly createdAt: number;
-  /** The call it was made in and the user (absent in an entry kept before it was added). */
-  readonly at?: IMeetingConsentPendingKey;
+  /** The call it was made in and the user. */
+  readonly at: IMeetingConsentPendingKey;
+  /**
+   * Its call refused it for good (the server's reason, or `invalid_request`
+   * for a 400): never sent again. It stays, and its notice shows at every
+   * open, until the person dismisses that notice.
+   */
+  readonly refused?: string;
 }
 
 /** Where a kept reduction goes when it was made in another call (`answerElsewhere`). */
@@ -140,7 +147,12 @@ export interface IMeetingConsentPendingLocation {
   readonly meetingID: string;
 }
 
-const PENDING_PREFIX = 'sneat.meeting.consent.pending:';
+/**
+ * Key format 2. No host ever kept an entry in an earlier format (no app
+ * constructed the client before it), so nothing under another prefix is
+ * read, sent or removed: an id is never guessed from an ambiguous key.
+ */
+const PENDING_PREFIX = 'sneat.meeting.consent.pending.2:';
 
 /** A key component: `:`, `#` and `%` escaped, so no id reaches into the next one. */
 const keyPart = (id: string): string => encodeURIComponent(id);
@@ -158,17 +170,14 @@ export function meetingConsentPendingKey(k: IMeetingConsentPendingKey): string {
 
 /** The same user, space and meeting, exactly. */
 const sameAt = (
-  a: IMeetingConsentPendingKey | undefined,
+  a: IMeetingConsentPendingKey,
   b: IMeetingConsentPendingKey,
 ): boolean =>
-  !!a &&
   a.userID === b.userID &&
   a.spaceID === b.spaceID &&
   a.meetingID === b.meetingID;
 
-/** The key is `base` itself or one of its operation keys (`base#…`). */
-const underKey = (key: string, base: string): boolean =>
-  key === base || key.startsWith(`${base}#`);
+const isText = (v: unknown): v is string => typeof v === 'string';
 
 let nextOp = 0;
 
@@ -218,8 +227,14 @@ const REDUCTIONS: readonly MeetingConsentWireChoice[] = [
 const reach = (c: MeetingConsentWireChoice): number =>
   c === 'no_series' || c === 'withdraw_series' ? 2 : 1;
 
-/** A reduction refused with `consent_unavailable`: retried like a failure to reach the server. */
-const UNAVAILABLE = { reason: 'consent_unavailable' } as const;
+/** A request that took longer than `requestTimeoutMs`: a failure to reach the server. */
+const TIMED_OUT = { timedOut: true } as const;
+
+/** A result the person must see, and the refused entry its dismissal removes. */
+interface IMeetingConsentResult {
+  readonly notice: MeetingConsentNotice;
+  readonly entry?: IKeptEntry;
+}
 
 /**
  * The notice while a reduction retries: a withdrawal always says recording
@@ -237,21 +252,13 @@ const retryNotice = (
       ? 'retrying'
       : 'retrying_unkept';
 
-/** Notices of a retry still running: they follow what is true now. Every other notice is a result the person must see. */
+/** Notices of a retry still running (`notice`): they follow what is true now. Every other notice is a result (`result`). */
 const RETRYING: readonly (MeetingConsentNotice | undefined)[] = [
   'retrying',
   'retrying_withdrawal',
   'retrying_unkept',
   'retrying_withdrawal_unkept',
 ];
-
-/** The view's `mine` values in which a reduction is already in force. */
-const IN_FORCE: Record<string, readonly MeetingConsentWireMine[]> = {
-  no_series: ['no_series', 'withdrawn'],
-  withdraw_series: ['no_series', 'withdrawn'],
-  no_call: ['no_call', 'series_except_call', 'withdrawn'],
-  withdraw_call: ['no_call', 'series_except_call', 'withdrawn'],
-};
 
 export interface IMeetingConsentClientOptions {
   /** `room_consent` for the host's location. Throws an `IMeetingConsentTransportError` for a non-200. */
@@ -342,12 +349,15 @@ export interface IMeetingConsentClientOptions {
   /**
    * `room_consent_answer` for ANOTHER call of the host (`at`): a "no" or a
    * withdrawal this user made there that is still kept on this device.
-   * `start()` sends each such entry once, to the call it was made in (never
-   * through this call's `answer`), and removes it only once that call's
-   * server stored or replayed it (anything else keeps it, with notice
-   * `elsewhere_not_saved`). Throws like `answer`. Without it such entries wait until
-   * their own call is opened again (see the README: a series withdrawal is
-   * kept under the call it was made in, as the host gives no series id).
+   * `start()` sends each such entry to the call it was made in (never
+   * through this call's `answer`), and retries it with the same backoff as
+   * this call's while the client lives, until that call's server answers
+   * `recorded` or `replayed` (then it is removed) or refuses it for good
+   * (then it is kept, marked, with notice `elsewhere_refused`). Meanwhile
+   * the result `elsewhere_not_saved` shows. Throws like `answer`. Without it
+   * such entries wait until their own call is opened again (see the README:
+   * a series withdrawal is kept under the call it was made in, as the host
+   * gives no series id).
    */
   answerElsewhere?(
     at: IMeetingConsentPendingLocation,
@@ -356,6 +366,12 @@ export interface IMeetingConsentClientOptions {
   ): Promise<IMeetingConsentAnswerResponse>;
   /** The device clock (default `Date.now`): a kept reduction's `createdAt`. */
   now?: () => number;
+  /**
+   * The longest a read, ask or answer may take (default 30 s): then its
+   * signal aborts and it counts as no answer (a "no" or a withdrawal is
+   * sent again). A hung request never stops the retries or the reads.
+   */
+  requestTimeoutMs?: number;
 }
 
 /**
@@ -492,21 +508,29 @@ function uiDisclosure(
  *     `changed` ("Your answer was not saved. The recording request changed.
  *     Please read it again."). A yes whose request changed on screen since
  *     it was drawn, or that is `unverified`, is not sent (`not_sent`).
- *   - A "no" or a withdrawal is retried with the SAME body until it is
- *     stored (a 503 `not_persisted`, held or not, a 503, a 429 or no
- *     answer), waiting at least `Retry-After`, doubling up to `maxRetryMs`;
- *     `notice` is `retrying` meanwhile ("Not saved yet — retrying. Recording
- *     stays off."), the same words for `held` true and false. Reads go on
- *     between retries. Only `destroy()` (or a 400) stops it.
+ *   - A "no" or a withdrawal is retried with the SAME body until the server
+ *     answers `recorded` or `replayed` for it (a 503 `not_persisted`, held
+ *     or not, a 503, a 429, no answer, a timeout, `consent_unavailable` or
+ *     an outcome this build does not know: sent again), waiting at least
+ *     `Retry-After`, doubling up to `maxRetryMs`; `notice` is `retrying`
+ *     meanwhile ("Not saved yet — retrying. Recording stays off."), the
+ *     same words for `held` true and false. A view, held or not, never
+ *     counts as stored. Reads go on between retries. Only `destroy()`, or a
+ *     refusal for good (any other refusal, or a 400), stops it.
  * - `ask(scope)` sends `room_consent_request` with a fresh request id, and
  *   the same id on its retries (no answer or a 503, twice at most).
  * - A "no" or a withdrawal not stored yet is kept (`storage`, under
  *   `pendingKey`: space, meeting and user): the exact body, its endpoint and
  *   when it was made, never a yes. `start()` resumes retrying it (notice
  *   `retrying`, or `retrying_withdrawal`) however old it is: a withdrawal
- *   is never dropped silently. It is dropped once stored or replayed, once
- *   a view shows it in force, or when refused (with its notice). As the page
- *   hides or goes away, it is sent once more through `sendBeaconLike`.
+ *   is never dropped silently. It is removed once stored or replayed. One
+ *   refused for good is kept, marked `refused` and never sent again; its
+ *   result shows (at every open) until the person dismisses it, which
+ *   removes it. As the page hides or goes away, it is sent once more
+ *   through `sendBeaconLike`.
+ * - Two lines: `notice` is what a running retry says now; `result` is the
+ *   oldest failure or refusal not dismissed yet (`dismissResult()`). A
+ *   result never hides the retry, and a press never dismisses a result.
  * - `destroy()` aborts everything and clears every timer; a kept reduction
  *   stays kept for the next client.
  */
@@ -522,8 +546,8 @@ export class MeetingConsentClient {
   private readonly liveNoticeSig = signal<MeetingConsentNotice | undefined>(
     undefined,
   );
-  /** Results not seen yet (a failure, a refusal), oldest first: each stays until dismissed. */
-  private readonly unseenSig = signal<readonly MeetingConsentNotice[]>([]);
+  /** Results not dismissed yet (a failure, a refusal), oldest first. */
+  private readonly resultsSig = signal<readonly IMeetingConsentResult[]>([]);
   private readonly pendingSig = signal(false);
 
   /** The viewer's latest view as the server sent it; `undefined` before the first and after a reason. */
@@ -536,13 +560,21 @@ export class MeetingConsentClient {
   readonly error: Signal<IMeetingConsentClientError | undefined> =
     this.errorSig.asReadonly();
   /**
-   * What to tell the person: the component's `notice`. A result (a failure
-   * or a refusal) stays until the person dismisses it (`dismissNotice()`)
-   * or presses again, even while the next kept entry is sent and stored;
-   * then what a running retry says shows.
+   * What a running retry says now (`retrying`, `retrying_withdrawal`, or
+   * their `_unkept` forms), or nothing: the component's `notice`. Never
+   * hidden by a result.
    */
-  readonly notice: Signal<MeetingConsentNotice | undefined> = computed(
-    () => this.unseenSig()[0] ?? this.liveNoticeSig(),
+  readonly notice: Signal<MeetingConsentNotice | undefined> =
+    this.liveNoticeSig.asReadonly();
+  /**
+   * The oldest result not dismissed yet (a failure or a refusal): the
+   * component's `result`, with its dismiss control (`dismissResult()`). It
+   * stays while what follows happens (the next kept entry, a press). A
+   * refusal of a kept "no" or withdrawal is also kept in storage, so it
+   * shows again after a reload until dismissed.
+   */
+  readonly result: Signal<MeetingConsentNotice | undefined> = computed(
+    () => this.resultsSig()[0]?.notice,
   );
   /** A press is on its way or being retried: the component's `pending`. */
   readonly pending: Signal<boolean> = this.pendingSig.asReadonly();
@@ -564,22 +596,23 @@ export class MeetingConsentClient {
   private readonly visibility: IMeetingAgendaVisibility | undefined;
   private readonly storage: IMeetingConsentStorage | undefined;
   private readonly pageHide: IMeetingConsentPageHide | undefined;
-  /** The reduction being retried, and what stops its retries once the view shows it in force. */
+  /** The reduction being retried. */
   private reduction:
     | {
         readonly body: IMeetingConsentAnswerRequest;
-        readonly stop: () => void;
-        /** Its kept entry (none: the browser could not keep it). */
-        entry: IKeptEntry | undefined;
-        /** Kept entries it replaced: removed once it is settled. */
+        /** Its kept entry (none: the client keeps nothing). */
+        readonly entry: IKeptEntry | undefined;
+        /** Kept entries it replaced: removed once it is stored, resumed again if it is refused. */
         readonly replaced: readonly IKeptEntry[];
       }
     | undefined;
   /** Kept reductions of this call still to resume, oldest first. */
   private queue: IKeptEntry[] = [];
-  /** Wakes a retry waiting while the tab was hidden. */
-  private wakeRetry: (() => void) | undefined;
+  /** Wakes the retries waiting while the tab was hidden. */
+  private readonly wakeRetry = new Set<() => void>();
   private elsewhereCtl: AbortController | undefined;
+  /** Keys of other calls' entries whose last try did not store them. */
+  private readonly elsewhereFailing = new Set<string>();
   /** Sent through `sendBeaconLike` since the page last hid. */
   private beaconSent = false;
   private unsubscribeHide: (() => void) | undefined;
@@ -629,10 +662,11 @@ export class MeetingConsentClient {
     this.unsubscribe = this.visibility?.subscribe(() => this.onVisibility());
     this.unsubscribeHide = this.pageHide?.subscribe(() => this.onHide());
     if (!this.hidden()) void this.poll();
-    const { here, elsewhere } = this.loadPending();
+    const { here, elsewhere, refused } = this.loadPending();
+    if (refused.length) this.resultsSig.set([...this.resultsSig(), ...refused]);
     this.queue = here;
     this.next();
-    void this.sendElsewhere(elsewhere);
+    this.sendElsewhere(elsewhere);
   }
 
   /** Reads now, unless a read or a press is on the wire. */
@@ -647,33 +681,40 @@ export class MeetingConsentClient {
   }
 
   /**
-   * The person saw the notice and closed it: the next result not seen yet
-   * shows, else what a running retry says (a retry in progress also sets
-   * it again).
+   * The person saw the result and closed it: the next one not dismissed yet
+   * shows. A refused "no" or withdrawal it spoke of is removed from storage
+   * now (only while it is still the entry written).
    */
-  dismissNotice(): void {
-    const unseen = this.unseenSig();
-    if (unseen.length) this.unseenSig.set(unseen.slice(1));
-    else this.liveNoticeSig.set(undefined);
+  dismissResult(): void {
+    const [first, ...rest] = this.resultsSig();
+    if (!first) return;
+    this.resultsSig.set(rest);
+    if (first.entry?.kept.refused) this.removeEntry(first.entry);
   }
 
   /**
-   * Sets the notice: a retry's (or none, once settled) replaces the live
-   * one; a result joins the ones not seen yet, so nothing that follows
-   * automatically (the next kept entry) can erase it.
+   * Sets the notice: a retry's (or none, once settled) is the live line; a
+   * result joins the ones not dismissed yet, so nothing that follows (the
+   * next kept entry, a press, a retry) can erase or hide it.
    */
   private say(n: MeetingConsentNotice | undefined): void {
     if (RETRYING.includes(n) || n === undefined) {
       this.liveNoticeSig.set(n);
       return;
     }
-    const unseen = this.unseenSig();
-    if (unseen[unseen.length - 1] !== n) this.unseenSig.set([...unseen, n]);
+    this.addResult(n);
   }
 
-  /** A new press: the notice on screen was seen; the press's own notices follow. */
+  /** A result; one without an entry is not repeated right after itself. */
+  private addResult(notice: MeetingConsentNotice, entry?: IKeptEntry): void {
+    const results = this.resultsSig();
+    const last = results[results.length - 1];
+    if (!entry && last && !last.entry && last.notice === notice) return;
+    this.resultsSig.set([...results, { notice, ...(entry ? { entry } : {}) }]);
+  }
+
+  /** A new press: its own retry notice follows (results stay until dismissed). */
   private pressed(): void {
-    this.unseenSig.set(this.unseenSig().slice(1));
     this.liveNoticeSig.set(undefined);
   }
 
@@ -747,37 +788,78 @@ export class MeetingConsentClient {
 
   /**
    * Kept reductions of this user made in other calls of the host: each sent
-   * once to its own call through `answerElsewhere`, oldest first, and
-   * removed only once stored or replayed there. Anything else (a refusal,
-   * a 400, no answer) leaves it kept for the next open, where its own call
-   * shows the right notice, and this call says it is not saved yet
-   * (`elsewhere_not_saved`).
+   * to its own call through `answerElsewhere`, all at once (one that hangs
+   * or fails never holds up another), and retried with this call's backoff
+   * while the client lives. Removed only once stored or replayed there; a
+   * refusal for good (any refusal but `consent_unavailable`, or a 400)
+   * keeps it, marked, with the result `elsewhere_refused`. While any is not
+   * stored, the result `elsewhere_not_saved` shows (once; it goes when none
+   * is left failing).
    */
-  private async sendElsewhere(entries: readonly IKeptEntry[]): Promise<void> {
+  private sendElsewhere(entries: readonly IKeptEntry[]): void {
     const send = this.o.answerElsewhere;
     if (!send || !entries.length) return;
     const ctl = new AbortController();
     this.elsewhereCtl = ctl;
-    for (const e of entries) {
-      const at = e.kept.at;
-      if (this.destroyed || ctl.signal.aborted || !at) return;
-      let stored = false;
+    for (const e of entries) void this.retryElsewhere(e, send, ctl.signal);
+  }
+
+  private async retryElsewhere(
+    e: IKeptEntry,
+    send: NonNullable<IMeetingConsentClientOptions['answerElsewhere']>,
+    abort: AbortSignal,
+  ): Promise<void> {
+    const at = { spaceID: e.kept.at.spaceID, meetingID: e.kept.at.meetingID };
+    for (let attempt = 0; ; attempt++) {
+      let failure: unknown;
+      let refused: string | undefined;
       try {
-        const res = await send.call(
-          this.o,
-          { spaceID: at.spaceID, meetingID: at.meetingID },
-          e.kept.body,
-          ctl.signal,
-        );
         // Its view is that call's, not this one's: nothing of it is adopted.
-        stored = res?.outcome === 'recorded' || res?.outcome === 'replayed';
-      } catch {
-        // Not stored: kept, like a refusal.
+        const res = await this.bounded(
+          (s) => send.call(this.o, at, e.kept.body, s),
+          abort,
+        );
+        if (abort.aborted) return;
+        if (res?.outcome === 'recorded' || res?.outcome === 'replayed') {
+          this.removeEntry(e);
+          this.elsewhereSettled(e);
+          return;
+        }
+        if (
+          res?.outcome === 'refused' &&
+          res.reason !== 'consent_unavailable'
+        ) {
+          refused = res.reason ?? 'refused';
+        }
+      } catch (x) {
+        if (abort.aborted) return;
+        if (transportError(x).reason === 'invalid_request') {
+          refused = 'invalid_request';
+        }
+        failure = x;
       }
-      if (this.destroyed || ctl.signal.aborted) return;
-      if (stored) this.removeEntry(e);
-      else this.say('elsewhere_not_saved');
+      if (refused) {
+        this.elsewhereSettled(e);
+        this.addResult('elsewhere_refused', this.markRefused(e, refused));
+        return;
+      }
+      if (!this.elsewhereFailing.size) this.addResult('elsewhere_not_saved');
+      this.elsewhereFailing.add(e.key);
+      try {
+        await this.sleepRetry(this.retryDelay(failure, attempt), abort);
+      } catch {
+        return;
+      }
     }
+  }
+
+  /** An entry of another call is done: once none is failing, "not saved yet" is no longer true. */
+  private elsewhereSettled(e: IKeptEntry): void {
+    this.elsewhereFailing.delete(e.key);
+    if (this.elsewhereFailing.size) return;
+    const results = this.resultsSig();
+    const left = results.filter((r) => r.notice !== 'elsewhere_not_saved');
+    if (left.length !== results.length) this.resultsSig.set(left);
   }
 
   /** Asks the others to agree to recording (`room_consent_request`). */
@@ -803,7 +885,7 @@ export class MeetingConsentClient {
       for (let attempt = 0; ; attempt++) {
         try {
           const res = await this.wire(
-            () => this.o.ask(req, ctl.signal),
+            (signal) => this.o.ask(req, signal),
             ctl,
             (r) => r.view,
           );
@@ -958,77 +1040,138 @@ export class MeetingConsentClient {
     }
   }
 
-  private parse(
-    raw: string | null,
-  ): IMeetingConsentPendingReduction | undefined {
-    if (!raw) return undefined;
-    try {
-      const kept = JSON.parse(raw) as IMeetingConsentPendingReduction;
-      return kept &&
-        kept.endpoint === 'room_consent_answer' &&
-        kept.body &&
-        REDUCTIONS.includes(kept.body.choice)
-        ? kept
-        : undefined;
-    } catch {
-      return undefined;
-    }
+  /**
+   * A kept entry this build knows how to send: its endpoint, a reduction,
+   * and a stored identity. Anything else (a newer build's endpoint or
+   * choice, say) is left as it is.
+   */
+  private known(v: unknown): v is IMeetingConsentPendingReduction {
+    const k = v as Partial<IMeetingConsentPendingReduction> | null;
+    const at = k?.at as Partial<IMeetingConsentPendingKey> | undefined;
+    return (
+      !!k &&
+      k.endpoint === 'room_consent_answer' &&
+      !!k.body &&
+      REDUCTIONS.includes(k.body.choice) &&
+      !!at &&
+      isText(at.spaceID) &&
+      isText(at.meetingID) &&
+      isText(at.userID) &&
+      (k.refused === undefined || isText(k.refused))
+    );
   }
 
   /**
-   * The kept reductions of this user, oldest first: this call's (`here`)
-   * and other calls' (`elsewhere`). A yes or a broken entry of this call is
-   * dropped; never by age: a withdrawal must never be dropped silently, and
-   * a "no" sent late is still safe (no answer is no consent). Another
-   * user's entries are never read as theirs.
+   * The kept reductions of this user, oldest first: this call's to resume
+   * (`here`), other calls' to send there (`elsewhere`), and those refused
+   * for good, as results (`refused`). Only key format 2 is read, and only
+   * an entry whose key is exactly the one its stored `at` gives, with this
+   * user's id: another user's entries, and keys of any other shape, are
+   * never read as theirs. Never dropped by age: a withdrawal must never be
+   * dropped silently, and a "no" sent late is still safe (no answer is no
+   * consent). Removed here only: unparseable text, or a kept yes, under
+   * this user's own key. Without a listing (`keys()`) nothing is found.
    */
   private loadPending(): {
     here: IKeptEntry[];
     elsewhere: IKeptEntry[];
+    refused: IMeetingConsentResult[];
   } {
     const here: IKeptEntry[] = [];
     const elsewhere: IKeptEntry[] = [];
+    const refused: { r: IMeetingConsentResult; at: number }[] = [];
+    const empty = { here, elsewhere, refused: [] };
     const mine = this.storageKey();
     const me = this.o.pendingKey;
-    if (!mine || !me || !this.storage) return { here, elsewhere };
+    if (!mine || !me || !this.storage?.keys) return empty;
     let keys: readonly string[];
     try {
-      keys = this.storage.keys?.() ?? [mine];
+      keys = this.storage.keys();
     } catch {
-      keys = [mine];
+      return empty;
     }
     for (const key of keys) {
       if (!key.startsWith(PENDING_PREFIX)) continue;
-      // Exactly this user's key (ids encoded: no other id shares it). An
-      // entry kept before each had its own key sits at the bare prefix.
-      const ours = underKey(key, mine);
+      const ours = key.startsWith(`${mine}#`);
       let value: string | null;
       try {
         value = this.storage.get(key);
       } catch {
         continue;
       }
-      const kept = this.parse(value);
-      if (!kept || value === null) {
-        if (ours && value !== null) this.removeEntry({ key, value });
+      if (value === null) continue;
+      let raw: unknown;
+      try {
+        raw = JSON.parse(value);
+      } catch {
+        raw = undefined;
+      }
+      const choice = (raw as { body?: { choice?: unknown } } | null)?.body
+        ?.choice;
+      if (!raw || typeof raw !== 'object') {
+        // Could never be sent: unparseable.
+        if (ours) this.removeEntry({ key, value });
+        continue;
+      }
+      if (isText(choice) && choice.startsWith('yes_')) {
+        // A yes is never kept, so never resumed.
+        if (ours) this.removeEntry({ key, value });
+        continue;
+      }
+      if (!this.known(raw)) continue;
+      const kept = raw;
+      if (
+        kept.at.userID !== me.userID ||
+        !key.startsWith(`${meetingConsentPendingKey(kept.at)}#`)
+      ) {
         continue;
       }
       const e: IKeptEntry = { key, value, kept };
-      if (ours) {
-        // Its stored identity must be this user here too; only an entry
-        // from before `at` existed (at the bare key) has none.
-        if (sameAt(kept.at, me) || (!kept.at && key === mine)) here.push(e);
-      } else if (
-        kept.at &&
-        kept.at.userID === me.userID &&
-        underKey(key, meetingConsentPendingKey(kept.at))
-      ) {
-        elsewhere.push(e);
-      }
+      const here_ = sameAt(kept.at, me);
+      if (kept.refused) {
+        refused.push({
+          r: {
+            notice: here_
+              ? this.refusalNotice(kept.refused as MeetingConsentReason)
+              : 'elsewhere_refused',
+            entry: e,
+          },
+          at: kept.createdAt || 0,
+        });
+      } else (here_ ? here : elsewhere).push(e);
     }
     const order = (a: IKeptEntry, b: IKeptEntry) =>
       (a.kept.createdAt || 0) - (b.kept.createdAt || 0);
-    return { here: here.sort(order), elsewhere: elsewhere.sort(order) };
+    return {
+      here: here.sort(order),
+      elsewhere: elsewhere.sort(order),
+      refused: refused.sort((a, b) => a.at - b.at).map((x) => x.r),
+    };
+  }
+
+  /**
+   * Marks a kept entry refused for good (written only while storage still
+   * holds this entry as written, or nothing under its key): never sent
+   * again, its result shown until dismissed. Returns the entry as it is now.
+   */
+  private markRefused(e: IKeptEntry, reason: string): IKeptEntry {
+    const kept: IMeetingConsentPendingReduction = {
+      ...e.kept,
+      refused: reason,
+    };
+    const marked: IKeptEntry = {
+      key: e.key,
+      value: JSON.stringify(kept),
+      kept,
+    };
+    try {
+      const now = this.storage?.get(e.key);
+      if (now !== e.value && now !== null) return e;
+      this.storage?.set(e.key, marked.value);
+    } catch {
+      return e;
+    }
+    return marked;
   }
 
   /** Hidden or going away: the pending reduction once more, through the host's keepalive hook. */
@@ -1045,19 +1188,13 @@ export class MeetingConsentClient {
     }
   }
 
-  /** The view shows the reduction in force: nothing more to send. */
-  private inForce(body: IMeetingConsentAnswerRequest): boolean {
-    const v = this.viewSig();
-    return !!v && (IN_FORCE[body.choice] ?? []).includes(v.mine);
-  }
-
   private async sendYes(
     body: IMeetingConsentAnswerRequest,
     ctl: AbortController,
   ): Promise<MeetingConsentClientOutcome> {
     try {
       const res = await this.wire(
-        () => this.o.answer(body, ctl.signal),
+        (signal) => this.o.answer(body, signal),
         ctl,
         (r) => r.view,
       );
@@ -1075,8 +1212,8 @@ export class MeetingConsentClient {
 
   /**
    * A "no" or a withdrawal: kept (see `pendingKey`) and sent with the same
-   * body until it is stored, or until a view shows it in force. `resumed`:
-   * the kept entry it was loaded from.
+   * body until the server answers `recorded` or `replayed` for it, or
+   * refuses it for good. `resumed`: the kept entry it was loaded from.
    */
   private async sendNo(
     body: IMeetingConsentAnswerRequest,
@@ -1087,14 +1224,8 @@ export class MeetingConsentClient {
     const replaced = prev
       ? [...prev.replaced, ...(prev.entry ? [prev.entry] : [])]
       : [];
-    let inForce = false;
-    const wait = new AbortController();
     const reduction = {
       body,
-      stop: () => {
-        inForce = true;
-        wait.abort();
-      },
       entry: resumed ?? this.savePending(body),
       replaced,
     };
@@ -1107,68 +1238,87 @@ export class MeetingConsentClient {
      */
     const kept = () =>
       !this.storageKey() || (!!reduction.entry && this.keep(reduction.entry));
-    const done = (outcome: MeetingConsentClientOutcome) => {
-      // A stronger reduction that replaced this one is not ours to clear.
-      if (this.reduction !== reduction) return outcome;
-      this.reduction = undefined;
-      if (outcome !== 'aborted') {
-        // Its retries are over: no "retrying" is left behind a result.
-        this.liveNoticeSig.set(undefined);
-        // Only what this client wrote or loaded: never another tab's.
-        for (const e of reduction.replaced) this.removeEntry(e);
-        if (reduction.entry) this.removeEntry(reduction.entry);
-      }
+    /**
+     * Over. A stronger press that replaced it aborts it first, so only an
+     * abort can find another reduction in its place (then it is not ours).
+     */
+    const over = () => {
+      if (this.reduction === reduction) this.reduction = undefined;
+    };
+    // Stored for this exact body: it and what it replaced are done.
+    const stored = (outcome: MeetingConsentClientOutcome) => {
+      over();
+      this.liveNoticeSig.set(undefined);
+      for (const e of reduction.replaced) this.removeEntry(e);
+      if (reduction.entry) this.removeEntry(reduction.entry);
       return outcome;
     };
+    // Refused for good: kept, marked, with its result. What it replaced was
+    // never stored either: those are resumed again.
+    const refused = (
+      outcome: MeetingConsentClientOutcome,
+      reason: string,
+      notice: MeetingConsentNotice,
+    ) => {
+      over();
+      this.liveNoticeSig.set(undefined);
+      const entry = reduction.entry
+        ? this.markRefused(reduction.entry, reason)
+        : undefined;
+      this.addResult(notice, entry);
+      this.queue.unshift(...reduction.replaced);
+      return outcome;
+    };
+    const aborted = (): MeetingConsentClientOutcome => {
+      over();
+      return 'aborted';
+    };
     for (let attempt = 0; ; attempt++) {
-      if (inForce || (resumed && attempt === 0 && this.inForce(body))) {
-        this.say(undefined);
-        return done('replayed');
-      }
-      if (attempt > 0) this.say(retryNotice(body, kept()));
+      // Not kept: said at once, while the first request is still unresolved.
+      const isKept = kept();
+      if (attempt > 0 || !isKept) this.say(retryNotice(body, isKept));
+      let failure: unknown;
       try {
         const res = await this.wire(
-          () => this.o.answer(body, ctl.signal),
+          (signal) => this.o.answer(body, signal),
           ctl,
           (r) => r.view,
         );
-        // Consent is down for now: the answer is not stored, and the server
-        // still takes a withdrawal once it is back. Kept and sent again,
-        // never dropped (capture may be on meanwhile).
-        if (res.outcome === 'refused' && res.reason === 'consent_unavailable') {
-          throw UNAVAILABLE;
+        if (res.outcome === 'recorded' || res.outcome === 'replayed') {
+          return stored(res.outcome);
         }
-        this.say(
-          res.outcome === 'refused'
-            ? this.refusalNotice(res.reason)
-            : undefined,
-        );
-        return done(res.outcome);
+        // `consent_unavailable`: consent is down for now and the server
+        // still takes a withdrawal once it is back: sent again, never
+        // dropped (capture may be on meanwhile). An outcome this build
+        // does not know is not "stored" either.
+        if (res.outcome === 'refused' && res.reason !== 'consent_unavailable') {
+          return refused(
+            'refused',
+            res.reason ?? 'refused',
+            this.refusalNotice(res.reason),
+          );
+        }
       } catch (e) {
-        if (this.destroyed || ctl.signal.aborted) return done('aborted');
-        const err = e === UNAVAILABLE ? undefined : transportError(e);
-        if (err?.reason === 'invalid_request') {
+        if (this.destroyed || ctl.signal.aborted) return aborted();
+        const err = transportError(e);
+        if (err.reason === 'invalid_request') {
           this.errorSig.set(err);
-          this.say('not_saved');
-          return done('failed');
+          return refused('failed', 'invalid_request', 'not_saved');
         }
         // A bare 404/410 is retried too: this route answers a missing
         // meeting with a 200 `not_found` refusal (notice `gone`), so a bare
         // status is a deploy or proxy fault while the person may be in a
         // call being recorded. Only the server's refusal ends the retries.
-        // Not stored (or not known to be): the room may record otherwise.
-        this.say(retryNotice(body, kept()));
-        // Reads go on meanwhile (the recording line stays current).
-        this.schedule(this.cadence());
-        try {
-          await this.sleepRetry(
-            this.retryDelay(e, attempt),
-            ctl.signal,
-            wait.signal,
-          );
-        } catch {
-          if (!inForce) return done('aborted');
-        }
+        failure = e;
+      }
+      // Not stored (or not known to be): the room may record otherwise.
+      this.say(retryNotice(body, kept()));
+      // Reads go on meanwhile (the recording line stays current).
+      this.schedule(this.cadence());
+      try {
+        await this.sleepRetry(this.retryDelay(failure, attempt), ctl.signal);
+      } catch {
+        return aborted();
       }
     }
   }
@@ -1189,7 +1339,8 @@ export class MeetingConsentClient {
       const left = (hidden ? hiddenMs : ms) - (Date.now() - started);
       if (left <= 0) return;
       const wake = new AbortController();
-      this.wakeRetry = () => wake.abort();
+      const onWake = () => wake.abort();
+      this.wakeRetry.add(onWake);
       try {
         await this.sleep(left, wake.signal, ...aborts);
         return;
@@ -1198,7 +1349,7 @@ export class MeetingConsentClient {
         // Woken: shown again, the retry goes now; hidden, the wait grows.
         if (hidden && !this.hidden()) return;
       } finally {
-        this.wakeRetry = undefined;
+        this.wakeRetry.delete(onWake);
       }
     }
   }
@@ -1211,9 +1362,35 @@ export class MeetingConsentClient {
     return reason === 'consent_unavailable' ? 'unavailable' : 'not_saved';
   }
 
+  /**
+   * One request, bounded: its own signal aborts with `abort` or after
+   * `requestTimeoutMs`, and then it rejects at once (as no answer), even if
+   * the transport ignores the signal.
+   */
+  private bounded<R>(
+    send: (signal: AbortSignal) => Promise<R>,
+    abort: AbortSignal,
+  ): Promise<R> {
+    const ctl = new AbortController();
+    const stop = () => ctl.abort();
+    abort.addEventListener('abort', stop, { once: true });
+    if (abort.aborted) ctl.abort();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        ctl.abort();
+        reject(TIMED_OUT);
+      }, this.o.requestTimeoutMs ?? 30000);
+    });
+    return Promise.race([send(ctl.signal), timeout]).finally(() => {
+      clearTimeout(timer);
+      abort.removeEventListener('abort', stop);
+    });
+  }
+
   /** One request of a press; its view is adopted like a read's. */
   private async wire<R>(
-    send: () => Promise<R>,
+    send: (signal: AbortSignal) => Promise<R>,
     ctl: AbortController,
     viewOf: (r: R) => MeetingConsentReadResponse | undefined,
   ): Promise<R> {
@@ -1221,7 +1398,7 @@ export class MeetingConsentClient {
     this.sending = true;
     clearTimeout(this.timer);
     try {
-      const res = await send();
+      const res = await this.bounded(send, ctl.signal);
       if (this.destroyed || ctl.signal.aborted) throw new Error('aborted');
       await this.accept(viewOf(res), seq);
       return res;
@@ -1244,7 +1421,7 @@ export class MeetingConsentClient {
 
   private onVisibility(): void {
     if (this.destroyed) return;
-    this.wakeRetry?.();
+    for (const wake of [...this.wakeRetry]) wake();
     if (this.hidden()) {
       clearTimeout(this.timer);
       this.onHide();
@@ -1295,7 +1472,10 @@ export class MeetingConsentClient {
       ...(etag ? { etag } : {}),
     };
     try {
-      const body = await this.o.read(req, ctl.signal);
+      const body = await this.bounded(
+        (signal) => this.o.read(req, signal),
+        ctl.signal,
+      );
       if (this.destroyed || ctl.signal.aborted) return;
       this.failures = 0;
       this.readCtl = undefined;
@@ -1358,8 +1538,6 @@ export class MeetingConsentClient {
         return false;
       }
       this.viewSig.set(body);
-      const r = this.reduction;
-      if (r && this.inForce(r.body)) r.stop();
       await this.map(body);
       return false;
     }

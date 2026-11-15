@@ -27,6 +27,7 @@ import {
   IMeetingConsentWithdrawal,
   MeetingConsentNotice,
   consentChoiceResult,
+  consentDismissLabel,
   consentNoticeText,
   consentDisclosureRef,
   consentFactsProblem,
@@ -83,7 +84,7 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
     '[attr.lang]': 'labels().locale',
     // Never [hidden] (that would take the status lines out of the
     // accessibility tree): with nothing to show it is visually hidden.
-    '[attr.data-empty]': 'shown() || noticeText() ? null : ""',
+    '[attr.data-empty]': 'shown() || noticeText() || resultText() ? null : ""',
     '[attr.data-shows]': 'shown()',
     '[attr.data-flow]': 'flow() ? "" : null',
     '(keydown.escape)': 'escape()',
@@ -100,6 +101,28 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
     >
       {{ noticeSaid() }}
     </p>
+    <!-- A result (a failure, a refusal): stays until the person closes it. -->
+    <p
+      class="notice result"
+      role="status"
+      data-status="result"
+      [id]="id + '-r'"
+      [class.blank]="!resultSaid()"
+      [attr.data-testid]="resultSaid() ? 'consent-result' : null"
+    >
+      {{ resultSaid() }}
+    </p>
+    @if (resultSaid()) {
+      <button
+        type="button"
+        class="quiet dismiss"
+        data-testid="consent-result-dismiss"
+        [attr.aria-describedby]="id + '-r'"
+        (click)="resultDismissed.emit()"
+      >
+        {{ dismissLabel() }}
+      </button>
+    }
     <!-- Its own status; the room's live region leaves it out (one announcement). -->
     <p
       class="problem"
@@ -267,10 +290,18 @@ export class MeetingConsentComponent {
    *  (`en-GB`) as `locale` so the day reads the viewer's way too. */
   readonly hourCycle = input<'h12' | 'h23' | undefined>(undefined);
   /**
-   * What the person is told about their last press (`MeetingConsentClient.notice`):
-   * shown in the prompt's foot, or alone when the prompt is closed.
+   * What a running retry says now (`MeetingConsentClient.notice`): shown in
+   * the prompt's foot, or alone when the prompt is closed.
    */
   readonly notice = input<MeetingConsentNotice | undefined>(undefined);
+  /**
+   * A failure or refusal the person has not closed yet
+   * (`MeetingConsentClient.result`): its own line, beside the retry's,
+   * with a close control (`resultDismissed`).
+   */
+  readonly result = input<MeetingConsentNotice | undefined>(undefined);
+  /** The result line was closed: the host calls `MeetingConsentClient.dismissResult()`. */
+  readonly resultDismissed = output<void>();
   /** An answer is on its way or being retried (`MeetingConsentClient.pending`): no choice can be pressed. */
   readonly pending = input(false);
   /** A "yes" or a "no" to the request, with the wording's identity as it came. */
@@ -314,14 +345,27 @@ export class MeetingConsentComponent {
     return n ? consentNoticeText(n, this.labels(), this.state().recording) : '';
   });
 
+  protected readonly resultText = computed(() => {
+    const n = this.result();
+    return n ? consentNoticeText(n, this.labels(), this.state().recording) : '';
+  });
+  protected readonly dismissLabel = computed(() =>
+    consentDismissLabel(this.labels()),
+  );
+
   /** The status lines have been in the page, empty, long enough to be announced when filled. */
   private readonly primed = signal(false);
+  /** The same for the prompt's foot line, which is new each time the prompt opens. */
+  private readonly footPrimed = signal(false);
   /** The notice line outside the prompt (the prompt's foot has its own). */
   protected readonly noticeSaid = computed(() =>
     this.primed() && this.shown() !== 'prompt' ? this.noticeText() : '',
   );
   protected readonly footNoticeSaid = computed(() =>
-    this.primed() ? this.noticeText() : '',
+    this.primed() && this.footPrimed() ? this.noticeText() : '',
+  );
+  protected readonly resultSaid = computed(() =>
+    this.primed() ? this.resultText() : '',
   );
   protected readonly problemSaid = computed(() =>
     this.primed() && this.shown() === 'problem' ? this.problemText() : '',
@@ -384,9 +428,26 @@ export class MeetingConsentComponent {
   constructor() {
     let busyTimer: ReturnType<typeof setTimeout> | undefined;
     let primeTimer: ReturnType<typeof setTimeout> | undefined;
+    let footTimer: ReturnType<typeof setTimeout> | undefined;
     inject(DestroyRef).onDestroy(() => {
       clearTimeout(busyTimer);
       clearTimeout(primeTimer);
+      clearTimeout(footTimer);
+    });
+    // The foot's status line is created with the prompt: empty first each
+    // time it opens, then its words (never inserted already filled).
+    effect(() => {
+      const open = this.shown() === 'prompt';
+      untracked(() => {
+        clearTimeout(footTimer);
+        this.footPrimed.set(false);
+        if (open) {
+          footTimer = setTimeout(
+            () => this.footPrimed.set(true),
+            MEETING_CONSENT_STATUS_PRIME_MS,
+          );
+        }
+      });
     });
     // The status lines render empty first and get their words after.
     afterNextRender(() => {
@@ -405,7 +466,7 @@ export class MeetingConsentComponent {
     let last: string | undefined;
     effect(() => {
       const s = this.state();
-      const key = `${requestKey(s.request)}#${s.mine ?? 'needed'}#${this.notice() ?? ''}`;
+      const key = `${requestKey(s.request)}#${s.mine ?? 'needed'}#${this.notice() ?? ''}#${this.result() ?? ''}`;
       if (key === last) return;
       const newRequest =
         last !== undefined && last.split('#')[0] !== key.split('#')[0];

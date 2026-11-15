@@ -211,8 +211,12 @@ export interface IMeetingConsentLabels {
   noticeRetryingWithdrawalUnkept?: string;
   /** Not saved, and retrying cannot help: the meeting is not there (a `not_found` refusal). Nothing about recording. Optional: English when left out. */
   noticeGone?: string;
-  /** A "no" or a withdrawal made in another call, kept on this device, is not saved there yet: it is sent again. Nothing about recording. Optional: English when left out. */
+  /** A "no" or a withdrawal made in another call, kept on this device, is not saved there yet: it is being sent again. Nothing about recording. Optional: English when left out. */
   noticeElsewhereNotSaved?: string;
+  /** A "no" or a withdrawal made in another call was refused there for good: not saved and not sent again. Nothing about recording. Optional: English when left out. */
+  noticeElsewhereRefused?: string;
+  /** The control that closes a result line (`result`), once read. Optional: English when left out. */
+  noticeDismiss?: string;
   /** An answer that could not be saved (no answer from the server, or refused). */
   noticeNotSaved: string;
   /** An answer refused because consent is not available right now, while recording is known to be off: ends "Recording stays off." */
@@ -330,7 +334,10 @@ export const MEETING_CONSENT_LABELS_EN: Required<IMeetingConsentLabels> = {
     'Not saved yet — retrying. We could not save this on this device: stay on this page until it is sent. Recording stops as soon as this is saved.',
   noticeGone: 'Your answer was not saved: this meeting is no longer available.',
   noticeElsewhereNotSaved:
-    'An answer you gave in another meeting is not saved yet. It is sent again the next time you open a meeting.',
+    'An answer you gave in another meeting is not saved yet — retrying.',
+  noticeElsewhereRefused:
+    'An answer you gave in another meeting was not saved, and is not sent again. If that meeting is still there, please answer in it again.',
+  noticeDismiss: 'OK',
   noticeNotSaved: 'Your answer was not saved. Please try again.',
   noticeUnavailable:
     'Your answer was not saved: recording consent is not available right now. Recording stays off.',
@@ -469,7 +476,10 @@ export const MEETING_CONSENT_LABELS_DE: Required<IMeetingConsentLabels> = {
   noticeGone:
     'Deine Antwort wurde nicht gespeichert: Dieses Treffen ist nicht mehr verfügbar.',
   noticeElsewhereNotSaved:
-    'Eine Antwort, die du in einem anderen Treffen gegeben hast, ist noch nicht gespeichert. Sie wird erneut gesendet, wenn du das nächste Mal ein Treffen öffnest.',
+    'Eine Antwort, die du in einem anderen Treffen gegeben hast, ist noch nicht gespeichert – wird erneut versucht.',
+  noticeElsewhereRefused:
+    'Eine Antwort, die du in einem anderen Treffen gegeben hast, wurde nicht gespeichert und wird nicht erneut gesendet. Wenn es dieses Treffen noch gibt, antworte bitte dort noch einmal.',
+  noticeDismiss: 'OK',
   noticeNotSaved:
     'Deine Antwort wurde nicht gespeichert. Bitte versuche es noch einmal.',
   noticeUnavailable:
@@ -612,7 +622,10 @@ export const MEETING_CONSENT_LABELS_RU: Required<IMeetingConsentLabels> = {
     'Пока не сохранено — пробуем ещё раз. На этом устройстве сохранить не удалось: не уходите с этой страницы, пока это не отправится. Запись остановится, как только это сохранится.',
   noticeGone: 'Ваш ответ не сохранён: эта встреча больше недоступна.',
   noticeElsewhereNotSaved:
-    'Ответ, который вы дали на другой встрече, ещё не сохранён. Он будет отправлен снова, когда вы в следующий раз откроете встречу.',
+    'Ответ, который вы дали на другой встрече, ещё не сохранён — пробуем ещё раз.',
+  noticeElsewhereRefused:
+    'Ответ, который вы дали на другой встрече, не сохранён и больше не отправляется. Если эта встреча ещё есть, ответьте в ней ещё раз.',
+  noticeDismiss: 'ОК',
   noticeNotSaved: 'Ваш ответ не сохранён. Попробуйте ещё раз.',
   noticeUnavailable:
     'Ваш ответ не сохранён: согласие на запись сейчас недоступно. Запись не ведётся.',
@@ -805,6 +818,8 @@ type MeetingConsentOptionalWord =
   | 'noticeRetryingWithdrawalUnkept'
   | 'noticeGone'
   | 'noticeElsewhereNotSaved'
+  | 'noticeElsewhereRefused'
+  | 'noticeDismiss'
   | 'recordingNeutral'
   | 'unknown'
   | 'recordingMayBeOn';
@@ -812,6 +827,11 @@ type MeetingConsentOptionalWord =
 /** A word a set may leave out (a set of its own made before it): the safe English one stands in. */
 function word(l: IMeetingConsentLabels, k: MeetingConsentOptionalWord): string {
   return l[k] || MEETING_CONSENT_LABELS_EN[k];
+}
+
+/** The words of the control that closes a result line (English when the set lacks them). */
+export function consentDismissLabel(l: IMeetingConsentLabels): string {
+  return word(l, 'noticeDismiss');
 }
 
 /** Recording is known to be off (`off`, `waiting`, `failed`): only then may words say it is or stays off. */
@@ -1272,8 +1292,10 @@ export type MeetingConsentNotice =
   | 'retrying_withdrawal_unkept'
   /** Not saved, and retrying cannot help: the meeting is not there (a `not_found` refusal). */
   | 'gone'
-  /** A "no" or withdrawal kept from another call is not saved there yet: sent again at the next open. */
+  /** A "no" or withdrawal kept from another call is not saved there yet: being sent again. */
   | 'elsewhere_not_saved'
+  /** A "no" or withdrawal kept from another call was refused there for good: not sent again. */
+  | 'elsewhere_refused'
   | 'not_saved'
   | 'unavailable'
   | 'too_many'
@@ -1316,6 +1338,8 @@ export function consentNoticeText(
       return word(l, 'noticeGone');
     case 'elsewhere_not_saved':
       return word(l, 'noticeElsewhereNotSaved');
+    case 'elsewhere_refused':
+      return word(l, 'noticeElsewhereRefused');
     case 'unavailable':
       return knownOff(recording)
         ? l.noticeUnavailable

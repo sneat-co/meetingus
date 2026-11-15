@@ -35,6 +35,8 @@ import { MeetingRecordingStatusComponent } from './meeting-recording-status.comp
       locale="en-GB"
       hourCycle="h23"
       [notice]="notice()"
+      [result]="result()"
+      (resultDismissed)="dismissed = dismissed + 1"
       [pending]="pending()"
       (answered)="answers.push($event)"
       (withdrawn)="withdrawals.push($event)"
@@ -57,6 +59,8 @@ class HostComponent {
   readonly changing = signal(false);
   readonly deferred = signal(false);
   readonly notice = signal<MeetingConsentNotice | undefined>(undefined);
+  readonly result = signal<MeetingConsentNotice | undefined>(undefined);
+  dismissed = 0;
   readonly pending = signal(false);
   readonly answers: IMeetingConsentAnswer[] = [];
   readonly withdrawals: IMeetingConsentWithdrawal[] = [];
@@ -799,6 +803,63 @@ describe('MeetingConsentComponent', () => {
       expect(before).not.toBeNull();
       expect(region('foot-notice')).toBe(before);
       expect(before?.getAttribute('role')).toBe('status');
+    });
+
+    it('R3 m2: the foot line of a prompt that opens with a notice already set is rendered empty, then filled', async () => {
+      await set({ request: undefined, mine: 'series', recording: 'off' });
+      host.notice.set('retrying_withdrawal');
+      await render();
+      expect(region('foot-notice')).toBeNull();
+      await set({});
+      const first = region('foot-notice');
+      expect(first).not.toBeNull();
+      expect(said(first)).toBe('');
+      await new Promise((r) =>
+        setTimeout(r, MEETING_CONSENT_STATUS_PRIME_MS + 20),
+      );
+      await render();
+      expect(region('foot-notice')).toBe(first);
+      expect(said(first)).toBe(
+        'Not saved yet — retrying. Recording stops as soon as this is saved.',
+      );
+    });
+
+    it('R3: the result is its own status line, beside the live retry, with a close control', async () => {
+      const line = region('result');
+      expect(line?.getAttribute('role')).toBe('status');
+      expect(said(line)).toBe('');
+      expect(el('consent-result-dismiss')).toBeNull();
+      host.notice.set('retrying_withdrawal');
+      host.result.set('elsewhere_not_saved');
+      await render();
+      expect(region('result')).toBe(line);
+      expect(text('consent-result')).toBe(
+        'An answer you gave in another meeting is not saved yet — retrying.',
+      );
+      // The live retry is not hidden by it.
+      expect(said(region('foot-notice'))).toBe(
+        'Not saved yet — retrying. Recording stops as soon as this is saved.',
+      );
+      const close = must('consent-result-dismiss');
+      expect(close.textContent?.trim()).toBe('OK');
+      expect(close.getAttribute('aria-describedby')).toBe(line?.id);
+      close.click();
+      expect(host.dismissed).toBe(1);
+      host.result.set(undefined);
+      await render();
+      expect(said(region('result'))).toBe('');
+      expect(el('consent-result-dismiss')).toBeNull();
+    });
+
+    it('R3: a result alone keeps the element on screen (not data-empty)', async () => {
+      await set({ request: undefined, mine: 'series', recording: 'off' });
+      expect(consent().hasAttribute('data-empty')).toBe(true);
+      host.result.set('gone');
+      await render();
+      expect(consent().hasAttribute('data-empty')).toBe(false);
+      expect(text('consent-result')).toBe(
+        'Your answer was not saved: this meeting is no longer available.',
+      );
     });
   });
 
