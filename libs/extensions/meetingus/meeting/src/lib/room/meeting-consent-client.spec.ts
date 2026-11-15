@@ -1500,28 +1500,53 @@ describe('MeetingConsentClient', () => {
     });
 
     for (const status of [404, 410]) {
-      it(`F4 a ${status} ends the retries with a truthful notice; the entry stays for one try at the next open`, async () => {
+      it(`R2.3 a bare ${status} is not "the meeting is gone": the withdrawal is retried until stored, never ended`, async () => {
         await startWith(yesView());
         const done = client.answer(press('withdraw-series'));
         answers[0].answer.reject(err(status));
-        expect(await done).toBe('failed');
-        expect(client.notice()).toBe('gone');
-        expect(client.pending()).toBe(false);
-        expect(client.error()?.status).toBe(status);
-        await vi.advanceTimersByTimeAsync(10 * 60_000);
-        expect(answers.length).toBe(1);
-        expect(entries().length).toBe(1);
-        client.destroy();
-        client = keeping();
-        client.start();
-        expect(answers.length).toBe(2);
-        answers[1].answer.reject(err(status));
         await flush();
-        expect(client.notice()).toBe('gone');
-        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        // The backend answers a missing meeting with a 200 not_found
+        // refusal; a bare 404/410 is a deploy or proxy fault.
+        expect(client.notice()).toBe('retrying_withdrawal');
+        expect(client.pending()).toBe(true);
+        await vi.advanceTimersByTimeAsync(2000);
         expect(answers.length).toBe(2);
+        expect(answers[1].req).toEqual(answers[0].req);
+        let settled = 1;
+        for (let t = 0; t < 600; t++) {
+          for (; settled < answers.length; settled++) {
+            answers[settled].answer.reject(err(status));
+          }
+          await vi.advanceTimersByTimeAsync(1000);
+        }
+        if (answers.length === settled) {
+          await vi.advanceTimersByTimeAsync(31_000);
+        }
+        expect(answers.length).toBe(settled + 1);
+        // Still retrying (at most 30 s apart), never given up.
+        expect(answers.length).toBeGreaterThan(10);
+        expect(client.notice()).toBe('retrying_withdrawal');
+        expect(entries().length).toBe(1);
+        answers[answers.length - 1].answer.resolve({
+          outcome: 'recorded',
+          view: { ...view('fresh'), mine: 'withdrawn', etag: 'w' },
+        });
+        expect(await done).toBe('recorded');
+        expect(entries()).toEqual([]);
       });
     }
+
+    it('R2.3 a not_found refusal still ends with the truthful "gone" notice', async () => {
+      await startWith(yesView());
+      const done = client.answer(press('withdraw-series'));
+      answers[0].answer.resolve({
+        outcome: 'refused',
+        reason: 'not_found',
+        view: { ...view('fresh'), mine: 'yes_series', etag: 'g' },
+      } as IMeetingConsentAnswerResponse);
+      expect(await done).toBe('refused');
+      expect(client.notice()).toBe('gone');
+    });
 
     it('F4 the "gone" notice says the answer was not saved, and nothing about recording', () => {
       expect(consentNoticeText('gone', MEETING_CONSENT_LABELS_EN)).toBe(
@@ -1548,6 +1573,278 @@ describe('MeetingConsentClient', () => {
       vis.set(false);
       await flush();
       expect(answers.length).toBe(n + 1);
+    });
+
+    describe('round 2 review fixes', () => {
+      const M1 = { spaceID: 'space1', meetingID: 'm1', userID: 'u1' };
+      const M2 = { spaceID: 'space1', meetingID: 'm2', userID: 'u1' };
+      const keepAt = (
+        k: typeof M1,
+        b: IMeetingConsentAnswerRequest,
+        createdAt: number,
+        op = 'a',
+      ) =>
+        storage.items.set(
+          `${meetingConsentPendingKey(k)}#${op}`,
+          JSON.stringify({
+            endpoint: 'room_consent_answer',
+            body: b,
+            createdAt,
+            at: k,
+          }),
+        );
+
+      const refusals: [string, () => Promise<IMeetingConsentAnswerResponse>][] =
+        [
+          [
+            'refused consent_unavailable',
+            () =>
+              Promise.resolve({
+                outcome: 'refused',
+                reason: 'consent_unavailable',
+                view: { ...view('fresh'), mine: 'yes_series' },
+              } as IMeetingConsentAnswerResponse),
+          ],
+          [
+            'refused not_found',
+            () =>
+              Promise.resolve({
+                outcome: 'refused',
+                reason: 'not_found',
+                view: { ...view('fresh'), mine: 'yes_series' },
+              } as IMeetingConsentAnswerResponse),
+          ],
+          ['a 400', () => Promise.reject(err(400))],
+          ['no answer', () => Promise.reject(new Error('offline'))],
+        ];
+      for (const [name, reply] of refusals) {
+        it(`R2.1 a withdrawal from another call ${name} there is kept, and this call says it is not saved yet`, async () => {
+          keepAt(M1, withdrawBody(), T0);
+          client.destroy();
+          let tries = 0;
+          client = keeping({
+            pendingKey: M2,
+            answerElsewhere: () => {
+              tries++;
+              return reply();
+            },
+          });
+          client.start();
+          await flush();
+          expect(tries).toBe(1);
+          expect(entries().length).toBe(1);
+          expect(client.notice()).toBe('elsewhere_not_saved');
+          // Its own call, opened again, sends it through the main path.
+          client.destroy();
+          client = keeping({ pendingKey: M1 });
+          client.start();
+          expect(answers.length).toBe(1);
+          expect(answers[0].req).toEqual(withdrawBody());
+        });
+      }
+
+      it('R2.1 settled there (recorded or replayed): removed, no notice', async () => {
+        keepAt(M1, withdrawBody(), T0);
+        client.destroy();
+        client = keeping({
+          pendingKey: M2,
+          answerElsewhere: () =>
+            Promise.resolve({
+              outcome: 'recorded',
+              view: { ...view('fresh'), mine: 'withdrawn' },
+            } as IMeetingConsentAnswerResponse),
+        });
+        client.start();
+        await flush();
+        expect(entries()).toEqual([]);
+        expect(client.notice()).toBeUndefined();
+      });
+
+      it('R2.1 the "not saved yet" words for an answer from another call exist in every set', () => {
+        const texts = [
+          MEETING_CONSENT_LABELS_EN,
+          MEETING_CONSENT_LABELS_DE,
+          MEETING_CONSENT_LABELS_RU,
+        ].map((l) => consentNoticeText('elsewhere_not_saved', l, 'off'));
+        expect(texts[0]).toBe(
+          'An answer you gave in another meeting is not saved yet. It is sent again the next time you open a meeting.',
+        );
+        expect(new Set(texts).size).toBe(3);
+        for (const t of texts)
+          expect(t).not.toBe(MEETING_CONSENT_LABELS_EN.noticeNotSaved);
+      });
+
+      it('R2.2 the user key is exact: user "alice" never sends or shows the entries of user "alice#second"', async () => {
+        const alice = {
+          spaceID: 'space1',
+          meetingID: 'sess1',
+          userID: 'alice',
+        };
+        const second = { ...alice, userID: 'alice#second' };
+        // Keys as the previous scheme wrote them (raw ids, `#` unescaped):
+        // here, elsewhere, and a bare legacy key with no `at`.
+        const raw = (k: typeof alice) =>
+          `sneat.meeting.consent.pending:${k.spaceID}:${k.meetingID}:${k.userID}`;
+        const entry = (at?: typeof alice) =>
+          JSON.stringify({
+            endpoint: 'room_consent_answer',
+            body: withdrawBody(),
+            createdAt: T0,
+            ...(at ? { at } : {}),
+          });
+        storage.items.set(`${raw(second)}#op1`, entry(second));
+        storage.items.set(
+          `${raw({ ...second, meetingID: 'm1' })}#op2`,
+          entry({ ...second, meetingID: 'm1' }),
+        );
+        storage.items.set(raw(second), entry());
+        storage.items.set(`${raw(second)}#op3`, entry());
+        client.destroy();
+        const elsewhere: unknown[] = [];
+        client = keeping({
+          pendingKey: alice,
+          answerElsewhere: (at) => {
+            elsewhere.push(at);
+            return new Promise(() => undefined);
+          },
+        });
+        client.start();
+        await flush();
+        expect(answers.length).toBe(0);
+        expect(elsewhere).toEqual([]);
+        expect(client.notice()).toBeUndefined();
+        expect(client.pending()).toBe(false);
+        expect(entries().length).toBe(4);
+      });
+
+      it('R2.2 key components are encoded, so no id can reach into another one', () => {
+        expect(
+          meetingConsentPendingKey({
+            spaceID: 's:1',
+            meetingID: 'm#1',
+            userID: 'alice#second',
+          }),
+        ).toBe('sneat.meeting.consent.pending:s%3A1:m%231:alice%23second');
+        expect(meetingConsentPendingKey(KEY)).toBe(STORE_KEY);
+      });
+
+      it("R2.2 an entry under this user's key whose stored identity is another user's is never sent", async () => {
+        storage.items.set(
+          `${STORE_KEY}#x`,
+          JSON.stringify({
+            endpoint: 'room_consent_answer',
+            body: withdrawBody(),
+            createdAt: T0,
+            at: { ...KEY, userID: 'u2' },
+          }),
+        );
+        client.start();
+        await flush();
+        expect(answers.length).toBe(0);
+      });
+
+      it('R2.4 a failure notice is not erased when the next kept entry starts and is stored', async () => {
+        keepAt(KEY, withdrawBody(), T0 - 2000, 'a');
+        keepAt(KEY, { ...noBody(), choice: 'no_call' }, T0 - 1000, 'b');
+        client.start();
+        expect(answers.length).toBe(1);
+        expect(answers[0].req.choice).toBe('withdraw_series');
+        answers[0].answer.reject(err(400));
+        await flush();
+        expect(client.notice()).toBe('not_saved');
+        // The next one went at once; its retry notice does not hide the failure.
+        expect(answers.length).toBe(2);
+        expect(answers[1].req.choice).toBe('no_call');
+        expect(client.notice()).toBe('not_saved');
+        answers[1].answer.reject(notPersisted(false));
+        await flush();
+        expect(client.notice()).toBe('not_saved');
+        // Seen and dismissed: what is true now shows (still retrying).
+        client.dismissNotice();
+        expect(client.notice()).toBe('retrying');
+        await vi.advanceTimersByTimeAsync(2000);
+        answers[2].answer.resolve({
+          outcome: 'recorded',
+          view: { ...view('open'), mine: 'no_call', etag: 'n' },
+        });
+        await flush();
+        expect(client.notice()).toBeUndefined();
+      });
+
+      it('R2.4 a fast success right after a failure leaves the failure on screen until seen', async () => {
+        keepAt(KEY, withdrawBody(), T0 - 2000, 'a');
+        keepAt(KEY, { ...noBody(), choice: 'no_call' }, T0 - 1000, 'b');
+        client.start();
+        answers[0].answer.resolve({
+          outcome: 'refused',
+          reason: 'not_found',
+          view: { ...view('fresh'), mine: 'yes_series', etag: 'g' },
+        } as IMeetingConsentAnswerResponse);
+        await flush();
+        answers[1].answer.resolve({
+          outcome: 'recorded',
+          view: { ...view('open'), mine: 'no_call', etag: 'n' },
+        });
+        await flush();
+        expect(entries()).toEqual([]);
+        expect(client.notice()).toBe('gone');
+        client.dismissNotice();
+        expect(client.notice()).toBeUndefined();
+      });
+
+      it('R2.4 two failures in a row: each is shown until dismissed, the older first', async () => {
+        keepAt(KEY, withdrawBody(), T0 - 2000, 'a');
+        keepAt(KEY, { ...noBody(), choice: 'no_call' }, T0 - 1000, 'b');
+        client.destroy();
+        client = keeping({
+          answerElsewhere: () => Promise.reject(new Error('offline')),
+        });
+        keepAt(M1, withdrawBody(), T0 - 3000, 'c');
+        client.start();
+        await flush();
+        answers[0].answer.reject(err(400));
+        await flush();
+        expect(client.notice()).toBe('elsewhere_not_saved');
+        client.dismissNotice();
+        expect(client.notice()).toBe('not_saved');
+        client.dismissNotice();
+        expect(client.notice()).toBe('retrying');
+      });
+
+      it('R2.5 a first write that fails is kept once storage works again', async () => {
+        storage.refuse = true;
+        await startWith(yesView());
+        void client.answer(press('withdraw-series'));
+        answers[0].answer.reject(notPersisted(false));
+        await flush();
+        expect(client.notice()).toBe('retrying_withdrawal_unkept');
+        expect(entries()).toEqual([]);
+        storage.refuse = false;
+        await vi.advanceTimersByTimeAsync(2000);
+        answers[1].answer.reject(notPersisted(false));
+        await flush();
+        expect(client.notice()).toBe('retrying_withdrawal');
+        expect(entries().map((e) => e.body)).toEqual([answers[0].req]);
+      });
+
+      it('R2.5 a storage whose listing throws is not kept: a reload could not find it', async () => {
+        client.destroy();
+        client = keeping({
+          storage: {
+            get: (k) => storage.get(k),
+            set: (k, v) => storage.set(k, v),
+            remove: (k) => storage.remove(k),
+            keys: () => {
+              throw new Error('denied');
+            },
+          },
+        });
+        await startWith(yesView());
+        void client.answer(press('withdraw-series'));
+        answers[0].answer.reject(notPersisted(false));
+        await flush();
+        expect(client.notice()).toBe('retrying_withdrawal_unkept');
+      });
     });
   });
 

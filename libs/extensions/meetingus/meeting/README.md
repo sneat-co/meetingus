@@ -1006,7 +1006,11 @@ userID}`, a pending "no" or withdrawal is kept in `storage` (default
   `localStorage`, every call in try/catch) as exactly `{endpoint:
 'room_consent_answer', body, createdAt, at}` (`at`: the `pendingKey` it
   was made under), each under **its own key**
-  `sneat.meeting.consent.pending:<spaceID>:<meetingID>:<userID>#<operation id>`.
+  `sneat.meeting.consent.pending:<spaceID>:<meetingID>:<userID>#<operation id>`,
+  each id encoded with `encodeURIComponent` (so user `alice#second` is
+  `alice%23second` and never matches user `alice`). An entry is resumed
+  only when its key is exactly this user's and its stored `at` names the
+  same user, space and meeting.
   Two tabs never share a slot: a tab removes only the entry it wrote or
   loaded (compared by key and exact stored text), never another tab's, so
   one tab finishing a "no" cannot erase the other's newer withdrawal, and
@@ -1043,16 +1047,34 @@ true})` with its auth); its errors are ignored.
   user's entries kept under other calls of the host (any space; another
   user's are never read), and sends each once, oldest first, to its own call
   through the host's `answerElsewhere({spaceID, meetingID}, body, signal)`;
-  it is removed once that call's server settles it (stored, replayed,
-  refused, or a 400), and a failure leaves it for the next open. That call's
-  view is not adopted. **Without `answerElsewhere`, such an entry waits until
+  it is removed only once that call's server stored or replayed it.
+  Anything else (a refusal such as `consent_unavailable` or `not_found`, a
+  400, no answer) leaves it kept, for the next open; its own call, opened
+  again, sends it through the main path and shows the right notice. This
+  call then says so (notice `elsewhere_not_saved`): "An answer you gave in
+  another meeting is not saved yet. It is sent again the next time you open
+  a meeting." That call's view is not adopted. **Without `answerElsewhere`, such an entry waits until
   its own call is opened again**: a host whose calls of one series have
   different `meetingID`s must give `answerElsewhere`.
-- **A meeting that is not there** (HTTP 404 or 410, or a `not_found`
-  refusal): retrying cannot store it, so the retries stop with notice
-  `gone`: "Your answer was not saved: this meeting is no longer available."
-  (nothing about recording). After a 404/410 the entry stays, for one try at
-  the next open (a withdrawal is never dropped silently).
+- **A meeting that is not there:** this route answers it with a 200
+  `not_found` refusal, and only that ends the retries, with notice `gone`:
+  "Your answer was not saved: this meeting is no longer available."
+  (nothing about recording). A bare HTTP 404 or 410 is a deploy or proxy
+  fault (the person may be in a call being recorded), so it is retried like
+  a 503: at most `maxRetryMs` apart while visible, at least `hiddenRetryMs`
+  while hidden.
+- **A result stays until it is seen.** A failure or refusal notice
+  (`not_saved`, `gone`, `changed`, `unavailable`, `too_many`, the ask
+  notices, `elsewhere_not_saved`) is not replaced by what follows on its own
+  (the next kept entry starting, retrying or being stored): it stays until
+  `dismissNotice()` or the person's next press. Several wait in order,
+  oldest first; once all are dismissed the running retry's notice shows.
+- **A change of signed-in user:** the host must call `destroy()` on the
+  client before the signed-in user changes (and build a new one with the
+  new `pendingKey`): a client still retrying would otherwise send the old
+  user's withdrawal with the new user's credentials. Kept entries stay on
+  the device after sign-out (a withdrawal is never lost) and are only ever
+  sent for the user who made them.
 - **While the tab is hidden** a "no" or withdrawal is retried at most every
   `hiddenRetryMs` (60 s); as the tab shows again the retry goes at once.
 - One press at a time: a second one while `pending` is `busy`, except a
