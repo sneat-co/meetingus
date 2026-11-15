@@ -860,7 +860,9 @@ person"). `notice` (`MeetingConsentNotice`, what a running retry says
 now) is a line in the prompt's foot, or alone (over the video's foot,
 wide) when no prompt is open. `result` (a failure or refusal not closed
 yet) is its own status line beside it, never hiding it, with an "OK"
-control (`noticeDismiss`) that emits `resultDismissed`;
+control (`noticeDismiss`) that emits `resultDismissed` (closing the last
+one moves the keyboard to the prompt's title, or to the result line, never
+to the page);
 `pending` disables the answers but never the way out ("Decide later",
 "Keep my answer"), and leaves "No, stop recording my calls" pressable: it
 replaces a narrower "no" still being retried.
@@ -981,6 +983,23 @@ result not dismissed, closed with `dismissResult()`), `pending()`,
 `canRequest()`, `view()` and `error()`. Every read, ask and answer is
 bounded by `requestTimeoutMs` (30 s): then its signal aborts and it counts
 as no answer, so a hung request never stops the retries or the reads.
+Reads also go on while a "no" or a withdrawal is being retried: a retry
+never holds the status line back. A 200 read body that is no view, no
+`{notModified: true}` and no reason (a proxy, a newer server, a broken
+deploy) is a failed read (`error()` `invalid_response`): it counts toward
+`unknownAfterFailures`, so the state becomes `unknown`, never a lasting
+"Not recording".
+
+- **The person's own "no" or withdrawal not stored yet** is laid over
+  `state()` at once, before any reply, and until its `recorded`/`replayed`:
+  `mine` is the reduction's (`withdrawn`, `no-series`, `no-call`, or
+  `series-except-call` beside a series yes), so the old yes never shows and
+  "Everyone here agreed" is never said. Start is never offered meanwhile
+  (`canControlRecording` is cleared whenever `consentControl` would say
+  `start`; Stop stays). Only ever a reduction: a yes is never shown before
+  the server stored it. This is the client doing the host's duty below.
+  The backend is the gate for starting a recording (F25, not built yet):
+  no app may construct the client before F25 exists.
 
 - **A yes** is sent once, never resubmitted. Refused as
   `stale_disclosure`, `state_changed`, `no_request` or

@@ -36,7 +36,7 @@ import { MeetingRecordingStatusComponent } from './meeting-recording-status.comp
       hourCycle="h23"
       [notice]="notice()"
       [result]="result()"
-      (resultDismissed)="dismissed = dismissed + 1"
+      (resultDismissed)="dismissed = dismissed + 1; result.set(next)"
       [pending]="pending()"
       (answered)="answers.push($event)"
       (withdrawn)="withdrawals.push($event)"
@@ -61,6 +61,8 @@ class HostComponent {
   readonly notice = signal<MeetingConsentNotice | undefined>(undefined);
   readonly result = signal<MeetingConsentNotice | undefined>(undefined);
   dismissed = 0;
+  /** The result after a dismiss (the client's next one, or none). */
+  next: MeetingConsentNotice | undefined = undefined;
   readonly pending = signal(false);
   readonly answers: IMeetingConsentAnswer[] = [];
   readonly withdrawals: IMeetingConsentWithdrawal[] = [];
@@ -845,10 +847,35 @@ describe('MeetingConsentComponent', () => {
       expect(close.getAttribute('aria-describedby')).toBe(line?.id);
       close.click();
       expect(host.dismissed).toBe(1);
-      host.result.set(undefined);
       await render();
       expect(said(region('result'))).toBe('');
       expect(el('consent-result-dismiss')).toBeNull();
+    });
+
+    it('R4.m3 closing the last result never drops the keyboard to the page: it goes to the prompt title, or the result line', async () => {
+      const active = () => root().ownerDocument.activeElement as HTMLElement;
+      // A next result: focus stays on the same OK.
+      host.result.set('gone');
+      host.next = 'not_saved';
+      await render();
+      must('consent-result-dismiss').focus();
+      must('consent-result-dismiss').click();
+      await render();
+      expect(active()).toBe(must('consent-result-dismiss'));
+      // The last one, prompt open: to the prompt's title.
+      host.next = undefined;
+      must('consent-result-dismiss').click();
+      await render();
+      expect(active()).not.toBe(root().ownerDocument.body);
+      expect(active().tagName).toBe('H2');
+      // The last one, prompt closed: to the result line itself.
+      await set({ request: undefined, mine: 'series', recording: 'off' });
+      host.result.set('gone');
+      await render();
+      must('consent-result-dismiss').focus();
+      must('consent-result-dismiss').click();
+      await render();
+      expect(active()).toBe(region('result'));
     });
 
     it('R3: a result alone keeps the element on screen (not data-empty)', async () => {

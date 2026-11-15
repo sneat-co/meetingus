@@ -9,7 +9,9 @@ import {
   MEETING_CONSENT_LABELS_EN,
   MEETING_CONSENT_LABELS_RU,
   consentChoiceResult,
+  consentControl,
   consentNoticeText,
+  consentStatusText,
   consentProblem,
   consentPrompt,
   consentText,
@@ -1884,6 +1886,176 @@ describe('MeetingConsentClient', () => {
         answers[0].answer.reject(notPersisted(false));
         await flush();
         expect(client.notice()).toBe('retrying_withdrawal_unkept');
+      });
+    });
+
+    describe('round 4 review fixes', () => {
+      const yes = (recording: string, etag: string): IMeetingConsentView =>
+        ({
+          ...view('fresh'),
+          mine: 'yes_series',
+          recording,
+          canControlRecording: true,
+          etag,
+        }) as IMeetingConsentView;
+
+      it('R4.1 an own withdrawal not stored yet shows as "withdrawn" at once: no yes, no Start, no "Everyone here agreed"', async () => {
+        await startWith(yes('off', 'y1'));
+        expect(client.state()?.mine).toBe('series');
+        expect(consentControl(client.state()!)).toBe('start');
+        const done = client.answer(press('withdraw-series'));
+        // At once, before any reply.
+        expect(client.state()?.mine).toBe('withdrawn');
+        expect(consentControl(client.state()!)).toBeUndefined();
+        answers[0].answer.reject(notPersisted(false));
+        await flush();
+        // The next read still carries the yes (nothing stored).
+        client.refresh();
+        reads[1].answer.resolve(yes('recording', 'y2'));
+        await flush();
+        const s = client.state()!;
+        expect(s.mine).toBe('withdrawn');
+        expect(consentControl(s)).toBe('stop');
+        expect(consentStatusText(s, MEETING_CONSENT_LABELS_EN)).not.toContain(
+          'Everyone here agreed',
+        );
+        // Recording off again while it is still not stored: Start is still withheld.
+        client.refresh();
+        reads[2].answer.resolve(yes('off', 'y3'));
+        await flush();
+        expect(consentControl(client.state()!)).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(2000);
+        answers[1].answer.resolve({
+          outcome: 'recorded',
+          view: { ...yes('off', 'w'), mine: 'withdrawn' },
+        });
+        expect(await done).toBe('recorded');
+        await flush();
+        // Stored: the server's state again (its own Start rights).
+        expect(client.state()?.mine).toBe('withdrawn');
+        expect(consentControl(client.state()!)).toBe('start');
+      });
+
+      it('R4.1 a resumed withdrawal shows at once on start, and never as a yes', async () => {
+        keep({ body: withdrawBody() });
+        client.start();
+        reads[0].answer.resolve(yes('recording', 'y1'));
+        await flush();
+        const s = client.state()!;
+        expect(s.mine).toBe('withdrawn');
+        expect(consentStatusText(s, MEETING_CONSENT_LABELS_EN)).not.toContain(
+          'Everyone here agreed',
+        );
+      });
+
+      it('R4.1 a call withdrawal or "no" pending beside a series yes shows "except this call"; a "no" shows its no', async () => {
+        await startWith({ ...yes('off', 'y1'), mine: 'yes_call' });
+        void client.answer(press('withdraw-call'));
+        expect(client.state()?.mine).toBe('withdrawn');
+        client.destroy();
+        answers.length = 0;
+        reads.length = 0;
+        keep({ body: { ...noBody(), choice: 'no_call' } });
+        client = keeping();
+        client.start();
+        reads[0].answer.resolve(yes('off', 'y2'));
+        await flush();
+        expect(client.state()?.mine).toBe('series-except-call');
+        expect(consentControl(client.state()!)).toBeUndefined();
+        client.destroy();
+        answers.length = 0;
+        reads.length = 0;
+        storage.items.clear();
+        client = keeping();
+        await startWith(view('open'));
+        void client.answer(press('no'));
+        expect(client.state()?.mine).toBe('no-series');
+      });
+
+      it('R4.2 an unrecognised 200 read body is a failed read: error set, failures counted, "unknown" at the threshold', async () => {
+        await startWith({ ...view('fresh'), etag: 'f1' });
+        expect(client.state()?.recording).toBe('off');
+        await vi.advanceTimersByTimeAsync(15_000);
+        reads[1].answer.resolve({ surprise: true } as never);
+        await flush();
+        expect(client.error()).toEqual({ reason: 'invalid_response' });
+        expect(client.state()?.recording).toBe('off');
+        await vi.advanceTimersByTimeAsync(60_000);
+        reads[2].answer.resolve({ surprise: true } as never);
+        await flush();
+        expect(client.state()?.recording).toBe('unknown');
+        // A good read puts it back.
+        await vi.advanceTimersByTimeAsync(60_000);
+        reads[3].answer.resolve({ ...view('fresh'), etag: 'f2' });
+        await flush();
+        expect(client.state()?.recording).toBe('off');
+        expect(client.error()).toBeUndefined();
+      });
+
+      it('R4.m1 a withdrawal retrying against a hanging transport does not starve the reads', async () => {
+        client.destroy();
+        client = keeping({ requestTimeoutMs: 30_000 });
+        await startWith(yes('recording', 'y1'));
+        void client.answer(press('withdraw-series'));
+        const before = reads.length;
+        for (let t = 0; t < 60; t++) {
+          for (const r of reads.slice(before))
+            r.answer.resolve(yes('recording', `r${t}`));
+          await vi.advanceTimersByTimeAsync(1000);
+        }
+        // Every 5 s while recording: about 12 in a minute, never 3.
+        expect(reads.length - before).toBeGreaterThanOrEqual(10);
+      });
+
+      it('R4.m2 a transport that throws at once leaves no unhandled rejection behind', async () => {
+        const unhandled: unknown[] = [];
+        const onUnhandled = (r: unknown) => unhandled.push(r);
+        process.on('unhandledRejection', onUnhandled);
+        try {
+          client.destroy();
+          client = keeping({
+            answer: () => {
+              throw new Error('sync boom');
+            },
+          });
+          await startWith(yes('off', 'y1'));
+          void client.answer(press('withdraw-series'));
+          await flush();
+          expect(client.notice()).toBe('retrying_withdrawal');
+          await vi.advanceTimersByTimeAsync(65_000);
+          await flush();
+          expect(unhandled).toEqual([]);
+        } finally {
+          process.off('unhandledRejection', onUnhandled);
+        }
+      });
+
+      it('R4.m4 user "u1" never removes or reads user "u10"’s entries (exact key, `#` included)', async () => {
+        const u10 = `${meetingConsentPendingKey({ ...KEY, userID: 'u10' })}`;
+        storage.items.set(`${u10}#broken`, '{not json');
+        storage.items.set(
+          `${u10}#yes`,
+          JSON.stringify({
+            endpoint: 'room_consent_answer',
+            body: { ...noBody(), choice: 'yes_series' },
+            createdAt: T0,
+            at: { ...KEY, userID: 'u10' },
+          }),
+        );
+        storage.items.set(
+          `${u10}#w`,
+          JSON.stringify({
+            endpoint: 'room_consent_answer',
+            body: withdrawBody(),
+            createdAt: T0,
+            at: { ...KEY, userID: 'u10' },
+          }),
+        );
+        const before = new Map(storage.items);
+        client.start();
+        await flush();
+        expect(answers.length).toBe(0);
+        expect(storage.items).toEqual(before);
       });
     });
 

@@ -106,6 +106,7 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
       class="notice result"
       role="status"
       data-status="result"
+      tabindex="-1"
       [id]="id + '-r'"
       [class.blank]="!resultSaid()"
       [attr.data-testid]="resultSaid() ? 'consent-result' : null"
@@ -118,7 +119,7 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
         class="quiet dismiss"
         data-testid="consent-result-dismiss"
         [attr.aria-describedby]="id + '-r'"
-        (click)="resultDismissed.emit()"
+        (click)="dismissResult()"
       >
         {{ dismissLabel() }}
       </button>
@@ -344,6 +345,28 @@ export class MeetingConsentComponent {
     const n = this.notice();
     return n ? consentNoticeText(n, this.labels(), this.state().recording) : '';
   });
+
+  /**
+   * The result was closed. When it was the last one its OK goes away: the
+   * keyboard moves to the prompt's title, or to the result line, never to
+   * the page. With a next result the same OK keeps it.
+   */
+  protected dismissResult(): void {
+    this.resultDismissed.emit();
+    afterNextRender(
+      () => {
+        const doc = this.host.ownerDocument;
+        const active = doc.activeElement;
+        // Still on a control here (the next result's OK), or the host moved it.
+        if (active && active !== doc.body) return;
+        const to =
+          this.host.querySelector<HTMLElement>('h2[tabindex="-1"]') ??
+          this.host.querySelector<HTMLElement>('[data-status="result"]');
+        to?.focus();
+      },
+      { injector: this.injector },
+    );
+  }
 
   protected readonly resultText = computed(() => {
     const n = this.result();

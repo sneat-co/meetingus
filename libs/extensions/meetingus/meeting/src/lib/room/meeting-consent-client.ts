@@ -10,6 +10,7 @@ import {
   MEETING_CONSENT_LABEL_SETS,
   MeetingConsentMine,
   MeetingConsentNotice,
+  consentControl,
   consentRecordingState,
   consentLabelsFor,
 } from './meeting-consent';
@@ -230,6 +231,48 @@ const reach = (c: MeetingConsentWireChoice): number =>
 /** A request that took longer than `requestTimeoutMs`: a failure to reach the server. */
 const TIMED_OUT = { timedOut: true } as const;
 
+/** A 200 read body that is no view, no `notModified` and no reason: a failed read. */
+const UNRECOGNISED = { error: 'invalid_response' } as const;
+
+/**
+ * The state with the person's own "no" or withdrawal that is not stored
+ * yet laid over it: they are shown as not agreeing at once (never a yes,
+ * never "Everyone here agreed"), and Start is never offered meanwhile
+ * (Stop stays). Only ever a reduction: never an optimistic yes.
+ */
+function withPending(
+  s: IMeetingConsentState | undefined,
+  choice: MeetingConsentWireChoice | undefined,
+): IMeetingConsentState | undefined {
+  if (!s || !choice) return s;
+  const seriesYes = s.mine === 'series' || s.mine === 'series-except-call';
+  const mine: MeetingConsentMine =
+    choice === 'withdraw_series'
+      ? 'withdrawn'
+      : choice === 'no_series'
+        ? 'no-series'
+        : seriesYes
+          ? 'series-except-call'
+          : choice === 'withdraw_call'
+            ? 'withdrawn'
+            : 'no-call';
+  // A take-back-only prompt has nothing left to take back once a
+  // withdrawal from every call is on its way. A pending "no" keeps it: a
+  // withdrawal may still replace that "no" (it takes back a yes the "no"
+  // did not).
+  const request =
+    s.request?.withdrawOnly && choice === 'withdraw_series'
+      ? undefined
+      : s.request;
+  return {
+    ...s,
+    mine,
+    request,
+    canControlRecording:
+      !!s.canControlRecording && consentControl(s) !== 'start',
+  };
+}
+
 /** A result the person must see, and the refused entry its dismissal removes. */
 interface IMeetingConsentResult {
   readonly notice: MeetingConsentNotice;
@@ -392,7 +435,7 @@ export type MeetingConsentClientOutcome =
 
 /** Why there is no fresh view: a server reason or a transport failure. */
 export interface IMeetingConsentClientError {
-  /** `not_found`, `consent_unavailable`, `rate_limited`, `invalid_request`, `service_unavailable` or `network`. */
+  /** `not_found`, `consent_unavailable`, `rate_limited`, `invalid_request`, `service_unavailable`, `network`, or `invalid_response` (a 200 read body of no known shape). */
   readonly reason: string;
   readonly status?: number;
 }
@@ -528,6 +571,10 @@ function uiDisclosure(
  *   result shows (at every open) until the person dismisses it, which
  *   removes it. As the page hides or goes away, it is sent once more
  *   through `sendBeaconLike`.
+ * - While the person's own "no" or withdrawal is not stored, `state` shows
+ *   it at once (never their old yes, never "Everyone here agreed") and
+ *   offers no Start; Stop stays.
+ * - A 200 read body of no known shape is a failed read (`invalid_response`).
  * - Two lines: `notice` is what a running retry says now; `result` is the
  *   oldest failure or refusal not dismissed yet (`dismissResult()`). A
  *   result never hides the retry, and a press never dismisses a result.
@@ -549,13 +596,18 @@ export class MeetingConsentClient {
   /** Results not dismissed yet (a failure, a refusal), oldest first. */
   private readonly resultsSig = signal<readonly IMeetingConsentResult[]>([]);
   private readonly pendingSig = signal(false);
+  /** The choice of the person's own reduction not stored yet (the `state` overlay). */
+  private readonly pendingChoiceSig = signal<
+    MeetingConsentWireChoice | undefined
+  >(undefined);
 
   /** The viewer's latest view as the server sent it; `undefined` before the first and after a reason. */
   readonly view: Signal<IMeetingConsentView | undefined> =
     this.viewSig.asReadonly();
   /** The consent component's and the status line's `state`; `undefined` without a view. */
-  readonly state: Signal<IMeetingConsentState | undefined> =
-    this.stateSig.asReadonly();
+  readonly state: Signal<IMeetingConsentState | undefined> = computed(() =>
+    withPending(this.stateSig(), this.pendingChoiceSig()),
+  );
   /** Why the last read or press brought no view (`not_found`, `consent_unavailable`, a transport reason). */
   readonly error: Signal<IMeetingConsentClientError | undefined> =
     this.errorSig.asReadonly();
@@ -629,8 +681,6 @@ export class MeetingConsentClient {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readCtl: AbortController | undefined;
   private pressCtl: AbortController | undefined;
-  /** A request of a press is on the wire (reads wait). */
-  private sending = false;
   private unsubscribe: (() => void) | undefined;
   private started = false;
   private destroyed = false;
@@ -938,6 +988,7 @@ export class MeetingConsentClient {
     this.unsubscribe?.();
     this.unsubscribeHide?.();
     this.pendingSig.set(false);
+    this.pendingChoiceSig.set(undefined);
     // A kept reduction stays kept: the next client resumes it.
   }
 
@@ -1056,7 +1107,7 @@ export class MeetingConsentClient {
       !!at &&
       isText(at.spaceID) &&
       isText(at.meetingID) &&
-      isText(at.userID) &&
+      // `at.userID` must equal this user's (checked by the caller).
       (k.refused === undefined || isText(k.refused))
     );
   }
@@ -1230,6 +1281,7 @@ export class MeetingConsentClient {
       replaced,
     };
     this.reduction = reduction;
+    this.pendingChoiceSig.set(body.choice);
     this.beaconSent = false;
     /**
      * Kept now (written again if storage was cleared meanwhile)? Only asked
@@ -1243,7 +1295,9 @@ export class MeetingConsentClient {
      * abort can find another reduction in its place (then it is not ours).
      */
     const over = () => {
-      if (this.reduction === reduction) this.reduction = undefined;
+      if (this.reduction !== reduction) return;
+      this.reduction = undefined;
+      this.pendingChoiceSig.set(undefined);
     };
     // Stored for this exact body: it and what it replaced are done.
     const stored = (outcome: MeetingConsentClientOutcome) => {
@@ -1382,7 +1436,14 @@ export class MeetingConsentClient {
         reject(TIMED_OUT);
       }, this.o.requestTimeoutMs ?? 30000);
     });
-    return Promise.race([send(ctl.signal), timeout]).finally(() => {
+    // A transport that throws at once rejects here too (the timer is cleared).
+    let sent: Promise<R>;
+    try {
+      sent = send(ctl.signal);
+    } catch (e) {
+      sent = Promise.reject(e);
+    }
+    return Promise.race([sent, timeout]).finally(() => {
       clearTimeout(timer);
       abort.removeEventListener('abort', stop);
     });
@@ -1394,17 +1455,13 @@ export class MeetingConsentClient {
     ctl: AbortController,
     viewOf: (r: R) => MeetingConsentReadResponse | undefined,
   ): Promise<R> {
+    // Reads go on meanwhile: a retry never starves the status line. The
+    // newest answer by send order wins either way.
     const seq = ++this.sent;
-    this.sending = true;
-    clearTimeout(this.timer);
-    try {
-      const res = await this.bounded(send, ctl.signal);
-      if (this.destroyed || ctl.signal.aborted) throw new Error('aborted');
-      await this.accept(viewOf(res), seq);
-      return res;
-    } finally {
-      this.sending = false;
-    }
+    const res = await this.bounded(send, ctl.signal);
+    if (this.destroyed || ctl.signal.aborted) throw new Error('aborted');
+    await this.accept(viewOf(res), seq);
+    return res;
   }
 
   /** At least `Retry-After`, doubling with jitter up to `maxRetryMs`. */
@@ -1434,7 +1491,7 @@ export class MeetingConsentClient {
   private schedule(delay: number): void {
     clearTimeout(this.timer);
     this.timer = undefined;
-    if (this.destroyed || !this.started || this.hidden() || this.sending) {
+    if (this.destroyed || !this.started || this.hidden()) {
       return;
     }
     this.timer = setTimeout(() => void this.poll(), delay);
@@ -1461,7 +1518,7 @@ export class MeetingConsentClient {
   }
 
   private async poll(): Promise<void> {
-    if (this.destroyed || this.readCtl || this.sending) return;
+    if (this.destroyed || this.readCtl) return;
     clearTimeout(this.timer);
     const ctl = new AbortController();
     this.readCtl = ctl;
@@ -1477,6 +1534,14 @@ export class MeetingConsentClient {
         ctl.signal,
       );
       if (this.destroyed || ctl.signal.aborted) return;
+      // A proxy, a newer server or a broken deploy: fail closed, never "off".
+      if (
+        !isMeetingConsentNotModified(body) &&
+        !isMeetingConsentView(body) &&
+        !isMeetingConsentReasonView(body)
+      ) {
+        throw UNRECOGNISED;
+      }
       this.failures = 0;
       this.readCtl = undefined;
       const again = await this.accept(body, seq);
