@@ -1112,6 +1112,8 @@ export class MeetingConsentClient {
       if (this.reduction !== reduction) return outcome;
       this.reduction = undefined;
       if (outcome !== 'aborted') {
+        // Its retries are over: no "retrying" is left behind a result.
+        this.liveNoticeSig.set(undefined);
         // Only what this client wrote or loaded: never another tab's.
         for (const e of reduction.replaced) this.removeEntry(e);
         if (reduction.entry) this.removeEntry(reduction.entry);

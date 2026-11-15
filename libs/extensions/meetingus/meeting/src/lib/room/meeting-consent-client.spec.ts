@@ -1792,6 +1792,33 @@ describe('MeetingConsentClient', () => {
         expect(client.notice()).toBeUndefined();
       });
 
+      it('R2.4 a resumed entry that ends in a refusal or a 400: once dismissed, no stale "retrying" is left', async () => {
+        for (const end of ['refused', '400'] as const) {
+          client.destroy();
+          storage.items.clear();
+          answers.length = 0;
+          keepAt(KEY, withdrawBody(), T0 - 2000, 'a');
+          client = keeping();
+          client.start();
+          expect(client.notice()).toBe('retrying_withdrawal');
+          if (end === 'refused') {
+            answers[0].answer.resolve({
+              outcome: 'refused',
+              reason: 'not_found',
+              view: { ...view('fresh'), mine: 'yes_series', etag: 'g' },
+            } as IMeetingConsentAnswerResponse);
+          } else {
+            answers[0].answer.reject(err(400));
+          }
+          await flush();
+          expect(client.notice(), end).toBe(
+            end === 'refused' ? 'gone' : 'not_saved',
+          );
+          client.dismissNotice();
+          expect(client.notice(), end).toBeUndefined();
+        }
+      });
+
       it('R2.4 two failures in a row: each is shown until dismissed, the older first', async () => {
         keepAt(KEY, withdrawBody(), T0 - 2000, 'a');
         keepAt(KEY, { ...noBody(), choice: 'no_call' }, T0 - 1000, 'b');
