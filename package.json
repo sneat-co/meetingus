@@ -57,6 +57,7 @@
     "@angular/cli": "22.2.6",
     "@angular/compiler-cli": "22.2.5",
     "@angular/language-service": "22.2.5",
+    "@daily-co/daily-js": "0.94.0",
     "@eslint/js": "^10.0.0",
     "@nx/angular": "24.0.5",
     "@nx/devkit": "24.0.5",
