@@ -14,7 +14,8 @@
     "skipLibCheck": true,
     "skipDefaultLibCheck": true,
     "paths": {
-      "@sneat/ext-meeting": ["./libs/extensions/meetingus/meeting/src/index.ts"]
+      "@sneat/ext-meeting": ["./libs/extensions/meetingus/meeting/src/index.ts"],
+      "@sneat/ext-meeting-room": ["./libs/extensions/meetingus/room/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]
