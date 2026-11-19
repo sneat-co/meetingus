@@ -14,7 +14,9 @@ name: Frontend CI
 on:
   pull_request:
   push:
-    branches: [main]
+    # Integration branches merge several PRs without a PR run on the merged
+    # state; a push run is the only CI that sees two PRs together.
+    branches: [main, 'integration/**']
 
 permissions:
   contents: read
