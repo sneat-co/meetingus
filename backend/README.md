@@ -2,7 +2,10 @@
 
 Go module `github.com/sneat-co/meetingus/backend`, rooted in `backend/`.
 Moved in with its history from sneat-work `backend/pkg/extensions/meetingus`
-(plus `backend/pkg/flowcontactus`, now `contactus4meetingus`).
+(plus `backend/pkg/flowcontactus`, now `contactus4meetingus`); both are
+deleted there. This is the only source: sneat-go mounts
+`meetingusext.Module()` / `meetingusext.ModuleWithRoom(...)` from here, and
+sneat-work's retrospectus imports `facade4meetingus` and `dbo4meetingus`.
 
 The imported history starts at sneat-work `7defa72` ("feat(flow): extract
 backend module (#7)", 2026-07-21). Older history of this code is in
@@ -16,6 +19,19 @@ sneat-go, where it lived before; `git blame` stops at that commit.
 | `facade4meetingus` | Meeting and timer commands |
 | `api4meetingus` | HTTP handlers |
 | `contactus4meetingus` | The read projection of a space's Contactus record that a meeting roster needs |
+| `agenda4meetingus` | Pure agenda scheduler for a session |
+| `attendance4meetingus` | Pure interval maths for attendance |
+| `consent4meetingus` | Pure, storage-agnostic recording-consent rules |
+| `consentstore4meetingus` | Firestore (dalgo) store of consent |
+| `contract4meetingus` | Product-facing ports of the reusable room (`roomtest`: their contract tests) |
+| `provider4meetingus` | Provider-neutral video transport port |
+| `daily4meetingus` | `provider4meetingus.Transport` on the Daily REST API |
+| `feed4meetingus` | Generic provider-event inbox |
+| `meetingtime4meetingus` | Connection-evidence type shared by the room and attendance |
+| `room4meetingus` | Group room entry core |
+| `roomagenda4meetingus` | The room's agenda (plan and live) |
+| `roomconsent4meetingus` | The room's recording-consent service |
+| `internal/dailyfake` | In-process fake of the Daily REST endpoints (tests only) |
 
 Meeting-type extensions built on meetings (scrums, retrospectives) sit
 beside the core in this module as `backend/<extension>/`, with the same
