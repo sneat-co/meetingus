@@ -9,7 +9,7 @@ import {
   agendaSlot as slot,
   agendaTimeline as timeline,
   runningAgenda as running,
-} from '@sneat/extension-meetingus/testing';
+} from '@sneat/extension-meetingus-ui/testing';
 import {
   IMeetingAgendaEarlyEnd,
   IMeetingAgendaTimeline,

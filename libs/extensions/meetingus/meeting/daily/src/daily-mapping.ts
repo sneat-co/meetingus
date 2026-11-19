@@ -11,7 +11,7 @@ import type {
   IMeetingMediaDevices,
   IMeetingMediaParticipant,
   MeetingConnectionState,
-} from '@sneat/extension-meetingus';
+} from '@sneat/extension-meetingus-ui';
 
 /**
  * Pure translations from what daily-js reports to the room's own model.

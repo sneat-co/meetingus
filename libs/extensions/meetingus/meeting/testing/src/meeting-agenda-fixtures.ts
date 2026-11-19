@@ -4,7 +4,7 @@ import type {
   IMeetingAgendaSlot,
   IMeetingAgendaTimeline,
   IMeetingAgendaView,
-} from '@sneat/extension-meetingus';
+} from '@sneat/extension-meetingus-ui';
 
 /*
  * Agenda timelines for tests and demos, shaped exactly like `room_agenda`

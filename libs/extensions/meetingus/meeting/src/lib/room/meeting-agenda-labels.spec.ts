@@ -2,7 +2,7 @@ import {
   agendaAt as at,
   agendaTimeline as timeline,
   runningAgenda as running,
-} from '@sneat/extension-meetingus/testing';
+} from '@sneat/extension-meetingus-ui/testing';
 import {
   IMeetingAgendaLabels,
   MEETING_AGENDA_LABELS_DE,

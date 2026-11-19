@@ -1,4 +1,4 @@
-import { MEETING_MEDIA_ROOT_CLASS } from '@sneat/extension-meetingus';
+import { MEETING_MEDIA_ROOT_CLASS } from '@sneat/extension-meetingus-ui';
 
 /** One connection as the stage draws it. */
 export interface IDailyTile {

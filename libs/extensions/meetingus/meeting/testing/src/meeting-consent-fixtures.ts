@@ -3,7 +3,7 @@ import type {
   IMeetingConsentFacts,
   IMeetingConsentRequest,
   IMeetingConsentState,
-} from '@sneat/extension-meetingus';
+} from '@sneat/extension-meetingus-ui';
 
 /*
  * Consent requests for tests and demos, shaped like the server's: the
