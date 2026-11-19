@@ -22,12 +22,12 @@ import (
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/strongo/logus"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus/roomtest"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/daily4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/dbo4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/internal/dailyfake"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/meetingus/backend/contract4meetingus/roomtest"
+	"github.com/sneat-co/meetingus/backend/daily4meetingus"
+	"github.com/sneat-co/meetingus/backend/dbo4meetingus"
+	"github.com/sneat-co/meetingus/backend/internal/dailyfake"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 // ---- log capture -----------------------------------------------------------

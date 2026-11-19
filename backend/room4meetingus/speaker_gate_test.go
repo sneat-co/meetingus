@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 // speakerEnv is a show room: the host (u1) has entered, so the room record

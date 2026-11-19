@@ -5,13 +5,13 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/sneat-co/meetingus/backend/roomagenda4meetingus"
 	"github.com/sneat-co/sneat-go-core/extension"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/roomagenda4meetingus"
 	"github.com/strongo/validation"
 )
 
 // Agenda endpoint paths (plan F16b). They are mounted only by
-// meetingus.ModuleWithRoom, with a provider feed and an agenda plan source.
+// meetingusext.ModuleWithRoom, with a provider feed and an agenda plan source.
 const (
 	RoomAgendaPath       = "/v0/meetingus/room_agenda"
 	RoomAgendaAdjustPath = "/v0/meetingus/room_agenda_adjust"

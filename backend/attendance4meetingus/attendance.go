@@ -12,7 +12,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/meetingtime4meetingus"
+	"github.com/sneat-co/meetingus/backend/meetingtime4meetingus"
 )
 
 // Error is a typed, comparable error code (use errors.Is).

@@ -3,7 +3,7 @@ package roomconsent4meetingus
 import (
 	"testing"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 func TestServesHTTPDelegatesToTheRoom(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/dal-go/record"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 type timingTransport struct {

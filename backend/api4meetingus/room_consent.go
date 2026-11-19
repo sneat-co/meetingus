@@ -4,13 +4,13 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/sneat-co/meetingus/backend/roomconsent4meetingus"
 	"github.com/sneat-co/sneat-go-core/extension"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/roomconsent4meetingus"
 	"github.com/strongo/validation"
 )
 
 // Consent endpoint paths (plan F24). They are mounted only by
-// meetingus.ModuleWithRoom, when some product binding has a disclosure
+// meetingusext.ModuleWithRoom, when some product binding has a disclosure
 // source. Wire table: roomconsent4meetingus/README.md.
 const (
 	RoomConsentPath        = "/v0/meetingus/room_consent"

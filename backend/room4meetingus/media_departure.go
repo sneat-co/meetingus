@@ -9,7 +9,7 @@ import (
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 // ErrMediaPresent means the previous room may still receive this person's media.

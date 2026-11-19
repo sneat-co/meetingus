@@ -7,7 +7,7 @@ import (
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 // speakerGate is the room's own check on a speaker, whatever the product

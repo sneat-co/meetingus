@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 // A current-room stop refusal is still outstanding when the same picture is

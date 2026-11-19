@@ -7,19 +7,19 @@ import (
 	"testing"
 	"time"
 
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/meetingus/backend/contract4meetingus/roomtest"
+	"github.com/sneat-co/meetingus/backend/dbo4meetingus"
+	"github.com/sneat-co/meetingus/backend/feed4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
+	"github.com/sneat-co/meetingus/backend/roomagenda4meetingus"
+	"github.com/sneat-co/meetingus/backend/roomconsent4meetingus"
 	"github.com/sneat-co/sneat-go-core/apicore"
 	"github.com/sneat-co/sneat-go-core/apicore/verify"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus/roomtest"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/dbo4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/feed4meetingus"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/roomagenda4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/roomconsent4meetingus"
 )
 
 type httpMeetingFactory coretypes.ExtID
