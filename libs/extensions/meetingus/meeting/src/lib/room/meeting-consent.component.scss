@@ -1,0 +1,171 @@
+/* No border or fill of its own: in the invitation it is a section of it,
+   under the controls a section of the page. Wide, the room bounds it (the
+   call's column, --smc-h, or the window, --smc-fit): only the text
+   scrolls, the foot never does. */
+:host {
+  display: block;
+  color: var(--smr-text, inherit);
+  text-align: start;
+}
+:host([hidden]) {
+  display: none;
+}
+section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  height: var(--smc-h, auto);
+  max-width: var(--smc-max-w, 64ch);
+  margin-inline: auto;
+}
+.read,
+.text {
+  display: flex;
+  flex: 1 1 auto;
+}
+.read {
+  position: relative;
+  min-height: 0;
+}
+.text {
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.more,
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+/* "Scroll for more" (only where bounded) is drawn by the room's slot. */
+p,
+h2,
+ul {
+  margin: 0;
+  line-height: 1.45;
+}
+h2 {
+  font-size: 1.125rem;
+}
+.draft {
+  align-self: flex-start;
+  padding: 2px 10px;
+  border: 1px dashed currentColor;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.text > p:not(.draft),
+ul {
+  font-size: var(--smc-size, 0.9375rem);
+}
+ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-inline-start: 1.25em;
+}
+.foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+}
+/* Every answer, "Decide later" and "Keep my answer": one size, one style,
+   stacked; the way out is the quiet one, never the smaller one. */
+.choices {
+  display: grid;
+  gap: 8px;
+}
+.choices button,
+.chip {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 9px 14px;
+  border: 1px solid
+    var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
+  border-radius: var(--smr-radius, 12px);
+  background: var(
+    --smr-surface,
+    color-mix(in srgb, currentColor 6%, transparent)
+  );
+  text-align: start;
+}
+.choices .quiet {
+  background: none;
+}
+/* Bounded and short: every answer side by side, one size, label only (its
+   note stays its description); the way out under them, with its note. */
+.compact .choices {
+  grid-template-columns: repeat(var(--smc-n), minmax(0, 1fr));
+  font-size: 0.875rem;
+}
+.compact :not(.quiet) > .n {
+  display: none;
+}
+.compact .quiet {
+  grid-column: 1 / -1;
+}
+.c,
+.a {
+  font-weight: 700;
+}
+.n,
+.small {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  opacity: 0.85;
+}
+/* Inline, so the line keeps its height; the target grows round it. */
+.link {
+  position: relative;
+  text-decoration: underline;
+}
+.link::after {
+  content: '';
+  position: absolute;
+  inset: -13px -4px;
+}
+.chip {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 0.875rem;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+/* A plain line of the section it sits in, never a box in a box. */
+.problem {
+  margin: 0;
+  font-weight: 600;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+button:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+/* The title takes focus only to be read out; it is not a control. */
+h2:focus {
+  outline: none;
+}

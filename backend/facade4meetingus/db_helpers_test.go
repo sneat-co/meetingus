@@ -225,7 +225,7 @@ func TestGetMeetingAndSpace(t *testing.T) {
 		})
 		tx.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r record.Record) error {
 			r.SetError(nil)
-			if sc, ok := r.Data().(*flowcontactus.SpaceContacts); ok {
+			if sc, ok := r.Data().(*contactus4meetingus.SpaceContacts); ok {
 				sc.Contacts = map[string]*briefs4contactus.ContactBrief{
 					"c1": {
 						Title: "Member 1",
