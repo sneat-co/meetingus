@@ -217,6 +217,21 @@ func TestCaptionRequestRejoin(t *testing.T) {
 	if _, _, err := rj.Apply(nil); !errors.Is(err, ErrCaptionTransition) {
 		t.Fatal(err)
 	}
+	// never while the person rejects the moderator's line: reconnecting would
+	// be refused, a server-caused kick
+	rejected := Caption{State: CaptionRejectedByUser, UserLine: uLine, ModeratorLine: mLine, Rev: 3, UpdatedAt: at, UpdatedBy: "u1"}
+	if rejected.CanRequestRejoin() {
+		t.Fatal("rejected may not rejoin")
+	}
+	rj.Rev = 3
+	if _, _, err := rj.Apply(&rejected); !errors.Is(err, ErrCaptionTransition) {
+		t.Fatal(err)
+	}
+	for _, st := range []CaptionState{CaptionAgreed, CaptionAwaitingUser, CaptionAwaitingModerator} {
+		if !(Caption{State: st}).CanRequestRejoin() {
+			t.Fatal(st)
+		}
+	}
 	// ValidateAt: nil, zero and near-now pass; far future fails
 	ok := *cur
 	for _, r := range []*time.Time{nil, {}, &at} {

@@ -53,6 +53,12 @@ type Caption struct {
 	// now"): a signal to the person's own client to reconnect (about 15 s)
 	// so its next token carries the effective line. Nobody is disconnected
 	// by the server, and entry ignores it. Nil when never requested.
+	//
+	// Client contract: the field persists, so a client reconnects only when
+	// RejoinRequestedAt is LATER than its current token's issue time (its
+	// join time), never merely because the field is present. Each request
+	// bumps Rev, so a person's answer in flight goes stale
+	// (ErrCaptionStale): the UI re-reads the caption and retries.
 	RejoinRequestedAt *time.Time `json:"rejoinRequestedAt,omitempty" firestore:"rejoinRequestedAt,omitempty"`
 }
 
@@ -91,8 +97,10 @@ func (c Caption) Validate() error {
 }
 
 // ValidateAt is Validate plus RejoinRequestedAt: nil, zero, or not after
-// now + CaptionClockSkew. Entry uses Validate only: the rejoin request is a
-// client signal and never affects admission or the token.
+// now + CaptionClockSkew. It is a reader-side helper for products that read
+// the attendee record (the room stamps the field with its own clock and does
+// not call it). Entry uses Validate only: the rejoin request is a client
+// signal and never affects admission or the token.
 func (c Caption) ValidateAt(now time.Time) error {
 	if err := c.Validate(); err != nil {
 		return err
@@ -101,6 +109,15 @@ func (c Caption) ValidateAt(now time.Time) error {
 		return ErrCaptionInvalid
 	}
 	return nil
+}
+
+// CanRequestRejoin reports whether a rejoin request may be sent: only when
+// the person may enter (Effective's mayEnter). While they reject the
+// moderator's line, reconnecting would be refused (ReasonCaptionRejected),
+// so a request would amount to a server-caused kick.
+func (c Caption) CanRequestRejoin() bool {
+	_, mayEnter := c.Effective()
+	return mayEnter
 }
 
 // Effective is the line the person is shown with, and whether they may
@@ -155,8 +172,9 @@ const (
 	CaptionReject CaptionAction = "reject"
 	// CaptionRequestRejoin (moderator only, "Apply now"): stamps
 	// RejoinRequestedAt so the person's client reconnects itself and picks
-	// up the effective line. It never changes the lines or the state, and
-	// needs an existing caption. Sent again with the rev it produced (Rev =
+	// up the effective line. It never changes the lines or the state, needs
+	// an existing caption, and is refused (ErrCaptionTransition) while the
+	// person may not enter (Caption.CanRequestRejoin). Sent again with the rev it produced (Rev =
 	// current rev - 1, the last change being this moderator's request) it is
 	// a no-op.
 	CaptionRequestRejoin CaptionAction = "request-rejoin"
@@ -259,7 +277,7 @@ func (ch CaptionChange) Apply(cur *Caption) (next Caption, changed bool, err err
 	case ch.Actor == CaptionModerator && ch.Action == CaptionReject:
 		return c, false, ErrCaptionTransition
 	case ch.Action == CaptionRequestRejoin:
-		if ch.Actor != CaptionModerator || cur == nil {
+		if ch.Actor != CaptionModerator || cur == nil || !c.CanRequestRejoin() {
 			return c, false, ErrCaptionTransition
 		}
 		r := c.RejoinRequestedAt

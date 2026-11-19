@@ -234,3 +234,16 @@ func TestCaptionRequestRejoin(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// No rejoin request while the person rejects the moderator's line.
+func TestCaptionRequestRejoinRefusedWhileRejected(t *testing.T) {
+	e := newEnv(t)
+	e.caption(captionOf("u1", "mod1", c.CaptionModerator, c.CaptionSetLine, "Alex S.", 0))
+	e.caption(captionOf("u1", "u1", c.CaptionSelf, c.CaptionReject, "", 1))
+	if _, err := e.svc.SetCaption(e.ctx, captionOf("u1", "mod1", c.CaptionModerator, c.CaptionRequestRejoin, "", 2)); !errors.Is(err, c.ErrCaptionTransition) {
+		t.Fatal(err)
+	}
+	if e.attendee("u1").Caption.RejoinRequestedAt != nil {
+		t.Fatal("stamped")
+	}
+}
