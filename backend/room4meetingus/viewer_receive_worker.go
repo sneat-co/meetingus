@@ -47,6 +47,13 @@ type ViewerReceiveLimits struct {
 	// MaxRooms bounds the rooms tracked; a hint for one more is dropped
 	// with an error log (default 1000).
 	MaxRooms int
+	// SyncOnHint runs a hinted room's sync inside the hinting call (bounded
+	// by SyncTimeout) when none is in flight, instead of only waking Start.
+	// For hosts whose CPU is allocated only during requests (Cloud Run with
+	// CPU throttling): the request that changed the stage, consent or
+	// presence applies the narrowing itself, and RunDue on every Tick
+	// applies the rest and the fail-closed eject.
+	SyncOnHint bool
 }
 
 func (l ViewerReceiveLimits) withDefaults() (ViewerReceiveLimits, error) {
@@ -170,8 +177,9 @@ func addJitter(d time.Duration) time.Duration {
 
 // Hint asks for a sync of sub's room as soon as possible and opens its
 // settle window: call it after every stage change, revocation, consent
-// change and video invalidation. It never blocks, and hints for one room
-// coalesce into one sync. Safe for concurrent use.
+// change and video invalidation. Hints for one room coalesce into one sync.
+// It blocks only with SyncOnHint (for one sync of that room, at most
+// SyncTimeout). Safe for concurrent use.
 func (w *ViewerReceiveWorker) Hint(ctx context.Context, sub c.Subject) { w.hint(ctx, sub, true) }
 
 // HintPresence asks for a sync of sub's room as soon as possible without
@@ -202,8 +210,26 @@ func (w *ViewerReceiveWorker) hint(ctx context.Context, sub c.Subject, settle bo
 	if settle {
 		r.settleUntil = now.Add(w.l.Settle)
 	}
+	inline := w.l.SyncOnHint && !r.running
+	if inline {
+		r.running = true
+	}
 	w.mu.Unlock()
+	if inline {
+		w.sync(ctx, sub) // a sync already in flight re-runs at once for this hint instead
+		return
+	}
 	w.poke()
+}
+
+// RunDue starts a sync for every room due now (up to Concurrency at once)
+// and waits for the syncs in flight to end. Call it on every Tick on hosts
+// without CPU between requests, so a narrowing that a hint could not apply,
+// and the fail-closed eject after EjectAfter, still happen. It needs no
+// Start and may run beside it.
+func (w *ViewerReceiveWorker) RunDue(ctx context.Context) {
+	w.dispatch(ctx)
+	w.wg.Wait()
 }
 
 func (w *ViewerReceiveWorker) poke() {

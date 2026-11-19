@@ -478,8 +478,7 @@ func newWorker(t *testing.T, e *env, l ViewerReceiveLimits) *ViewerReceiveWorker
 // runDue starts the syncs due now, waits for them and returns the next due
 // instant (what one turn of Start does, synchronously).
 func (w *ViewerReceiveWorker) runDue(ctx context.Context) time.Time {
-	w.dispatch(ctx)
-	w.wg.Wait()
+	w.RunDue(ctx)
 	return w.next()
 }
 
@@ -1034,5 +1033,51 @@ func TestViewerReceiveFailedSendToNewViewerResent(t *testing.T) {
 	}
 	if got := widest(p.ReceiveFrom{"a": true, "b": false}, p.ReceiveFrom{"b": true, "c": false}); !got["a"] || !got["b"] || got["c"] {
 		t.Fatal(got)
+	}
+}
+
+// Without CPU between requests (Cloud Run CPU throttling): the hinting call
+// itself applies the narrowing, and RunDue on a Tick applies a failed one
+// and the fail-closed eject, with Start never running.
+func TestViewerReceiveSyncOnHint(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(hostID, c.KindHost, 1)
+	v := e.admitAs(viewerID, c.KindViewer, 2)
+	e.yes(hostID)
+	st := e.setStage(stageChange(0, hostID))
+	w := newWorker(t, e, ViewerReceiveLimits{SyncOnHint: true})
+	w.Hint(e.ctx, stageSubject) // inline: confirms the host
+	wantReceives(t, e.receives(v, hostID), true)
+	e.setStage(stageChange(st.Rev)) // the host goes off
+	w.HintPresence(e.ctx, stageSubject)
+	wantReceives(t, e.receives(v, hostID), false)
+	if r := w.roomOf(stageSubject); r.running || r.confirmed == nil {
+		t.Fatalf("%+v", r)
+	}
+	// a hint while a sync is in flight does not run a second one inline
+	w.mu.Lock()
+	w.rooms[stageSubject].running = true
+	w.mu.Unlock()
+	sent := e.tr.receives.Load()
+	w.Hint(e.ctx, stageSubject)
+	if e.tr.receives.Load() != sent {
+		t.Fatal("a second sync ran inline")
+	}
+	w.mu.Lock()
+	w.rooms[stageSubject].running = false
+	w.mu.Unlock()
+	// narrowing keeps failing: each Tick's RunDue retries; past EjectAfter it ejects
+	st = e.setStage(stageChange(e.room().Stage.Rev, hostID))
+	w.Hint(e.ctx, stageSubject)
+	e.tr.receiveErr.Store(p.NewError(p.KindUnknownOutcome, "update_receive", 0))
+	e.setStage(stageChange(st.Rev))
+	w.Hint(e.ctx, stageSubject) // inline, fails
+	if e.tr.ejects.Load() != 0 {
+		t.Fatal("ejected at once")
+	}
+	e.clk.Add(time.Minute) // the next Tick
+	w.RunDue(e.ctx)
+	if e.tr.ejects.Load() != 1 {
+		t.Fatal("not ejected at the next Tick", e.tr.ejects.Load())
 	}
 }
