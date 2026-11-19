@@ -20,7 +20,7 @@ func TestValid(t *testing.T) {
 		"प्रिया शर्मा",            // Hindi (Priya Sharma), viramas
 		"കാര്\u200dത്തിക്",        // Malayalam (Karthik), ZWJ after a virama
 		"🧑🏽\u200d⚕\ufe0f Dr. Ana", // emoji profession sequence
-		"a\u200db", "a\u200cb",
+		"\u0915\u200d\u0937",      // Devanagari letters around a ZWJ
 	} {
 		s = Normalize(s)
 		if !Valid(s, 48) {
@@ -30,7 +30,7 @@ func TestValid(t *testing.T) {
 	for _, s := range []string{
 		"", " a", "a ", "a\nb", "a\tb", "a\u2028b", "a\u2029b", "\xff", "e\u0301", // NFD
 		"a\u202eb", "a\u202ab", "a\u2066b\u2069", "a\u200bb", "a\u2060b", "a\ufeffb", "a\u200eb", "a\u200fb",
-		"\u200d👩", "👩\u200d", "a\u200c1", "1\u200cb", "\u200cab", "a\u200d🔥", "a\u00a0b", "!!!", "🎙\ufe0f",
+		"\u200d👩", "👩\u200d", "a\u200db", "a\u200cb", "a\u200c1", "1\u200cb", "\u0628\u200cb", "\u200cab", "a\u200d🔥", "a\u00a0b", "!!!", "🎙\ufe0f",
 		strings.Repeat("a", 49), strings.Repeat("🇺🇦", 49), strings.Repeat("कि", 49),
 		"Z" + strings.Repeat("\u0300\u0301\u0302", 30) + "algo", // Zalgo: over 30 marks is not even NFC
 		"Zq" + strings.Repeat("\u0300", 25) + "x",               // Zalgo: NFC, but one 51-byte cluster
@@ -53,7 +53,7 @@ func TestSanitizeAndCut(t *testing.T) {
 		strings.Repeat("🇺🇦", 50) + "a":  "",
 		"a" + strings.Repeat("🇺🇦", 50):  "a" + strings.Repeat("🇺🇦", 47),
 		"Ana Z" + strings.Repeat("\u0300", 30) + "algo": "Ana",
-		"a\u200db":     "a\u200db",
+		"a\u200db":     "a b",
 		"علی\u200cرضا": "علی\u200cرضا",
 		"a\u200c1 b":   "a 1 b",
 		"Z" + strings.Repeat("\u0300", 300) + " Ana": "",

@@ -34,10 +34,11 @@ const bytesPerCluster = 32
 //     zero-width space, word joiner, BOM, LRM/RLM included), line and
 //     paragraph separators, and any other whitespace than the plain space.
 //     Two joiners that real names need are allowed in context: a zero-width
-//     non-joiner (U+200C) or joiner (U+200D) between two letters (a combining
-//     mark, such as a virama, counts as part of the letter before it;
-//     Persian, Indic and Malayalam names), and a joiner inside an emoji
-//     sequence (between two pictographic symbols);
+//     non-joiner (U+200C) or joiner (U+200D) between two letters of a script
+//     that uses them (joinerScripts: Arabic, Syriac, the Indic scripts and a
+//     few more; a combining mark, such as a virama, counts as part of the
+//     letter before it), and a joiner inside an emoji sequence (between two
+//     pictographic symbols);
 //   - without a leading or trailing space;
 //   - with at least one letter or digit;
 //   - at most max grapheme clusters (user-perceived characters), each at
@@ -79,10 +80,20 @@ func joinerOK(rs []rune, i int) bool {
 	if i == 0 || i == len(rs)-1 {
 		return false
 	}
-	if letterSide(rs[i-1]) && unicode.IsLetter(rs[i+1]) {
+	if letterSide(rs[i-1]) && unicode.IsLetter(rs[i+1]) && unicode.In(rs[i-1], joinerScripts...) && unicode.In(rs[i+1], joinerScripts...) {
 		return true
 	}
 	return rs[i] == zwj && emojiJoin(rs, i)
+}
+
+// joinerScripts are the scripts whose spelling uses ZWNJ/ZWJ between
+// letters (cursive joining or conjunct control). A joiner between letters
+// of any other script (Latin "a\u200db") only makes a lookalike line.
+var joinerScripts = []*unicode.RangeTable{
+	unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian,
+	unicode.Devanagari, unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya,
+	unicode.Tamil, unicode.Telugu, unicode.Kannada, unicode.Malayalam, unicode.Sinhala,
+	unicode.Myanmar, unicode.Khmer,
 }
 
 // letterSide: a letter, or a combining mark (it belongs to the letter before it).
