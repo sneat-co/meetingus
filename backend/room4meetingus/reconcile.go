@@ -11,7 +11,7 @@ import (
 	"github.com/dal-go/record"
 	"github.com/strongo/logus"
 
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 // errReadbackThrottled: a readback of the room is in flight or was taken (and
