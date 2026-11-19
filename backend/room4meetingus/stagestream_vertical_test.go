@@ -138,8 +138,8 @@ func TestStartWithoutPlanIsLandscapeOnly(t *testing.T) {
 }
 
 // A Sync with no Start in this process (state lost to a restart) stops a
-// portrait that may run before every update, until a full stop.
-func TestSyncWithoutStartStopsPossiblePortrait(t *testing.T) {
+// portrait that may run, once: the first confirmed stop ends it.
+func TestSyncWithoutStartStopsPossiblePortraitOnce(t *testing.T) {
 	e := connectedEnv(t)
 	x, f := newStageStream(t, e)
 	e.setStage(stageChange(0, "u1"))
@@ -148,15 +148,162 @@ func TestSyncWithoutStartStopsPossiblePortrait(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !slices.Equal(f.cmds(), []string{"stop-portrait", "update", "stop-portrait", "update"}) {
+	if !slices.Equal(f.cmds(), []string{"stop-portrait", "update", "update"}) {
 		t.Fatal(f.cmds())
 	}
 	if u := f.sent(); len(u) != 2 || u[0].Layout.Orientation != p.StreamLandscape || u[0].Layout.Overlay != mark || u[0].Layout.Mark != "" {
 		t.Fatalf("%+v", u)
 	}
-	// a full stop clears it
 	if err := x.Stop(e.ctx, stageSubject); err != nil || x.looks[loc] != nil {
 		t.Fatal(err, x.looks[loc])
+	}
+}
+
+// After a restart a failed precautionary portrait stop keeps landscape
+// running and is retried on the next Sync until one is confirmed.
+func TestRestartPortraitStopFailureKeepsLandscape(t *testing.T) {
+	e := connectedEnv(t)
+	x, f := newStageStream(t, e)
+	e.setStage(stageChange(0, "u1"))
+	f.portraitStopErr = p.NewError(p.KindRateLimited, "stop_stream", 429)
+	for range 2 {
+		if oa, err := x.Sync(e.ctx, stageSubject, ""); err != nil || oa.VerticalStopped {
+			t.Fatal(err)
+		}
+	}
+	f.portraitStopErr = nil
+	for range 2 {
+		if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"stop-portrait", "update", "stop-portrait", "update", "stop-portrait", "update", "update"}
+	if !slices.Equal(f.cmds(), want) || len(f.stopped()) != 0 {
+		t.Fatal(f.cmds())
+	}
+}
+
+// Resume without a portrait: the next Sync keeps the mark, band and
+// background and stops a possible portrait once.
+func TestResumeKeepsPictureAndStopsPossiblePortrait(t *testing.T) {
+	e := connectedEnv(t)
+	x, f := newStageStream(t, e)
+	e.setStage(stageChange(0, "u1"))
+	plan := verticalPlan()
+	plan.Portrait = nil
+	if err := x.Resume(e.ctx, stageSubject, plan); err != nil || len(f.cmds()) != 0 {
+		t.Fatal(err, f.cmds())
+	}
+	for range 2 {
+		if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := f.sent()
+	if !slices.Equal(f.cmds(), []string{"stop-portrait", "update", "update"}) || u[0].Layout.Mark != shortMark ||
+		!u[0].Layout.FooterBand || u[0].Layout.Background != landBG {
+		t.Fatal(f.cmds(), u)
+	}
+}
+
+// Resume with a portrait adopts the running vertical feed: the next Sync
+// sends it the same picture.
+func TestResumeAdoptsPortrait(t *testing.T) {
+	e := connectedEnv(t)
+	x, f := newStageStream(t, e)
+	e.setStage(stageChange(0, "u1"))
+	if err := x.Resume(e.ctx, stageSubject, verticalPlan()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil {
+		t.Fatal(err)
+	}
+	u := f.sent()
+	if !slices.Equal(f.cmds(), []string{"update", "update-portrait"}) || u[1].Layout.Background != portBG || u[1].Layout.Mark != shortMark {
+		t.Fatal(f.cmds(), u)
+	}
+}
+
+// Resume on a meeting this process already runs only changes the picture.
+func TestResumeWithStateUpdatesPictureOnly(t *testing.T) {
+	e, x, f, _, _ := vertical(t)
+	plan := verticalPlan()
+	plan.Mark = "AskStage.tv @other"
+	plan.Portrait = nil
+	if err := x.Resume(e.ctx, stageSubject, plan); err != nil {
+		t.Fatal(err)
+	}
+	f.resetCmds()
+	if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil {
+		t.Fatal(err)
+	}
+	u := f.sent()
+	if !slices.Equal(f.cmds(), []string{"update", "update-portrait"}) || u[0].Layout.Mark != "AskStage.tv @other" || u[1].Layout.Background != nil {
+		t.Fatal(f.cmds(), u)
+	}
+}
+
+// A Start after Resume stops the possible portrait first; without a stopper
+// it starts anyway (only StopStream could stop it).
+func TestStartAfterResume(t *testing.T) {
+	e := connectedEnv(t)
+	x, f := newStageStream(t, e)
+	e.setStage(stageChange(0, "u1"))
+	if err := x.Resume(e.ctx, stageSubject, verticalPlan()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.StartPlan(e.ctx, stageSubject, verticalPlan()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.cmds(), []string{"stop-portrait", "start", "start-portrait"}) {
+		t.Fatal(f.cmds())
+	}
+	e2 := connectedEnv(t)
+	f2 := &fakeStreamer{}
+	x2, _ := NewStageStream(e2.svc, noStopper{f2})
+	e2.setStage(stageChange(0, "u1"))
+	if err := x2.Resume(e2.ctx, stageSubject, verticalPlan()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x2.StartPlan(e2.ctx, stageSubject, verticalPlan()); err != nil || !slices.Equal(f2.cmds(), []string{"start", "start-portrait"}) {
+		t.Fatal(err, f2.cmds())
+	}
+}
+
+func TestResumeRefusesUnboundAndPrivate(t *testing.T) {
+	e := connectedEnv(t)
+	x, _ := newStageStream(t, e)
+	bad := stageSubject
+	bad.Product = "unknown"
+	if err := x.Resume(e.ctx, bad, verticalPlan()); err == nil {
+		t.Fatal("unbound")
+	}
+	binding := e.svc.cf.products[loc.Product]
+	binding.Room, binding.Meetings = RoomPrivateConversation, nil
+	e.svc.cf.products[loc.Product] = binding
+	if err := x.Resume(e.ctx, stageSubject, verticalPlan()); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+}
+
+// A failed start outranks a restart doubt: its stop failure fails closed.
+func TestFailedStartOutranksRestartDoubt(t *testing.T) {
+	e := connectedEnv(t)
+	x, f := newStageStream(t, e)
+	e.setStage(stageChange(0, "u1"))
+	f.portraitStopErr = p.NewError(p.KindRateLimited, "stop_stream", 429)
+	if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil {
+		t.Fatal(err)
+	}
+	lk := x.looks[loc]
+	room := e.gate(e.currentEpoch()).RoomName
+	lk.doubt(room, doubtFailedStart)
+	lk.doubt(room, doubtRestart)
+	if lk.doubts[room] != doubtFailedStart {
+		t.Fatal(lk.doubts)
+	}
+	if _, err := x.Sync(e.ctx, stageSubject, ""); !stoppedClosed(err, p.ErrRateLimited) {
+		t.Fatal(err)
 	}
 }
 
@@ -338,7 +485,7 @@ func TestStartPlanRestartAfterLostPortrait(t *testing.T) {
 	if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.cmds(), []string{"stop-portrait", "start", "start-portrait", "update", "update-portrait"}) {
+	if !slices.Equal(f.cmds(), []string{"stop-portrait", "start", "start-portrait", "update", "update-portrait"}) || len(x.looks[loc].doubts) != 0 {
 		t.Fatal(f.cmds())
 	}
 }

@@ -320,10 +320,38 @@ type StageStream struct {
 	// looks: per meeting, what the running streams show besides the stage
 	// (mark, footer band, backgrounds), the room whose portrait instance is
 	// running ("" = none) and the rooms where a portrait may still run.
-	// Set by Start (or by a Sync without one); dropped with the last
+	// Set by Start, Resume or a Sync without either; dropped with the last
 	// tracked room.
 	looks map[Location]*streamLook
 }
+
+// portraitDoubt: why a room's portrait stream may still run although
+// StageStream does not send to it.
+type portraitDoubt int
+
+const (
+	// doubtRestart: state was lost to a restart, so a portrait started by
+	// the earlier process may run (or none ever did). The first CONFIRMED
+	// portrait stop (success, or Daily's "not active") clears it; a failed
+	// stop keeps it and is retried on the next Sync without stopping
+	// landscape (see Sync).
+	doubtRestart portraitDoubt = iota + 1
+	// doubtFailedStart: a portrait start or update failed. Its stop may have
+	// reached Daily before a late start came up ("not active" reads as
+	// success), so every Sync stops it again until a full StopStream of the
+	// room; a failed stop fails closed.
+	doubtFailedStart
+)
+
+// resumeState: what a look seeded by Resume (or a Sync with no look) does on
+// its first Sync, when the room becomes known.
+type resumeState int
+
+const (
+	resumeNone    resumeState = iota
+	resumeUnknown             // a portrait may run: doubtRestart for the room
+	resumeAdopt               // the host says the portrait runs: send it the picture
+)
 
 // streamLook is a meeting's stream picture settings, kept between Syncs.
 type streamLook struct {
@@ -331,13 +359,22 @@ type streamLook struct {
 	footerBand          bool
 	landscape, portrait *p.StreamBackground
 	portraitRoom        string
-	// portraitMayRun: rooms where a portrait stream may still run although
-	// StageStream does not send to it: a portrait start that failed (its stop
-	// may have reached Daily before the stream came up: "no active stream"
-	// then reads as success) or state lost to a restart. Every Sync stops the
-	// portrait of its room again while it is listed; only a full StopStream
-	// of the room (forget) clears it.
-	portraitMayRun []string
+	doubts              map[string]portraitDoubt // per room; cleared by a full stop (forget)
+	resume              resumeState
+}
+
+func newLook(plan StreamPlan) *streamLook {
+	lk := &streamLook{}
+	lk.setPicture(plan)
+	return lk
+}
+
+// setPicture sets what the streams show besides the stage.
+func (lk *streamLook) setPicture(plan StreamPlan) {
+	lk.mark, lk.footerBand, lk.landscape, lk.portrait = plan.Mark, plan.FooterBand, plan.Landscape.Background, nil
+	if plan.Portrait != nil {
+		lk.portrait = plan.Portrait.Background
+	}
 }
 
 // layout is the on-air layout for one orientation with the look applied.
@@ -350,16 +387,12 @@ func (lk *streamLook) layout(l p.StreamLayout, o p.StreamOrientation) p.StreamLa
 	return l
 }
 
-func (lk *streamLook) mayRun(room string) bool { return slices.Contains(lk.portraitMayRun, room) }
-
-func (lk *streamLook) markMayRun(room string) {
-	if !lk.mayRun(room) {
-		lk.portraitMayRun = append(lk.portraitMayRun, room)
+// doubt records why room's portrait may run; a failed start outranks a restart.
+func (lk *streamLook) doubt(room string, d portraitDoubt) {
+	if lk.doubts == nil {
+		lk.doubts = map[string]portraitDoubt{}
 	}
-}
-
-func (lk *streamLook) clearMayRun(room string) {
-	lk.portraitMayRun = slices.DeleteFunc(lk.portraitMayRun, func(r string) bool { return r == room })
+	lk.doubts[room] = max(lk.doubts[room], d)
 }
 
 // errNoOrientationStopper: the LiveStreamer cannot stop a portrait stream
@@ -445,27 +478,25 @@ func (x *StageStream) start(ctx context.Context, sub c.Subject, overlay string, 
 	const stopEarlierFirst = true
 	loc := subjectLocation(sub)
 	return x.run(ctx, sub, overlay, stopEarlierFirst, func(ctx context.Context, oa *OnAir) error {
-		lk := &streamLook{mark: plan.Mark, footerBand: plan.FooterBand, landscape: plan.Landscape.Background}
-		if plan.Portrait != nil {
-			lk.portrait = plan.Portrait.Background
-		}
+		lk := newLook(plan)
 		land := plan.Landscape.start(*oa, lk.layout(oa.Layout, p.StreamLandscape))
 		var port p.StreamStart
 		if plan.Portrait != nil {
 			// The whole plan is checked before anything starts.
-			if port = plan.Portrait.start(*oa, lk.layout(oa.Layout, p.StreamPortrait)); port.Validate() != nil {
-				return port.Validate()
+			port = plan.Portrait.start(*oa, lk.layout(oa.Layout, p.StreamPortrait))
+			if err := port.Validate(); err != nil {
+				return err
 			}
 		}
 		if prior := x.looks[loc]; prior != nil {
-			if prior.portraitRoom == oa.Room || prior.mayRun(oa.Room) {
+			if prior.portraitRoom == oa.Room || prior.doubts[oa.Room] != 0 || prior.resume != resumeNone {
 				// A restart replaces the vertical feed too: never leave the
 				// earlier one running with an old picture.
-				if err := x.stopPortrait(ctx, oa.Room); err != nil {
+				if err := x.stopPortrait(ctx, oa.Room); err != nil && (prior.resume == resumeNone || err != errNoOrientationStopper) {
 					return err
 				}
 			}
-			lk.portraitMayRun = prior.portraitMayRun
+			lk.doubts = prior.doubts
 		}
 		if x.looks == nil {
 			x.looks = map[Location]*streamLook{}
@@ -485,9 +516,44 @@ func (x *StageStream) start(ctx context.Context, sub c.Subject, overlay string, 
 			return x.verticalFailed(ctx, oa, lk, err)
 		}
 		lk.portraitRoom = oa.Room
-		lk.clearMayRun(oa.Room)
+		delete(lk.doubts, oa.Room)
 		return nil
 	})
+}
+
+// Resume seeds what a restarted host's streams show, without sending
+// anything: the plan's mark, footer band and backgrounds (its destinations
+// and sizes are not used). The next Sync then keeps the picture the stream
+// was started with. With plan.Portrait set the host states the vertical
+// feed is running: the next Sync sends it the picture too (and stops it,
+// reported in OnAir.VerticalStopped, if that fails). Without it a portrait
+// that may still run from before the restart is stopped as a precaution.
+// When this process already has the meeting's state, Resume only updates
+// the picture settings. Like Start, callers must authorize the request.
+func (x *StageStream) Resume(_ context.Context, sub c.Subject, plan StreamPlan) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	loc := subjectLocation(sub)
+	if err := x.room.bound(loc); err != nil {
+		return err
+	}
+	if x.room.cf.products[loc.Product].Room == RoomPrivateConversation {
+		return ErrInvalidRequest
+	}
+	if lk := x.looks[loc]; lk != nil {
+		lk.setPicture(plan)
+		return nil
+	}
+	lk := newLook(plan)
+	lk.resume = resumeUnknown
+	if plan.Portrait != nil {
+		lk.resume = resumeAdopt
+	}
+	if x.looks == nil {
+		x.looks = map[Location]*streamLook{}
+	}
+	x.looks[loc] = lk
+	return nil
 }
 
 // verticalFailed handles a portrait start or update that failed after the
@@ -499,7 +565,7 @@ func (x *StageStream) start(ctx context.Context, sub c.Subject, overlay string, 
 // run stops every stream of the meeting (fail closed).
 func (x *StageStream) verticalFailed(ctx context.Context, oa *OnAir, lk *streamLook, cause error) error {
 	lk.portraitRoom = ""
-	lk.markMayRun(oa.Room)
+	lk.doubt(oa.Room, doubtFailedStart)
 	oa.VerticalStopped, oa.VerticalCause = true, errors.Join(ErrVerticalStopped, cause)
 	if err := x.stopPortrait(ctx, oa.Room); err != nil {
 		return errors.Join(cause, err)
@@ -524,28 +590,51 @@ func (x *StageStream) verticalFailed(ctx context.Context, oa *OnAir, lk *streamL
 // With a vertical feed running (StartPlan), the same on-air list then goes
 // to the portrait stream; if that update fails, the portrait stream is
 // stopped and OnAir.VerticalStopped reports it while landscape goes on.
-// A room listed as "portrait may run" (see streamLook) has its portrait
-// stopped again before the update; so does the room of a Sync with no
-// Start in this process (state lost to a restart), when the provider can
-// stop portrait alone. A failure of that stop fails closed.
+// A room whose portrait may still run (see portraitDoubt) has it stopped
+// again before the update. After a failed portrait start a failed stop
+// fails closed. After a restart (a Sync with no Start or Resume in this
+// process, or Resume without a portrait) the stop is a precaution: a failed
+// one keeps landscape running and is retried on the next Sync, and the
+// first confirmed stop ends it. PRIVACY, honestly: a portrait from before
+// the restart, if one exists, keeps the picture of the stage as it was when
+// the earlier process last sent it, which can include a person since
+// removed, until that stop is confirmed. The same exposure already exists
+// from the restart until the first Sync (StageStream state is process-local;
+// RecoverKnownLocation stops every stream of a known location), and failing
+// landscape closed would not end it sooner: its StopStream reaches the same
+// provider that just refused the portrait stop.
 func (x *StageStream) Sync(ctx context.Context, sub c.Subject, overlay string) (OnAir, error) {
 	const stopEarlierFirst = false
 	loc := subjectLocation(sub)
 	return x.run(ctx, sub, overlay, stopEarlierFirst, func(ctx context.Context, oa *OnAir) error {
 		lk := x.looks[loc]
 		if lk == nil {
-			lk = &streamLook{}
-			if _, ok := x.out.(p.OrientationStopper); ok {
-				lk.markMayRun(oa.Room) // no state: a portrait from before a restart may run
-			}
+			lk = &streamLook{resume: resumeUnknown} // no state: a restart
 			if x.looks == nil {
 				x.looks = map[Location]*streamLook{}
 			}
 			x.looks[loc] = lk
 		}
-		if lk.mayRun(oa.Room) {
+		_, canStop := x.out.(p.OrientationStopper)
+		switch lk.resume {
+		case resumeAdopt:
+			lk.portraitRoom = oa.Room
+		case resumeUnknown:
+			if canStop {
+				lk.doubt(oa.Room, doubtRestart)
+			}
+		}
+		lk.resume = resumeNone
+		switch lk.doubts[oa.Room] {
+		case doubtFailedStart:
 			if err := x.stopPortrait(ctx, oa.Room); err != nil {
 				return err
+			}
+		case doubtRestart:
+			if err := x.stopPortrait(ctx, oa.Room); err != nil {
+				logus.Warningf(ctx, "meetingus stage stream: precautionary portrait stop failed, retried next Sync: session=%s: %v", loc.MeetingID, err)
+			} else {
+				delete(lk.doubts, oa.Room)
 			}
 		}
 		oa.Layout = lk.layout(oa.Layout, p.StreamLandscape)
@@ -694,7 +783,7 @@ func (x *StageStream) forget(loc Location, room string) {
 		if lk.portraitRoom == room {
 			lk.portraitRoom = ""
 		}
-		lk.clearMayRun(room)
+		delete(lk.doubts, room)
 	}
 	rooms := slices.DeleteFunc(x.live[loc], func(r string) bool { return r == room })
 	if len(rooms) == 0 {

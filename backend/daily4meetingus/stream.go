@@ -132,7 +132,7 @@ const (
 
 // Footer band height and mark placement, in Daily grid units (gu; 1 gu =
 // 30 px on a 1080-pixel short side). Measured on the RTMP receiver
-// (testdata/README.md item 45): a 3 gu band (landscape) and a 4 gu band
+// (testdata/README.md items 45 and 46): a 3 gu band (landscape) and a 4 gu band
 // (portrait) keep every tile above it; with the text bottom-aligned, a
 // POSITIVE text.offset_y_gu moves it up and a negative one down (-1 clipped
 // the descenders, -3 pushed it out of the picture), and offset 0 centres a
@@ -313,7 +313,7 @@ func orientationOf(o p.StreamOrientation) string {
 // image is declared as a session asset here, and only here, together with
 // its fallback canvas colour (`backgroundColor`, start only): the colour
 // shows wherever no video or image covers the picture. Measured
-// (testdata/README.md item 45): with no image the canvas is the colour; an
+// (testdata/README.md item 46): with no image the canvas is the colour; an
 // image Daily cannot load (a 404) did NOT show the colour but a flat
 // grey-green, and the stream kept running. After
 // KindUnknownOutcome, stop before retrying (see
@@ -391,7 +391,8 @@ func (c *Client) UpdateStream(ctx context.Context, req p.StreamUpdate) (err erro
 // first, so KindOf and DefinitelyNotApplied read the riskier answer. A stop
 // of a portrait instance that never started, with landscape live, answers
 // the same 400 "does not have an active live stream with instance id <id>"
-// (probe 2026-11-19, item 45), and the landscape stream kept running. Per instance it is idempotent: 404 (no
+// (probe 2026-11-19, testdata/README.md item 46), and the landscape stream
+// kept running. Per instance it is idempotent: 404 (no
 // room or no call, hence no stream) is success, and so is Daily's 400
 // invalid-request-error saying no stream is running (stoppedAlready; the
 // 2026-11-19 rehearsal, testdata/README.md question 40). Any other 400 stays
