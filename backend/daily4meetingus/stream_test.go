@@ -226,6 +226,9 @@ func TestStopStreamIdempotent(t *testing.T) {
 		"no streams to stop",
 		"live streaming instance 6f1c3e2a-1111-5aaa-8bbb-0123456789ab not found",
 		"instanceId " + instanceID + " is not running",
+		// Daily's real answers, captured 2026-11-19 (testdata/README.md item 40).
+		"room " + room + " does not have an active live stream with instance id " + instanceID,
+		"room " + room + " does not have an active live stream",
 	} {
 		s := &streamServer{status: map[string]int{"stop": 400}, errBody: map[string]string{"stop": `{"error":"invalid-request-error","info":` + strconv.Quote(info) + `}`}}
 		if err := streamClient(t, s, nil).StopStream(ctx, room); err != nil {
@@ -240,6 +243,7 @@ func TestStopStreamIdempotent(t *testing.T) {
 		"not json":          `not streaming`,
 		"empty":             `{}`,
 		"streaming refused": `{"error":"invalid-request-error","info":"streaming is not allowed for this domain"}`,
+		"no stream key":     `{"error":"invalid-request-error","info":"room r does not have a stream key configured"}`,
 	} {
 		s := &streamServer{status: map[string]int{"stop": 400}, errBody: map[string]string{"stop": body}}
 		if err := streamClient(t, s, nil).StopStream(ctx, room); p.KindOf(err) != p.KindInvalidRequest {

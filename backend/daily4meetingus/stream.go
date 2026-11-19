@@ -126,13 +126,16 @@ func (c *Client) streamCall(ctx context.Context, op, room, action string, body a
 }
 
 // notStreaming matches the `info` of Daily's 400 answer to a stop when the
-// room has no stream to stop. PROVISIONAL: the rehearsal of 2026-11-19 saw
-// this 400 on every stop with no stream running, but the client discarded the
-// body, so the wording is matched by its meaning ("not streaming", "no active
-// stream", "instance ... not found"), not by one exact string.
+// room has no stream to stop. Daily's wording, captured 2026-11-19, is "room X
+// does not have an active live stream" (with " with instance id Y" when the
+// stop names one); the other alternatives match the same meaning in other
+// phrasings, in case Daily rewords it.
 var notStreaming = regexp.MustCompile(`(?i)\b(not|isn't|no longer)( currently)? (live[- ]?)?streaming\b` +
 	`|\bno (active |running |ongoing |current )?(live[- ]?)?(stream|streaming|streams)\b` +
-	`|\binstance(id)?\b[^."]{0,60}\bnot (found|running|active|started|live)\b`)
+	`|\binstance(id)?\b[^."]{0,60}\bnot (found|running|active|started|live)\b` +
+	// Daily's real answer (captured 2026-11-19): "room X does not have an
+	// active live stream[ with instance id Y]".
+	`|\bdoes not have an? (active|running) (live[- ]?)?stream\b`)
 
 // stoppedAlready: a 400 whose provider body is exactly an
 // invalid-request-error saying nothing is streaming. Any other 400 (a
