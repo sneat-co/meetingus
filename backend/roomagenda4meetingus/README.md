@@ -12,7 +12,7 @@ Ids in a timeline are Contactus contact ids. `viewer.participantId` is the
 caller's own contact id.
 
 The endpoints `room_agenda` and `room_agenda_adjust` are in `api4meetingus`.
-`meetingus.ModuleWithRoom` mounts them when the room has a provider feed and
+`meetingusext.ModuleWithRoom` mounts them when the room has a provider feed and
 at least one product binding has an `Agenda` plan source.
 
 ## Decisions (fail-closed where the documents are silent or conflict)

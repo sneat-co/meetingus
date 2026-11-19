@@ -1,0 +1,400 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// The recording-consent prompt's layout guarantee, measured in a browser.
+//
+// Never a "yes" without its "no", and never an answer without the
+// disclosure: at every size, in each language and theme, the prompt is
+// either
+// - beside the video (a wide call's column, a wide invitation fitted to the
+//   window): every answer, "Decide later", the reassurance and the privacy
+//   link in view together and unclipped, the page unscrolled, only the text
+//   scrolling (one hint when it does, none when not) with >= 3 lines above
+//   the hint, side-by-side answers one size and one row, Exit and Mute in
+//   view, nothing over the controls; or
+// - in the page's flow (phones, short or zoomed windows): the whole text in
+//   the document before the answers, nothing clipped or overlapping, no
+//   answer pinned over the text, the prompt under the controls;
+// and in both, no answer is in the viewport while no line of the
+// disclosure is. "No" looks like "Yes" (fill, border, weight, size).
+//
+// CI runs a subset (every state in EN at 3 sizes, DE/RU at the two
+// tightest, EN dark at two), each page resized through its sizes and back,
+// so a prompt returns beside the video when the window grows again.
+// MEETING_LAYOUT_FULL=1: every size x EN/DE/RU x light, dark, a toolbar.
+
+type Size = readonly [number, number];
+type Step = (p: Page) => Promise<void>;
+
+const click = (p: Page, id: string) => p.click(`[data-testid="${id}"]`);
+const join =
+  (n = 5): Step =>
+  async (p) => {
+    await click(p, 'entry');
+    await p.waitForSelector('sneat-meeting-room[data-view="call"]');
+    await p.evaluate(
+      (k) =>
+        (window as unknown as { __setPeople: (n: number) => void }).__setPeople(
+          k,
+        ),
+      n,
+    );
+    await p.waitForTimeout(200);
+  };
+const none: Step = async () => undefined;
+const then =
+  (first: Step, id: string): Step =>
+  async (p) => {
+    await first(p);
+    await click(p, id);
+    await p.waitForTimeout(150);
+    await p.evaluate(() => scrollTo(0, 0));
+  };
+
+/** Every state the consent element shows something in: [name, query, steps]. */
+const STATES: readonly [string, string, Step][] = [
+  ['series-prejoin', 'present=3&pnames=Maria,Daniel&cs=series', none],
+  ['series-in-call', 'present=3&cs=series&ag=turn', join()],
+  [
+    'decide-later-chip',
+    'present=3&cs=series&ag=turn',
+    then(join(), 'consent-later'),
+  ],
+  ['single-call', 'present=3&cs=single', join()],
+  ['one-to-one-series', 'present=1&pnames=Maria&cs=series121', join(2)],
+  ['one-to-one-call-prejoin', 'present=1&pnames=Maria&cs=single121', none],
+  [
+    'pill-opens-change',
+    'present=3&cs=recording&ag=turn',
+    then(join(), 'recording'),
+  ],
+  [
+    'change-after-no',
+    'present=3&cs=no&ag=turn',
+    then(join(), 'consent-change'),
+  ],
+  ['change-answer', 'present=3&cs=change&ag=turn', join()],
+  ['wording-mismatch', 'present=3&cs=mismatch', none],
+  ['missing-fact', 'present=3&cs=facts', none],
+];
+
+const WIDE: Size[] = [
+  [1280, 720],
+  [1280, 800],
+  [1366, 768],
+  [1440, 900],
+  [1920, 1080],
+];
+const SHORT: Size[] = [
+  [1280, 600],
+  [1152, 648],
+  [1024, 576],
+  [960, 540],
+  [800, 450],
+  [640, 360],
+];
+const PHONE: Size[] = [
+  [390, 600],
+  [390, 844],
+];
+
+interface Run {
+  readonly lang: 'en' | 'de' | 'ru';
+  readonly variant: '' | 'dark' | 'toolbar';
+  readonly sizes: readonly Size[];
+}
+const back = (s: readonly Size[]) => [...s, s[0]];
+const RUNS: readonly Run[] = process.env['MEETING_LAYOUT_FULL']
+  ? (['en', 'de', 'ru'] as const).flatMap((lang) =>
+      (['', 'dark', 'toolbar'] as const).map((variant) => ({
+        lang,
+        variant,
+        sizes: back([...WIDE, ...SHORT, ...PHONE]),
+      })),
+    )
+  : [
+      {
+        lang: 'en',
+        variant: '',
+        sizes: back([
+          [1280, 720],
+          [1024, 576],
+          [800, 450],
+        ]),
+      },
+      {
+        lang: 'de',
+        variant: '',
+        sizes: back([
+          [1024, 576],
+          [800, 450],
+        ]),
+      },
+      {
+        lang: 'ru',
+        variant: '',
+        sizes: back([
+          [1024, 576],
+          [800, 450],
+        ]),
+      },
+      {
+        lang: 'en',
+        variant: 'dark',
+        sizes: [
+          [1280, 720],
+          [800, 450],
+        ],
+      },
+    ];
+
+/** Measured in the page: the failed assertions, by name ('' passes). */
+function check(): Record<string, string> {
+  const q = <T extends Element = HTMLElement>(
+    s: string,
+    root: ParentNode = document,
+  ) => root.querySelector<T & HTMLElement>(s);
+  const R = (el: Element) => el.getBoundingClientRect();
+  const px = Math.round;
+  const inView = (b: DOMRect) =>
+    b.height > 0 &&
+    b.top >= -0.5 &&
+    b.left >= -0.5 &&
+    b.bottom <= innerHeight + 0.5 &&
+    b.right <= innerWidth + 0.5;
+  const meets = (b: DOMRect) =>
+    b.bottom > 0.5 && b.top < innerHeight - 0.5 && b.height > 0;
+  /** Inside every ancestor that clips (and, unless `doc`, the viewport). */
+  const seen = (el: Element | null, what: string, doc = false): string => {
+    if (!el) return `${what} missing`;
+    const b = R(el);
+    if (!doc && !inView(b))
+      return `${what} out of view ${px(b.top)}..${px(b.bottom)}/${innerHeight}`;
+    if (doc && b.height <= 0) return `${what} has no height`;
+    for (
+      let a = el.parentElement;
+      a && a !== document.documentElement;
+      a = a.parentElement
+    ) {
+      const cs = getComputedStyle(a);
+      if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      const c = R(a);
+      if (
+        b.top < c.top - 0.5 ||
+        b.bottom > c.bottom + 0.5 ||
+        b.left < c.left - 0.5 ||
+        b.right > c.right + 0.5
+      )
+        return `${what} clipped by ${a.tagName.toLowerCase()}.${[...a.classList].join('.')}`;
+    }
+    return '';
+  };
+  const over = (a: DOMRect, b: DOMRect) =>
+    a.left < b.right - 1 &&
+    b.left < a.right - 1 &&
+    a.top < b.bottom - 1 &&
+    b.top < a.bottom - 1;
+  const out: Record<string, string> = {};
+  const call = !!q('sneat-meeting-room[data-view="call"]');
+  const wide = innerWidth > 600;
+  const host = q('sneat-meeting-consent');
+  const flow = !!host?.hasAttribute('data-flow');
+  const sec = q('section', host ?? document);
+  const ctl = q('sneat-meeting-room-controls');
+  // Exit and Mute in view (the room's promise above its 220 px stage
+  // floor: a window under ~460 px less a toolbar cannot hold both).
+  const stage = q('sneat-meeting-room .stage');
+  if (call && (!stage || R(stage).height > 221)) {
+    out['exit'] = seen(q('[data-testid="exit"]'), 'exit');
+    out['mute'] = seen(q('[data-testid="mic-toggle"]'), 'mute');
+  }
+  if (!sec) {
+    // The chip or a problem line: never over the controls.
+    const shown =
+      host && !host.hidden ? (host.firstElementChild ?? host) : null;
+    if (call && ctl && shown)
+      out['overControls'] = over(R(shown), R(ctl))
+        ? 'consent over the controls'
+        : '';
+    return out;
+  }
+  const btns = [...sec.querySelectorAll<HTMLButtonElement>('.choices button')];
+  const text = q('[data-testid="consent-text"]', sec);
+  if (!text) return { ...out, text: 'no text' };
+  const answers = btns.filter((b) => !b.classList.contains('quiet'));
+  out['disabled'] = btns.some((b) => b.disabled) ? 'a choice is disabled' : '';
+  out['order'] =
+    btns.length &&
+    !(text.compareDocumentPosition(btns[0]) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ? 'choices before the text'
+      : '';
+  // "No" is a "Yes": the same fill, border, weight and height.
+  const look = (b: Element) => {
+    const s = getComputedStyle(b),
+      c = getComputedStyle(b.querySelector('.c') ?? b);
+    return [
+      s.backgroundColor,
+      s.borderTopColor,
+      s.borderTopWidth,
+      s.borderTopStyle,
+      c.fontWeight,
+      c.fontSize,
+      s.opacity,
+    ].join(' ');
+  };
+  out['look'] = answers.every((b) => look(b) === look(answers[0]))
+    ? ''
+    : `answers differ: ${answers.map(look).join(' | ')}`;
+  const line =
+    parseFloat(
+      getComputedStyle(q('li', sec) ?? q('.body', sec) ?? text).lineHeight,
+    ) || 20;
+  // Never an answer in view with none of the disclosure.
+  const lines = () => {
+    const t = R(text);
+    return (Math.min(t.bottom, innerHeight) - Math.max(t.top, 0)) / line;
+  };
+  const noText = () =>
+    btns.some((b) => meets(R(b))) && lines() < 1
+      ? `an answer in view, ${lines().toFixed(1)} lines of text`
+      : '';
+  out['answerWithoutText'] = noText();
+  const hints = [...sec.querySelectorAll('.more')].filter(
+    (h) => R(h).height > 0,
+  );
+  const overflows = text.scrollHeight - text.clientHeight > 8;
+  if (flow || !wide) {
+    // The page's flow: the whole text, then the answers, nothing pinned.
+    out['mode'] = wide && !flow ? 'wide but not bounded' : '';
+    out['textScrolls'] = overflows ? 'the text scrolls in the flow' : '';
+    out['hint'] = hints.length ? 'a hint in the flow' : '';
+    out['textFirst'] =
+      btns.length && R(text).bottom > R(btns[0]).top + 1
+        ? 'an answer over the text'
+        : '';
+    const pinned = (el: Element | null): boolean =>
+      !!el &&
+      el !== document.body &&
+      (/fixed|sticky/.test(getComputedStyle(el).position) ||
+        pinned(el.parentElement));
+    out['pinned'] = btns.some(pinned) ? 'an answer is pinned' : '';
+    out['clipped'] = [...btns, q('.small', sec), q('h2', sec), text]
+      .map((el, i) => seen(el, `part ${i}`, true))
+      .filter(Boolean)
+      .join('; ');
+    if (call && ctl) {
+      out['under'] =
+        R(sec).top >= R(ctl).bottom - 1 ? '' : 'prompt not under the controls';
+      out['overControls'] = over(R(sec), R(ctl))
+        ? 'prompt over the controls'
+        : '';
+    }
+    out['start'] =
+      R(sec).top < innerHeight
+        ? ''
+        : `prompt starts below the fold (${px(R(sec).top)})`;
+    return out;
+  }
+  // Beside the video: everything in view together, only the text scrolls.
+  out['scrollY'] = scrollY ? `page scrolled ${scrollY}` : '';
+  out['choices'] = btns
+    .map((b) => seen(b, b.dataset['testid'] ?? 'choice'))
+    .filter(Boolean)
+    .join('; ');
+  out['small'] = seen(q('.small', sec), 'reassurance');
+  out['privacy'] = seen(
+    q('[data-testid="consent-privacy"]', sec),
+    'privacy link',
+  );
+  out['title'] = seen(q('h2', sec), 'title');
+  const panelScrolls =
+    sec.scrollHeight - sec.clientHeight > 2 &&
+    getComputedStyle(sec).overflowY !== 'visible';
+  out['hint'] = panelScrolls
+    ? 'the panel scrolls too'
+    : hints.length !== (overflows ? 1 : 0)
+      ? `${hints.length} hints, text ${overflows ? 'scrolls' : 'fits'}`
+      : '';
+  if (overflows) {
+    const visible = R(text).height - (hints[0] ? R(hints[0]).height : 0);
+    out['lines'] =
+      visible >= 3 * line - 1
+        ? ''
+        : `text shows ${(visible / line).toFixed(1)} lines above the hint`;
+  }
+  if (sec.classList.contains('compact') && answers.length) {
+    const a0 = R(answers[0]);
+    out['size'] = answers.every((b) => {
+      const x = R(b);
+      return (
+        Math.abs(x.height - a0.height) < 1 &&
+        Math.abs(x.width - a0.width) < 1 &&
+        Math.abs(x.top - a0.top) < 1
+      );
+    })
+      ? ''
+      : 'answers differ in size or row';
+  }
+  if (call && ctl)
+    out['overControls'] = over(R(sec), R(ctl))
+      ? 'prompt over the controls'
+      : '';
+  return out;
+}
+
+for (const run of RUNS) {
+  for (const [name, query, steps] of STATES) {
+    const tag = [run.lang, run.variant].filter(Boolean).join('-');
+    test(`consent ${name} ${tag}: ${run.sizes.map(([w, h]) => `${w}x${h}`).join(' ')}`, async ({
+      browser,
+    }) => {
+      const [w, h] = run.sizes[0];
+      const dark = run.variant === 'dark';
+      const ctx = await browser.newContext({
+        viewport: { width: w, height: h },
+        colorScheme: dark ? 'dark' : 'light',
+      });
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      const extra = `${dark ? '&dark=1' : ''}${run.variant === 'toolbar' ? '&toolbar=1' : ''}`;
+      await page.goto(`./?${query}&lang=${run.lang}${extra}`);
+      await page.waitForSelector('sneat-meeting-room .room');
+      await page.waitForTimeout(150);
+      await steps(page);
+      const failures: string[] = [];
+      for (const [sw, sh] of run.sizes) {
+        await page.setViewportSize({ width: sw, height: sh });
+        await page.evaluate(() => scrollTo(0, 0));
+        await page.waitForTimeout(250);
+        const bad = Object.entries(await page.evaluate(check)).filter(
+          ([, v]) => v,
+        );
+        // The keyboard to the first answer: the page scrolls to it, and the
+        // text above it comes too.
+        const after = await page.evaluate(() => {
+          const b = document.querySelector<HTMLElement>(
+            'sneat-meeting-consent .choices button',
+          );
+          const text = document.querySelector('[data-testid="consent-text"]');
+          if (!b || !text) return '';
+          b.focus();
+          const t = text.getBoundingClientRect();
+          const r = b.getBoundingClientRect();
+          return r.bottom > 0 &&
+            r.top < innerHeight &&
+            Math.min(t.bottom, innerHeight) - Math.max(t.top, 0) < 16
+            ? 'focused answer in view without its text'
+            : '';
+        });
+        if (after) bad.push(['focus', after]);
+        await page.evaluate(() =>
+          (document.activeElement as HTMLElement | null)?.blur(),
+        );
+        for (const [k, v] of bad) failures.push(`${sw}x${sh} ${k}: ${v}`);
+      }
+      await ctx.close();
+      expect(errors, 'page errors').toEqual([]);
+      expect(failures).toEqual([]);
+    });
+  }
+}
