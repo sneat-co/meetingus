@@ -6,11 +6,11 @@ import (
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
+	"github.com/sneat-co/meetingus/backend/contactus4meetingus"
+	"github.com/sneat-co/meetingus/backend/dbo4meetingus"
 	"github.com/sneat-co/sneat-core-modules/spaceus/dbo4spaceus"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/dbo4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/flowcontactus"
 	"github.com/strongo/validation"
 )
 

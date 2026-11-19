@@ -13,9 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	consent "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	consent "github.com/sneat-co/meetingus/backend/consent4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 	"golang.org/x/text/unicode/norm"
 )
 
