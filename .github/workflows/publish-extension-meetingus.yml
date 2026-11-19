@@ -64,6 +64,7 @@ jobs:
         # deprecate that name once (idempotent), pointing at this one.
         old="@sneat/ext-meeting"
         if [ -z "$(NPM_CONFIG_USERCONFIG=/dev/null npm view "$old" deprecated 2>/dev/null || true)" ]; then
-          npm deprecate "$old" "Renamed to $name; install $name instead."
+          npm deprecate "$old" "Renamed to $name; install $name instead." \
+            || echo "::warning::Could not deprecate $old; run npm deprecate by hand."
         fi
     secrets: inherit
