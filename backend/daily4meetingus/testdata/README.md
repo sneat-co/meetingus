@@ -304,6 +304,57 @@ until the exit trap stops it.
     applies on update without `composition_id`, and an update that removes a
     session drops it from the received stream.
 
+45. ANSWERED by the AskStage layout probe of 2026-11-19 (two runs, one call
+    with three participants, frames checked on the RTMP receiver; the probe is
+    `rtmp_layout_probe_test.go` in the sneat-go rehearsal worktree, never
+    committed). Every start, update and stop answered 200 `{"status":"sent"}`.
+    - Two instances at once: a landscape and a portrait instance in the same
+      room started 0.6 s apart, both went on air, were updated independently
+      and stopped independently. `StopStream` stops both (landscape
+      `streamInstanceID`, unchanged; portrait `portraitInstanceID` =
+      UUIDv5(URL namespace, "meetingus-live-stream:" + room + "/portrait")).
+    - Size: top-level `width`/`height` on start; 1080x1920 gave a portrait
+      picture. `videoBitrate` (kbps) is sent only when set and was NOT probed.
+    - Stage order: `videoSettings.preferredParticipantIds` (comma-separated
+      session ids) placed tiles in the given order, in grid, dominant and split.
+    - Portrait modes: `dominant` with `videoSettings.dominant.position: top`,
+      `splitPos: 0.5`, `followDomFlag: false`, `numChiclets: n-1` put the first
+      id full-width on top over a row of the others; `split` with
+      `videoSettings.split.direction: auto-by-viewport` stacked two on a
+      portrait picture (side by side on landscape). Landscape grid with the
+      default dominant highlight drew a white frame around the active
+      speaker, so every layout now sends
+      `videoSettings.grid.highlightDominant: false`.
+    - Footer band: `videoSettings.margin.bottom_gu` 3 (landscape) and 4
+      (portrait) kept every tile above the band (1 gu = 30 px on a 1080-pixel
+      short side). The text overlay sits in the band. A ~42-character line at
+      `text.fontSize_gu` 1.6 overflowed the 1080-pixel portrait width (cut at
+      the right edge) and wrapped to two lines when longer; at `text.offset_y_gu`
+      -0.6 the descenders touched the bottom edge. The driver therefore sends
+      a short mark (`AskStage.tv @handle`), centred
+      (`text.align_horizontal: center`, not probed; the probe used `left`),
+      at `text.offset_y_gu` -1, font 1.6 gu landscape and 1.2 gu portrait.
+    - Background image: declared on START only as
+      `layout.session_assets: {"images/bg.png": "<https url>"}` and shown with
+      `showImageOverlay: true`, `image.assetName: "bg.png"`,
+      `image.zPosition: "background"`, `image.fullScreen: true`,
+      `image.fullScreenScaleMode: "fill"`, in both orientations. Updates
+      never resend `session_assets` and answered 200 (whether an update can
+      switch to another asset declared at start is not visible in the
+      frames: full-bleed tiles covered it). The asset is ALWAYS declared under the
+      fixed name `images/bg.png`, whatever the URL's format or extension:
+      WebP bytes (`https://www.gstatic.com/webp/gallery/1.webp`) declared as
+      `images/webp.png` rendered full-screen, and custom backgrounds come from
+      the media edge as extension-less WebP URLs
+      (`https://media.sneat.co/m/{mediaID}/stream-landscape|stream-portrait`);
+      presets are PNG at askstage.tv.
+    - Fallback: an extension-less PNG URL (`https://placehold.co/1080x1920/png`,
+      declared as `images/noext.png`) was accepted (update 200) but the frame
+      showed a plain colour, not the image; the stream kept running. So an
+      image Daily cannot fetch or decode shows no background and does not
+      break the stream. Whether the media-edge URL renders is confirmed only
+      for the WebP form above, not for that host; check the first real stream.
+
 ## Answered by the first real Daily run (2026-11-13)
 
 Source: the qualification run report

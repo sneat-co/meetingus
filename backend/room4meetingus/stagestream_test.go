@@ -35,6 +35,11 @@ type fakeStreamer struct {
 	onStop   func()
 	onStart  func() // runs inside StartStream
 	onUpdate func() // runs inside UpdateStream
+	// portrait instance: its own answers and stops
+	portraitErr      error // UpdateStream's answer for a portrait layout
+	portraitStartErr error
+	portraitStopErr  error
+	portraitStops    []string
 }
 
 func (f *fakeStreamer) enter() {
@@ -60,6 +65,10 @@ func (f *fakeStreamer) StartStream(_ context.Context, s p.StreamStart) error {
 	defer f.mu.Unlock()
 	f.inside--
 	f.starts = append(f.starts, s)
+	if s.Layout.Orientation.Portrait() {
+		f.commands = append(f.commands, "start-portrait")
+		return f.portraitStartErr
+	}
 	f.commands = append(f.commands, "start")
 	if f.startErr == nil {
 		if f.active == nil {
@@ -79,8 +88,20 @@ func (f *fakeStreamer) UpdateStream(_ context.Context, u p.StreamUpdate) error {
 	defer f.mu.Unlock()
 	f.inside--
 	f.updates = append(f.updates, u)
+	if u.Layout.Orientation.Portrait() {
+		f.commands = append(f.commands, "update-portrait")
+		return f.portraitErr
+	}
 	f.commands = append(f.commands, "update")
 	return f.err
+}
+
+func (f *fakeStreamer) StopOrientation(ctx context.Context, room string, o p.StreamOrientation) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.portraitStops = append(f.portraitStops, room+"/"+string(o))
+	f.commands = append(f.commands, "stop-"+string(o))
+	return f.portraitStopErr
 }
 
 func (f *fakeStreamer) StopStream(ctx context.Context, room string) error {
