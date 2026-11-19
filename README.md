@@ -8,11 +8,10 @@ The Angular library `@sneat/ext-meeting` lives here and only here: it came
 from `sneat-co/sneat-apps` (`libs/meeting`, deleted there) with its history,
 and this repository is its one npm publisher (from 0.3.0).
 
-The Go backend that runs in production is still
-`sneat-co/sneat-work` `backend/pkg/extensions/meetingus` (imported by
-sneat-go). `backend/` here is its history up to 2026-11-13, built and tested
-but consumed by nobody; whether and when it replaces the sneat-work copy is
-an open decision, and until then changes go to sneat-work.
+The Go backend lives here too, in `backend/` (module
+`github.com/sneat-co/meetingus/backend`): it came from `sneat-co/sneat-work`
+`backend/pkg/extensions/meetingus` with its history (deleted there), and
+sneat-go mounts `meetingusext` from here.
 
 ## Layout
 
@@ -25,8 +24,8 @@ libs/extensions/meetingus/
   <name>/               # room for sibling meeting-type extensions
 landings/               # Astro marketing site (not deployed)
 backend/                # Go module github.com/sneat-co/meetingus/backend
-  meetingusext/         # extension root package (snapshot, see above)
-  <pkg>4meetingus/      # core packages (snapshot, see above)
+  meetingusext/         # extension root package (Module, ModuleWithRoom)
+  <pkg>4meetingus/      # core packages
   <sibling>/            # room for sibling meeting-type extensions
 ```
 

@@ -5,10 +5,9 @@ the Angular library `@sneat/ext-meeting` under `libs/extensions/meetingus/`,
 the Go module `github.com/sneat-co/meetingus/backend` under `backend/`, and a
 dev app in `apps/meetingus-app`. The library moved here with its git history
 from sneat-apps (`libs/meeting`, deleted there); this repo is its only source
-and npm publisher. `backend/` holds the history of sneat-work's
-`backend/pkg/extensions/meetingus` and `backend/pkg/flowcontactus`, but the
-running backend is still built from sneat-work: make backend changes there
-until that cutover is decided (see README). Meeting-type extensions (scrums,
+and npm publisher. The Go backend moved the same way from sneat-work
+(`backend/pkg/extensions/meetingus`, `backend/pkg/flowcontactus`, deleted
+there); `backend/` is its only source. Meeting-type extensions (scrums,
 retrospectives) are planned to sit beside the core.
 
 The extension's contract, when it gets one, lives in `sneat-co/sneat-ext-contracts`
