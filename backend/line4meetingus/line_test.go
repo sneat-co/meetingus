@@ -33,7 +33,7 @@ func TestValid(t *testing.T) {
 		"\u200d👩", "👩\u200d", "a\u200c1", "1\u200cb", "\u200cab", "a\u200d🔥", "a\u00a0b", "!!!", "🎙\ufe0f",
 		strings.Repeat("a", 49), strings.Repeat("🇺🇦", 49), strings.Repeat("कि", 49),
 		"Z" + strings.Repeat("\u0300\u0301\u0302", 30) + "algo", // Zalgo: over 30 marks is not even NFC
-		"Zq" + strings.Repeat("\u0300", 25) + "x",             // Zalgo: NFC, but one 51-byte cluster
+		"Zq" + strings.Repeat("\u0300", 25) + "x",               // Zalgo: NFC, but one 51-byte cluster
 	} {
 		if Valid(s, 48) {
 			t.Errorf("%q accepted", s)
