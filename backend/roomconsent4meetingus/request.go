@@ -9,9 +9,9 @@ import (
 	"github.com/dal-go/record"
 	"github.com/sneat-co/sneat-go-core/facade"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consentstore4meetingus"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	"github.com/sneat-co/meetingus/backend/consentstore4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 const (

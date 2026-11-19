@@ -11,10 +11,10 @@ import (
 	"github.com/dal-go/record"
 	"github.com/sneat-co/sneat-go-core/facade"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/meetingtime4meetingus"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/meetingus/backend/meetingtime4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 // Gap codes of the feed (besides room4meetingus's document gaps).

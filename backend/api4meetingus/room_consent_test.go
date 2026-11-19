@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	consent "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/roomconsent4meetingus"
+	consent "github.com/sneat-co/meetingus/backend/consent4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
+	"github.com/sneat-co/meetingus/backend/roomconsent4meetingus"
 )
 
 type fakeConsent struct {

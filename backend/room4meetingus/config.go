@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"time"
 
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/meetingus/backend/facade4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 	"github.com/sneat-co/sneat-go-core/coretypes"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/facade4meetingus"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
 )
 
 // Defaults and bounds.
@@ -248,7 +248,7 @@ type FeedSettings struct {
 }
 
 // WithProviderFeed configures the provider-event endpoint (mounted by
-// meetingus.ModuleWithRoom only when set; validated when the feed is built).
+// meetingusext.ModuleWithRoom only when set; validated when the feed is built).
 func WithProviderFeed(f ProviderFeed) Option { return func(cf *config) { cf.feed = &f } }
 
 // ProviderFeed returns the provider-event settings, or false when the room

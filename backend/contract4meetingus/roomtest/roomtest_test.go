@@ -15,7 +15,7 @@ import (
 	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 // failingTx fails every read.
@@ -128,8 +128,8 @@ func offenders(t *testing.T, root string) []string {
 }
 
 func TestNoProductionImportsOfRoomtest(t *testing.T) {
-	// backend root: .../backend/pkg/extensions/meetingus/contract4meetingus/roomtest
-	root := filepath.Join("..", "..", "..", "..", "..")
+	// backend root: .../backend/contract4meetingus/roomtest
+	root := filepath.Join("..", "..")
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatal("backend root not found", err)
 	}
