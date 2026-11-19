@@ -383,8 +383,11 @@ func WithIntentRecovery(r IntentRecovery) Option { return func(cf *config) { cf.
 // WithStageInvalidation sets an optional, best-effort in-process hint after
 // SetStage commits a revision or Revoke commits a new revocation. The InTx
 // methods leave notification to the transaction owner. The observer runs
-// inline, may receive a canceled context, and must return promptly and
-// allow concurrent calls. Delivery is neither durable nor ordered.
+// inline, may receive a canceled context, and must allow concurrent calls;
+// it should return promptly, and may block for a bounded time (a
+// ViewerReceiveWorker with SyncOnHint syncs the room inline, at most its
+// SyncTimeout, plus another SyncTimeout when it ejects). Delivery is neither
+// durable nor ordered.
 func WithStageInvalidation(fn func(context.Context, c.Subject)) Option {
 	return func(cf *config) { cf.invalidate = fn }
 }
