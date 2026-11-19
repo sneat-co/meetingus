@@ -3,7 +3,7 @@ package room4meetingus
 import (
 	"time"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 // The decisions of an entry's first transaction (tx1) that do not depend on

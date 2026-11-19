@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	agenda "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/agenda4meetingus"
+	agenda "github.com/sneat-co/meetingus/backend/agenda4meetingus"
 )
 
 func wireAt(d time.Duration) string { return tStart.Add(d).Format("2006-01-02T15:04:05.000Z") }

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
+	c "github.com/sneat-co/meetingus/backend/consent4meetingus"
 )
 
 func isConsent(r c.Reason) bool { return r == c.ReasonConsentedSeries || r == c.ReasonConsentedCall }
