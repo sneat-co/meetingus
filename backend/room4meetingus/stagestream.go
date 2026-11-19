@@ -32,7 +32,6 @@ import (
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
-	"github.com/dal-go/record"
 	"github.com/strongo/logus"
 
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
@@ -170,54 +169,13 @@ func (s *Service) OnAirLayout(ctx context.Context, sub c.Subject, overlay string
 	}
 	var room *RoomRecord
 	var gate *GateRecord
+	var view stageView
 	var out OnAir
-	excluded := map[string]bool{}
-	binding := s.cf.products[loc.Product]
-	showRoom := binding.Room == RoomShow
 	read := func() error {
-		return s.ro(ctx, func(ctx context.Context, tx dal.ReadTransaction) error {
-			room, gate = &RoomRecord{}, &GateRecord{}
-			clear(excluded)
-			rec := record.NewRecordWithData(RoomKey(loc), room)
-			if err := tx.GetMulti(ctx, []record.Record{rec}); err != nil {
-				return err
-			}
-			if !rec.Exists() {
-				return c.ErrNoRoom
-			}
-			recs := []record.Record{record.NewRecordWithData(EpochKey(loc, room.CurrentEpoch), gate)}
-			var revocations []record.Record
-			var attendees []attendeeRead
-			if room.Stage != nil && len(room.Stage.OnAir) <= c.MaxOnAir {
-				for _, uid := range room.Stage.OnAir {
-					rev := record.NewRecordWithData(RevocationKey(loc, uid), &RevocationRecord{})
-					revocations = append(revocations, rev)
-					recs = append(recs, rev)
-					a := newAttendeeRead(loc, uid)
-					attendees = append(attendees, a)
-					recs = append(recs, a.rec)
-				}
-			}
-			if err := tx.GetMulti(ctx, recs); err != nil {
-				return err
-			}
-			if !recs[0].Exists() {
-				return c.ErrNoRoom
-			}
-			for i, r := range revocations {
-				if r.Exists() {
-					excluded[room.Stage.OnAir[i]] = true
-				}
-			}
-			for i, a := range attendees {
-				att := a.stored()
-				uid := room.Stage.OnAir[i]
-				isCaller := room.Stage.Turn != nil && room.Stage.Turn.UserID == uid
-				if !broadcastEligible(att, showRoom || binding.RequireBroadcastConsent || isCaller) {
-					excluded[room.Stage.OnAir[i]] = true
-				}
-			}
-			return nil
+		return s.ro(ctx, func(ctx context.Context, tx dal.ReadTransaction) (err error) {
+			view, err = s.readStageEntitlement(ctx, tx, loc)
+			room, gate = view.room, view.gate
+			return err
 		})
 	}
 	validate := func() error {
@@ -259,17 +217,8 @@ func (s *Service) OnAirLayout(ctx context.Context, sub c.Subject, overlay string
 			return out, ErrRoomClosing
 		}
 	}
-	if turn := room.Stage.Turn; turn != nil && !s.now().Before(turn.EndsAt) {
-		excluded[turn.UserID] = true
-	}
 	var entitled []string
-	for _, uid := range room.Stage.OnAir {
-		if excluded[uid] || gate.ejectionOf(uid) >= 0 || gate.offAir(uid) {
-			out.Removed = append(out.Removed, uid)
-			continue
-		}
-		entitled = append(entitled, uid)
-	}
+	entitled, out.Removed = view.split(s.now())
 	if err != nil {
 		return out, err
 	}

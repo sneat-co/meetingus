@@ -401,6 +401,46 @@ until the exit trap stops it.
       `videoSettings.margin.bottom_gu: 0` (no band) let the tiles reach the
       bottom edge.
 
+47. Viewer receive lists (PROVISIONAL; founder ruling 2026-11-19: a
+    view-only viewer receives ONLY the people on stage). A viewer token
+    (`meeting_token_viewer.json`) sends `permissions.canReceive` as
+    `{"base": false, "byUserId": {<user id>: bool, ...}}`: nobody by
+    default, exactly the listed user ids, an explicit `false` for every
+    other sender the room knows (at most 30 entries). `UpdateReceive`
+    (`update_permissions.json`) changes live viewers with
+    `POST /rooms/:name/update-permissions` and
+    `{"data": {<session id>: {"hasPresence": true, "canSend": false,
+    "canAdmin": false, "canReceive": {"base": false, "byUserId": {...}}}}}`,
+    expecting `{"status":"sent"}` (anything else is `KindUnknownOutcome`;
+    a full-state set, so it is retried like a read). Docs:
+    rooms/session/update-permissions and daily-js
+    daily-participant-permissions (the cascade base -> byUserId ->
+    byParticipantId). Questions, asked by `receive-probe.sh`:
+    (a) is the `data` key the SESSION id (the probe also sends it keyed by
+    the user id, as a negative control)? (b) does an update REPLACE a
+    session's `canReceive` or MERGE into it (the room sends every sender
+    with an explicit value, so either works; the fake models both with
+    `WithPermissionUpdates`, default merge)? (c) is `byUserId` honoured in a
+    meeting token at join? (d) does the SERVER enforce it (no RTP for an
+    unlisted sender in the viewer's `chrome://webrtc-internals`), not only
+    the UI? (e) what does an update naming a session that is not live (a
+    departed viewer presence still lists) answer? The fake ignores such
+    keys; if Daily answers 400 for the whole update, the room must drop
+    departed viewers first or every update fails while presence lags.
+    **GATE: AskStage viewers stay off until (a), (c) and (d) are answered
+    "yes" and (e) is known, with the EVIDENCE lines recorded here.**
+
+    Run it (once, by hand, an operator at the terminal, three browser
+    windows): `DAILY_API_KEY=<test key> DAILY_DOMAIN=<account>.daily.co
+    bash backend/daily4meetingus/testdata/receive-probe.sh`. It refuses
+    xtrace, a multi-line key, a domain not matching
+    `^[a-z0-9][a-z0-9-]*\.daily\.co$`, and no terminal; it creates its own
+    `grouptest-recv-*` room (15 min expiry, deleted on exit), mints sender
+    A, sender B and viewer V (receiving A only), writes the three join links
+    to a private temporary file (deleted on exit), reads presence for the
+    session ids, then asks for a y/n after the mint and after each update.
+    Cost: three connections for a few minutes.
+
 ## Answered by the first real Daily run (2026-11-13)
 
 Source: the qualification run report

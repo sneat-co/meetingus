@@ -581,10 +581,18 @@ func TestEjectBanAndExpiryUpdate(t *testing.T) {
 	}
 }
 
-// A view-only token withholds send and starts with camera and microphone
-// off; a sending token starts with both on. Any other mix is refused.
+// A view-only token withholds send, starts with camera and microphone off
+// and receives only a byUserId list; a sending token starts with both on and
+// receives everyone. Any other mix is refused.
 func TestViewOnlyTokenRules(t *testing.T) {
-	const view = `{"hasPresence":true,"canSend":false,"canReceive":{"base":true},"canAdmin":false}`
+	const view = `{"hasPresence":true,"canSend":false,"canReceive":{"base":false,"byUserId":{"a-1":true}},"canAdmin":false}`
+	off := `,"start_audio_off":true,"start_video_off":true`
+	viewWith := func(recv string) string {
+		return `{"hasPresence":true,"canSend":false,"canReceive":` + recv + `,"canAdmin":false}`
+	}
+	sendWith := func(recv string) string {
+		return `{"hasPresence":true,"canSend":true,"canReceive":` + recv + `,"canAdmin":false}`
+	}
 	for _, tc := range []struct {
 		extra, perms string
 		status       int
@@ -598,6 +606,16 @@ func TestViewOnlyTokenRules(t *testing.T) {
 		{`,"start_audio_off":true`, okPerms, 400}, // a sender muted at join
 		{`,"start_video_off":true`, okPerms, 400}, // a sender with the camera off at join
 		{`,"start_audio_off":true,"start_video_off":true`, okPerms, 400},
+		{off, viewWith(`{"base":false,"byUserId":{}}`), 200},                      // a viewer receiving nobody
+		{off, viewWith(`{"base":true}`), 400},                                     // a viewer receiving everyone
+		{off, viewWith(`{"base":true,"byUserId":{"a-1":false}}`), 400},            // everyone but some
+		{off, viewWith(`{"base":false}`), 400},                                    // no list
+		{off, viewWith(`{"byUserId":{"a-1":true}}`), 400},                         // no base
+		{off, viewWith(`{"base":false,"byUserId":{},"byParticipantId":{}}`), 400}, // not what the room sends
+		{off, viewWith(`{"base":false,"byUserId":{},"extra":1}`), 400},            // unknown field
+		{off, viewWith(`{"base":false,"byUserId":{"a-1":"yes"}}`), 400},           // not a boolean
+		{``, sendWith(`{"base":true,"byUserId":{"a-1":false}}`), 400},             // a sender with a list
+		{``, sendWith(`{"base":false}`), 400},                                     // a deaf sender
 	} {
 		f, _ := newFake()
 		if st, b, _ := call(t, f, "POST", "/v1/meeting-tokens", tokenBody(roomName, "alias-1", tc.extra, tc.perms)); st != tc.status {

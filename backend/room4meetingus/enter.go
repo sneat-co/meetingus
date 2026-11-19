@@ -130,6 +130,9 @@ type step struct {
 	// another participant still in the room (alias is the requester's).
 	checkPeers bool
 	alias      string
+	// receive: a view-only admission's receive list, read by tx2 in its
+	// own transaction (nil for every other kind).
+	receive p.ReceiveFrom
 }
 
 // valid checks every client-supplied field before anything is stored.
@@ -362,6 +365,10 @@ func (e *entry) run(ctx context.Context) EnterResult {
 	// R3-m3: a non-member causes no plan read) and pinned in tx2.
 	e.readAgendaPlan(ctx)
 	s2, err := e.tx2(ctx, s1.epoch)
+	if errors.Is(err, errReceiveRead) {
+		// fail closed: a viewer token without a receive list is never minted
+		return e.abandon(ctx, s1.epoch, c.ReasonProviderUnavailable, false)
+	}
 	if err != nil {
 		return e.abandon(ctx, s1.epoch, serviceReason(err), false)
 	}
@@ -371,7 +378,7 @@ func (e *entry) run(ctx context.Context) EnterResult {
 	}
 	alias, _ := p.ParseAlias(s2.adm.Alias) // a malformed stored alias is refused by the transport as invalid
 	cred, err := e.s.cf.transport.IssueEntryToken(ctx, p.TokenRequest{Room: s2.gate.RoomName, Alias: alias, Slot: s2.adm.Slot,
-		NotBefore: wholeSecond(e.s.now()), Expires: s2.adm.PlannedExpiry, ViewOnly: s2.adm.Kind.ViewOnly()})
+		NotBefore: wholeSecond(e.s.now()), Expires: s2.adm.PlannedExpiry, ViewOnly: s2.adm.Kind.ViewOnly(), ReceiveFrom: s2.receive})
 	if err != nil {
 		// Only a definite refusal proves no token exists; otherwise the
 		// credential stays in the ledger until a readback retires it.
@@ -886,6 +893,11 @@ func (e *entry) tx2(ctx context.Context, epoch int) (st step, err error) {
 		if _, known := gate.participant(e.req.UserID); r == "" && gate.entries()+1+btoi(!known)-btoi(gate.hasOpen(adm.ID)) > MaxGateEntries {
 			r = c.ReasonRoomBusy
 		}
+		if r == "" && adm.Kind.ViewOnly() {
+			if st.receive, err = e.receiveList(ctx, tx, epoch, now); err != nil {
+				return err
+			}
+		}
 		e.pinAgenda(gate) // the requester was admitted by tx1 (R3-m3); the gate is written either way
 		if r != "" {
 			settle(adm, gate, r, false, now)
@@ -930,6 +942,27 @@ func (e *entry) tx2(ctx context.Context, epoch int) (st step, err error) {
 		return tx.SetMulti(ctx, recs)
 	})
 	return st, err
+}
+
+// receiveList is a viewer token's receive list, read in tx2 before any
+// write: the people entitled on air now (see SyncViewerReceive; a token
+// minted before a later stage change is corrected by ViewerReceiveWorker's
+// settle ticks). Any failure is errReceiveRead (the entry fails closed).
+func (e *entry) receiveList(ctx context.Context, tx dal.ReadwriteTransaction, epoch int, now time.Time) (p.ReceiveFrom, error) {
+	v, err := e.s.readStageEntitlement(ctx, tx, e.loc)
+	if err == nil && v.room.CurrentEpoch != epoch {
+		err = errStorage
+	}
+	var from p.ReceiveFrom
+	if err == nil {
+		entitled, _ := v.split(now)
+		from, err = receiveFrom(v, entitled, nil)
+	}
+	if err != nil {
+		logus.Warningf(ctx, "meetingus room: viewer receive list not read; entry abandoned: session=%s attempt=%s", e.loc.MeetingID, e.id)
+		return nil, errors.Join(errReceiveRead, err)
+	}
+	return from, nil
 }
 
 func btoi(b bool) int {

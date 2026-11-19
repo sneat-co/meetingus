@@ -21,7 +21,11 @@
           "hasPresence": true,
           "canSend": false,
           "canReceive": {
-            "base": true
+            "base": false,
+            "byUserId": {
+              "bcdefghijklmnopqrstuvwxyz0123456-1": true,
+              "cdefghijklmnopqrstuvwxyz01234567-1": false
+            }
           },
           "canAdmin": false
         }

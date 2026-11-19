@@ -21,12 +21,23 @@ const participantTokenBody = `{"properties":{"room_name":"` + room + `","user_id
 	`"start_cloud_recording":false,"auto_start_transcription":false,` +
 	`"permissions":{"hasPresence":true,"canSend":true,"canReceive":{"base":true},"canAdmin":false}}}`
 
-// viewerTokenBody is the view-only token body: present and receiving, never
-// sending, camera and microphone off.
+// viewerTokenBody is the view-only token body: present, receiving only the
+// listed user ids, never sending, camera and microphone off.
 const viewerTokenBody = `{"properties":{"room_name":"` + room + `","user_id":"` + aliasA + `-1",` +
 	`"nbf":1800000000,"exp":1800000060,"is_owner":false,"enable_recording":false,"enable_recording_ui":false,` +
 	`"start_cloud_recording":false,"auto_start_transcription":false,"start_audio_off":true,"start_video_off":true,` +
-	`"permissions":{"hasPresence":true,"canSend":false,"canReceive":{"base":true},"canAdmin":false}}}`
+	`"permissions":{"hasPresence":true,"canSend":false,"canReceive":{"base":false,"byUserId":{"` + aliasB + `-1":true}},"canAdmin":false}}}`
+
+// onStage is the receive list of the viewer token tests: aliasB's slot 1.
+var onStage = p.ReceiveFrom{aliasB + "-1": true}
+
+// viewerFrom is the receive list a request of the given polarity carries.
+func viewerFrom(viewOnly bool) p.ReceiveFrom {
+	if viewOnly {
+		return onStage
+	}
+	return nil
+}
 
 func TestEntryTokenBody(t *testing.T) {
 	for _, tc := range []struct {
@@ -43,7 +54,8 @@ func TestEntryTokenBody(t *testing.T) {
 				sent, _ = io.ReadAll(r.Body)
 				return resp(200, `{"token":"`+dailyfake.FakeToken(room, aliasA+"-1", t0.Unix(), t0.Unix()+60, 1)+`"}`), nil
 			})))
-			req := p.TokenRequest{Room: room, Alias: al(t, aliasA), Slot: 1, NotBefore: t0, Expires: t0.Add(time.Minute), ViewOnly: tc.viewOnly}
+			req := p.TokenRequest{Room: room, Alias: al(t, aliasA), Slot: 1, NotBefore: t0, Expires: t0.Add(time.Minute), ViewOnly: tc.viewOnly,
+				ReceiveFrom: viewerFrom(tc.viewOnly)}
 			if _, err := c.IssueEntryToken(context.Background(), req); err != nil {
 				t.Fatal(err)
 			}
@@ -55,8 +67,11 @@ func TestEntryTokenBody(t *testing.T) {
 					AudioOff    *bool `json:"start_audio_off"`
 					VideoOff    *bool `json:"start_video_off"`
 					Permissions struct {
-						Send    bool            `json:"canSend"`
-						Receive map[string]bool `json:"canReceive"`
+						Send    bool `json:"canSend"`
+						Receive struct {
+							Base     bool            `json:"base"`
+							ByUserID map[string]bool `json:"byUserId"`
+						} `json:"canReceive"`
 					} `json:"permissions"`
 				} `json:"properties"`
 			}
@@ -64,7 +79,8 @@ func TestEntryTokenBody(t *testing.T) {
 				t.Fatal(err)
 			}
 			pr := body.Properties
-			if pr.Permissions.Send == tc.viewOnly || !pr.Permissions.Receive["base"] {
+			if rc := pr.Permissions.Receive; pr.Permissions.Send == tc.viewOnly || rc.Base == tc.viewOnly ||
+				tc.viewOnly != (len(rc.ByUserID) == 1 && rc.ByUserID[aliasB+"-1"]) {
 				t.Fatalf("permissions %+v", pr.Permissions)
 			}
 			if tc.viewOnly != (pr.AudioOff != nil && *pr.AudioOff && pr.VideoOff != nil && *pr.VideoOff) {
@@ -109,7 +125,8 @@ func TestFakeViewOnlyTokenRules(t *testing.T) {
 			})
 			c := mk(t, Config{Mode: p.ModeTest, BaseURL: baseURL, RoomHost: "fake.daily.test", APIKey: p.NewSecret(f.APIKey()),
 				HTTPClient: &http.Client{Transport: h}, Now: func() time.Time { return t0 }, Retries: -1})
-			_, err := c.IssueEntryToken(context.Background(), p.TokenRequest{Room: room, Alias: al(t, aliasA), Slot: 1, ViewOnly: tc.viewers})
+			_, err := c.IssueEntryToken(context.Background(), p.TokenRequest{Room: room, Alias: al(t, aliasA), Slot: 1, ViewOnly: tc.viewers,
+				ReceiveFrom: viewerFrom(tc.viewers)})
 			if tc.ok && err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +141,8 @@ func TestFakeViewOnlyTokenRules(t *testing.T) {
 func TestContractViewerToken(t *testing.T) {
 	fx := loadFixture(t, "meeting_token_viewer")
 	c := mk(t, cfg(serving(t, fx)))
-	cred, err := c.IssueEntryToken(context.Background(), p.TokenRequest{Room: room, Alias: al(t, aliasA), Slot: 1, NotBefore: t0, Expires: t0.Add(time.Minute), ViewOnly: true})
+	cred, err := c.IssueEntryToken(context.Background(), p.TokenRequest{Room: room, Alias: al(t, aliasA), Slot: 1, NotBefore: t0,
+		Expires: t0.Add(time.Minute), ViewOnly: true, ReceiveFrom: p.ReceiveFrom{aliasB + "-1": true, "cdefghijklmnopqrstuvwxyz01234567-1": false}})
 	if err != nil || cred.Reveal() == "" || !cred.ExpiresAt().Equal(t0.Add(time.Minute)) {
 		t.Fatal(cred, err)
 	}
