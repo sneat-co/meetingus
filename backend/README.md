@@ -4,8 +4,8 @@ Go module `github.com/sneat-co/meetingus/backend`, rooted in `backend/`.
 Moved in with its history from sneat-work `backend/pkg/extensions/meetingus`
 (plus `backend/pkg/flowcontactus`, now `contactus4meetingus`); both are
 deleted there. This is the only source: sneat-go mounts
-`meetingusext.Module()` / `meetingusext.ModuleWithRoom(...)` from here, and
-sneat-work's retrospectus imports `facade4meetingus` and `dbo4meetingus`.
+`meetingusext.Module()` / `meetingusext.ModuleWithRoom(...)` from here, with
+the meeting types below.
 
 The imported history starts at sneat-work `7defa72` ("feat(flow): extract
 backend module (#7)", 2026-07-21). Older history of this code is in
@@ -33,11 +33,19 @@ sneat-go, where it lived before; `git blame` stops at that commit.
 | `roomconsent4meetingus` | The room's recording-consent service |
 | `internal/dailyfake` | In-process fake of the Daily REST endpoints (tests only) |
 
-Meeting-type extensions built on meetings (scrums, retrospectives) sit
-beside the core in this module as `backend/<extension>/`, with the same
-convention as the core: subpackages `<pkg>4<extension>` and the root package
-`<extension>ext` (for example `backend/scrumus/scrumusext`,
-`scrumusext.Extension()`).
+Meeting-type extensions built on meetings sit beside the core in this
+module as `backend/<extension>/`, with the same convention as the core:
+subpackages `<pkg>4<extension>` and the root package `<extension>ext`.
+Two are here, moved with their history from sneat-work
+(`backend/pkg/extensions/<extension>`, 2026-11-19; older history is in
+sneat-go):
+
+- `backend/scrumus/`: daily scrums (`scrumusext.Extension()`);
+- `backend/retrospectus/`: retrospectives (`retrospectusext.Extension()`).
+
+They build on `facade4meetingus` and `dbo4meetingus`. Living in the same
+module keeps that an internal dependency, not one extension importing
+another's implementation across repositories.
 
 Unlike the extension standard
 ([`extension-backend-architecture.md`](https://github.com/sneat-co/sneat-specs/blob/main/standards/extension-backend-architecture.md),
