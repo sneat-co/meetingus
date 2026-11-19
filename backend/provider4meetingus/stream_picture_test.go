@@ -40,7 +40,7 @@ func TestStreamBackgroundValidate(t *testing.T) {
 		}
 	}
 	for _, u := range []string{
-		"", "http://h.test/x.png", "ftp://h.test/x.png", "https:///x.png", "https://u:p@h.test/x.png",
+		"http://h.test/x.png", "ftp://h.test/x.png", " ", "https:///x.png", "https://u:p@h.test/x.png",
 		"https://h.test/x.png#frag", "https://h.test/a b.png", "https://h.test:0/x.png", "https://h.test:99999/x.png",
 		"//h.test/x.png", "https://h.test/\x7f", "https://h.test/%zz", long + "a",
 	} {
@@ -139,5 +139,19 @@ func TestStreamBackgroundColor(t *testing.T) {
 		if err := b.Validate(); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatalf("%q accepted", c)
 		}
+	}
+}
+
+func TestStreamBackgroundColorOnly(t *testing.T) {
+	for _, b := range []StreamBackground{{}, {Color: "#F6E3D3"}} {
+		if err := b.Validate(); err != nil {
+			t.Fatalf("%+v: %v", b, err)
+		}
+		if err := (StreamLayout{OnAir: []string{"a"}, Background: &b}).Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := (StreamBackground{Color: "nope"}).Validate(); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatal(err)
 	}
 }

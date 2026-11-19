@@ -83,7 +83,9 @@ func (o StreamOrientation) Valid() bool {
 	return o == "" || o == StreamLandscape || o == StreamPortrait
 }
 
-// StreamBackground is a full-picture image behind the participants' video.
+// StreamBackground is a full-picture image behind the participants' video,
+// or (URL empty) only a canvas colour. A nil StreamLayout.Background sends
+// neither: the provider's default canvas (Daily: black).
 // The provider fetches URL itself when the stream starts, so it must be a
 // public https image (PNG, JPEG or WebP; it need not have a file extension)
 // that is already served: send only URLs known to answer 200.
@@ -115,11 +117,18 @@ func (b StreamBackground) FallbackColor() string {
 
 // Validate checks an absolute https URL with a host, no user info and no
 // fragment, of visible ASCII and at most MaxStreamBackgroundURLLen bytes,
-// and an empty or "#RRGGBB" colour.
+// and an empty or "#RRGGBB" colour. An empty URL is a colour-only
+// background: no image, just the colour (the host's fallback after its own
+// check of the image URL fails).
 func (b StreamBackground) Validate() error {
 	bad := NewError(KindInvalidRequest, "validate_stream_background", 0)
-	if !printableASCII(b.URL, MaxStreamBackgroundURLLen) || strings.Contains(b.URL, "#") ||
-		(b.Color != "" && !streamColorPattern.MatchString(b.Color)) {
+	if b.Color != "" && !streamColorPattern.MatchString(b.Color) {
+		return bad
+	}
+	if b.URL == "" {
+		return nil // colour only
+	}
+	if !printableASCII(b.URL, MaxStreamBackgroundURLLen) || strings.Contains(b.URL, "#") {
 		return bad
 	}
 	u, err := url.Parse(b.URL)

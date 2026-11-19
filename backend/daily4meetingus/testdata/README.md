@@ -381,7 +381,10 @@ until the exit trap stops it.
       `images/bg.png`), the portrait background was a flat #93AB8A grey-green,
       NOT the fallback colour, and the stream kept running. So the colour is
       the fallback only when no image is sent; a broken image is not replaced
-      by it. The preset URLs at
+      by it. The driver therefore takes a colour-only background
+      (`StreamBackground{Color}` with no URL): `backgroundColor` and no image,
+      which the host sends when its own check of the image URL fails. A nil
+      background sends no colour (Daily's default, black). The preset URLs at
       `https://askstage.tv/assets/stream-backgrounds/*.png` answered 404 on
       2026-11-19: they must be live before a host sends them.
     - Mark placement, landscape, 3 gu band, `text.align_vertical: bottom`,

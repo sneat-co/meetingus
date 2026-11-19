@@ -317,3 +317,28 @@ func (s *instanceServer) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	return resp(200, `{"status":"sent"}`), nil
 }
+
+// A colour-only background: backgroundColor on start, no image params, no
+// session assets; nil sends no colour.
+func TestColorOnlyBackground(t *testing.T) {
+	s := &streamServer{}
+	c := streamClient(t, s, nil)
+	r := startReq()
+	r.Layout.Background = &p.StreamBackground{}
+	if err := c.StartStream(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	params, assets, raw := paramsOf(t, s.reqs[0].body)
+	if raw["backgroundColor"] != p.DefaultStreamBackgroundColor || assets != nil || params["showImageOverlay"] != false {
+		t.Fatal(s.reqs[0].body)
+	}
+	if _, ok := params["image.assetName"]; ok || strings.Contains(s.reqs[0].body, "session_assets") {
+		t.Fatal(s.reqs[0].body)
+	}
+	if err := c.UpdateStream(context.Background(), p.StreamUpdate{Room: room, Layout: r.Layout}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s.reqs[1].body, "backgroundColor") || strings.Contains(s.reqs[1].body, "image.assetName") {
+		t.Fatal(s.reqs[1].body)
+	}
+}

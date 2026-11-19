@@ -147,6 +147,10 @@ const (
 	markOffsetPortraitGu  = 1.0
 )
 
+// hasImage: the layout has a background image (a colour-only background
+// has none).
+func hasImage(l p.StreamLayout) bool { return l.Background != nil && l.Background.URL != "" }
+
 // layoutOf renders the port layout for its orientation:
 //
 //	on air   landscape                 portrait
@@ -168,7 +172,7 @@ func layoutOf(l p.StreamLayout) streamLayout {
 	params := map[string]any{
 		"videoSettings.preferredParticipantIds": strings.Join(ids, ","),
 		"videoSettings.grid.highlightDominant":  false,
-		"showImageOverlay":                      l.Background != nil,
+		"showImageOverlay":                      hasImage(l),
 	}
 	switch n := len(ids); {
 	case n <= 1:
@@ -212,7 +216,7 @@ func layoutOf(l p.StreamLayout) streamLayout {
 	default:
 		params["showTextOverlay"] = false
 	}
-	if l.Background != nil {
+	if hasImage(l) {
 		params["image.assetName"] = backgroundAsset
 		params["image.zPosition"] = "background"
 		params["image.fullScreen"] = true
@@ -315,7 +319,9 @@ func orientationOf(o p.StreamOrientation) string {
 // shows wherever no video or image covers the picture. Measured
 // (testdata/README.md item 46): with no image the canvas is the colour; an
 // image Daily cannot load (a 404) did NOT show the colour but a flat
-// grey-green, and the stream kept running. After
+// grey-green, and the stream kept running. A colour-only background (URL
+// empty) sends the colour and no image params or assets: the host's
+// fallback after its own check of the image URL fails. After
 // KindUnknownOutcome, stop before retrying (see
 // provider4meetingus.LiveStreamer).
 func (c *Client) StartStream(ctx context.Context, req p.StreamStart) (err error) {
@@ -339,7 +345,7 @@ func (c *Client) StartStream(ctx context.Context, req p.StreamStart) (err error)
 	}
 	layout := layoutOf(req.Layout)
 	layout.CompositionID = streamComposition
-	if req.Layout.Background != nil {
+	if hasImage(req.Layout) {
 		layout.SessionAssets = map[string]string{backgroundAssetPath: req.Layout.Background.URL}
 	}
 	var color string
