@@ -385,8 +385,8 @@ func WithIntentRecovery(r IntentRecovery) Option { return func(cf *config) { cf.
 // methods leave notification to the transaction owner. The observer runs
 // inline, may receive a canceled context, and must allow concurrent calls;
 // it should return promptly, and may block for a bounded time (a
-// ViewerReceiveWorker with SyncOnHint syncs the room inline, at most its
-// SyncTimeout, plus another SyncTimeout when it ejects). Delivery is neither
+// ViewerReceiveWorker with SyncOnHint syncs the room inline: up to 3 syncs,
+// each at most its SyncTimeout plus another SyncTimeout when it ejects). Delivery is neither
 // durable nor ordered.
 func WithStageInvalidation(fn func(context.Context, c.Subject)) Option {
 	return func(cf *config) { cf.invalidate = fn }

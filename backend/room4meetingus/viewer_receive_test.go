@@ -1226,29 +1226,63 @@ func TestViewerReceiveRunDueBeyondConcurrency(t *testing.T) {
 	}
 }
 
-// Review round 4 (meetingus#43): RunDue waits for a failing room's sync that
-// another goroutine (Start) holds, instead of returning and leaving the
-// eject to a goroutine that may get no CPU after the Tick.
-func TestViewerReceiveRunDueWaitsForSyncInFlight(t *testing.T) {
+// Review rounds 4 and 5 (meetingus#43): RunDue waits for a watched room
+// whose sync another goroutine holds, or that found no free slot; a failing
+// room is looked at when due; a settled room, a dropped one and a failing
+// one with nobody to eject are no longer waited for.
+func TestViewerReceiveRunDueWatchNext(t *testing.T) {
 	e := newViewerEnv(t)
 	w := newWorker(t, e, ViewerReceiveLimits{})
 	at := e.clk.Now()
-	w.rooms[stageSubject] = &receiveRoom{due: at.Add(time.Hour), failingSince: at, running: true}
-	if next := w.nextNarrowing(); !next.Equal(at.Add(w.l.MinBackoff / 4)) {
-		t.Fatal(next)
+	poll := at.Add(w.l.MinBackoff / 4)
+	sub2 := c.Subject{Product: product, SpaceID: space, MeetingID: "sess2"}
+	gone := c.Subject{Product: product, SpaceID: space, MeetingID: "gone"}
+	watch := map[c.Subject]bool{stageSubject: true, sub2: true, gone: true}
+	w.rooms[stageSubject] = &receiveRoom{due: at.Add(time.Hour), failingSince: at, running: true, viewers: []string{"v"}}
+	w.rooms[sub2] = &receiveRoom{due: at} // due, no slot
+	if next := w.watchNext(watch, at); !next.Equal(poll) || watch[gone] {
+		t.Fatal(next, watch)
 	}
 	w.rooms[stageSubject].running = false
-	if next := w.nextNarrowing(); !next.Equal(at.Add(time.Hour)) {
-		t.Fatal(next)
+	w.rooms[sub2].due = at.Add(time.Minute) // synced, healthy
+	if next := w.watchNext(watch, at); !next.Equal(at.Add(time.Hour)) || watch[sub2] {
+		t.Fatal(next, watch)
 	}
-	// a sync in flight that has not failed yet is waited for too
-	w.rooms[stageSubject] = &receiveRoom{due: at, running: true}
-	if next := w.nextNarrowing(); !next.Equal(at.Add(w.l.MinBackoff / 4)) {
-		t.Fatal(next)
+	w.rooms[stageSubject].viewers = nil // failing, nobody to eject
+	if next := w.watchNext(watch, at); !next.IsZero() || len(watch) != 0 {
+		t.Fatal(next, watch)
 	}
-	w.rooms[stageSubject].running = false
-	if next := w.nextNarrowing(); !next.IsZero() {
-		t.Fatal(next)
+}
+
+// Round 5 MAJOR: Start holds every slot when the Tick's RunDue begins; RunDue
+// waits for a slot and still ejects the failing narrowing before returning.
+func TestViewerReceiveRunDueWaitsForSlots(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(hostID, c.KindHost, 1)
+	e.admitAs(viewerID, c.KindViewer, 2)
+	e.yes(hostID)
+	st := e.setStage(stageChange(0, hostID))
+	w := newWorker(t, e, ViewerReceiveLimits{Concurrency: 1})
+	w.Hint(e.ctx, stageSubject)
+	w.RunDue(e.ctx) // confirms the host
+	e.setStage(stageChange(st.Rev))
+	e.tr.receiveErr.Store(p.NewError(p.KindUnknownOutcome, "update_receive", 0))
+	w.Hint(e.ctx, stageSubject)
+	w.slots <- struct{}{} // every slot held elsewhere
+	sleeps := 0
+	w.sleep = func(_ context.Context, d time.Duration) {
+		if d <= 0 {
+			t.Fatal("a zero wait would spin")
+		}
+		sleeps++
+		if sleeps == 3 {
+			<-w.slots // the other sync ends
+		}
+		e.clk.Add(d)
+	}
+	w.RunDue(e.ctx)
+	if e.tr.ejects.Load() != 1 || sleeps < 3 {
+		t.Fatal("not ejected within the Tick", e.tr.ejects.Load(), sleeps)
 	}
 }
 
