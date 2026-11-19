@@ -25,8 +25,8 @@
 // process dies. A running cost estimate hard-stops the run at the cap.
 //
 // Run (from a sneat-apps checkout with node_modules installed):
-//   node libs/meeting/e2e/live-stream/askstage-stream-test.mjs            # auto
-//   node libs/meeting/e2e/live-stream/askstage-stream-test.mjs --dry-run  # force dry
+//   node libs/extensions/meetingus/meeting/e2e/live-stream/askstage-stream-test.mjs            # auto
+//   node libs/extensions/meetingus/meeting/e2e/live-stream/askstage-stream-test.mjs --dry-run  # force dry
 // Options (env): ASKSTAGE_DURATION_S (default 180, max 600),
 //   ASKSTAGE_CAP_USD (default and maximum 15), ASKSTAGE_OUT_DIR
 //   (default ~/Desktop/askstage-stream-test), PLAYWRIGHT_DIR and
