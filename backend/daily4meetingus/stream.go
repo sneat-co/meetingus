@@ -147,6 +147,23 @@ const (
 	markOffsetPortraitGu  = 1.0
 )
 
+// Participant labels and the lower-third banner (daily-vcs baseline params;
+// testdata/README.md item 47). Labels: font size in percent of the default
+// per orientation (narrow portrait chiclets ellipsize long names). Banner:
+// bottom-left, no icon (Daily otherwise draws a default emoji), lifted
+// banner.margin_y_gu above the bottom edge: 0.5 gu above the footer band
+// when there is one (measured: 3.5 gu landscape and 4.5 gu portrait sat
+// just above the 3 and 4 gu bands), else Daily's default 1 gu.
+const (
+	labelFontLandscapePct = 100
+	labelFontPortraitPct  = 90
+	bannerMarginXGu       = 1.0
+	bannerMarginYGu       = 1.0
+	bannerAboveBandGu     = 0.5
+	bannerTitleFontGu     = 2.0
+	bannerSubtitleFontGu  = 1.4
+)
+
 // hasImage: the layout has a background image (a colour-only background
 // has none).
 func hasImage(l p.StreamLayout) bool { return l.Background != nil && l.Background.URL != "" }
@@ -215,6 +232,28 @@ func layoutOf(l p.StreamLayout) streamLayout {
 		params["text.align_vertical"] = "bottom"
 	default:
 		params["showTextOverlay"] = false
+	}
+	// Labels and banner are sent in full, off included.
+	params["videoSettings.showParticipantLabels"] = l.Labels == p.StreamLabelsName
+	if l.Labels == p.StreamLabelsName {
+		params["videoSettings.labels.fontSize_pct"] = labelFontLandscapePct
+		if portrait {
+			params["videoSettings.labels.fontSize_pct"] = labelFontPortraitPct
+		}
+	}
+	params["showBannerOverlay"] = l.Banner != nil
+	if b := l.Banner; b != nil {
+		params["banner.title"] = b.Title
+		params["banner.subtitle"] = b.Subtitle
+		params["banner.position"] = "bottom-left"
+		params["banner.showIcon"] = false
+		params["banner.margin_x_gu"] = bannerMarginXGu
+		params["banner.margin_y_gu"] = bannerMarginYGu
+		if l.FooterBand {
+			params["banner.margin_y_gu"] = params["videoSettings.margin.bottom_gu"].(float64) + bannerAboveBandGu
+		}
+		params["banner.title.fontSize_gu"] = bannerTitleFontGu
+		params["banner.subtitle.fontSize_gu"] = bannerSubtitleFontGu
 	}
 	if hasImage(l) {
 		params["image.assetName"] = backgroundAsset

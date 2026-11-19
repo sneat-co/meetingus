@@ -31,7 +31,7 @@ type receivePermissions struct {
 // ids, a duplicate among them, more than p.MaxShowConnections of them, and
 // the receive list are checked before any HTTP call.
 //
-// PROVISIONAL (testdata README item 47, receive-probe.sh): that the data
+// PROVISIONAL (testdata README item 48, receive-probe.sh): that the data
 // key is the session id, whether an update replaces or merges a session's
 // permissions (callers send every sender, so either works), and that the
 // server enforces it.

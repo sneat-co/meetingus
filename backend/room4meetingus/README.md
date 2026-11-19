@@ -416,7 +416,7 @@ derived from the stage, the gate and the attendee records.
 - **Config.** `New` refuses a binding admitting `c.KindViewer` unless the
   transport implements `p.ReceiveUpdater`.
 - **Provider gate.** The Daily shapes are provisional until
-  `daily4meetingus/testdata/receive-probe.sh` answers README item 47.
+  `daily4meetingus/testdata/receive-probe.sh` answers README item 48.
 
 ## Connection facts
 

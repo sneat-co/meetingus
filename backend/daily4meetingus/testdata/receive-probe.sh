@@ -7,7 +7,7 @@ export LC_ALL=C
 case "$-" in *x*) echo "refusing to run with xtrace on (it would print the secrets)" >&2; exit 2 ;; esac
 case ":${SHELLOPTS:-}:" in *:xtrace:*) echo "refusing to run with xtrace on (it would print the secrets)" >&2; exit 2 ;; esac
 # Real-account probe for the PROVISIONAL viewer-receive questions of README
-# item 47 (UpdateReceive, viewer tokens with canReceive.byUserId). Tests and
+# item 48 (UpdateReceive, viewer tokens with canReceive.byUserId). Tests and
 # CI never run it against an account: they run it only against a fake curl
 # on PATH (receive_probe_test.go). Run it once, by hand, with a TEST Daily
 # key, before AskStage viewers go live. It answers:

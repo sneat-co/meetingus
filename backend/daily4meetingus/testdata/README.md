@@ -401,7 +401,30 @@ until the exit trap stops it.
       `videoSettings.margin.bottom_gu: 0` (no band) let the tiles reach the
       bottom edge.
 
-47. Viewer receive lists (PROVISIONAL; founder ruling 2026-11-19: a
+47. ANSWERED by the Phase-A label spike (F-S1, coordinator, real Daily) and
+    a banner probe (2026-11-19, three synthetic participants, landscape and
+    portrait instances at once, RTMP receiver recordings; scratch program,
+    not committed):
+    - Labels: `videoSettings.showParticipantLabels: true` draws the token's
+      `user_name` on the tiles in both orientations;
+      `videoSettings.labels.fontSize_pct` changes its size;
+      `videoSettings.labels.fontWeight` was accepted with no visible change.
+      A "\n" in the name shows only the first line, and narrow portrait
+      chiclets ellipsize long names. `setUserName` in the call does NOT change
+      the composed label: the stream keeps the name the token gave, so a
+      label changes only with a new token (a rejoin).
+    - Banner (lower third): `showBannerOverlay`, `banner.title`,
+      `banner.subtitle`, `banner.position: "bottom-left"`,
+      `banner.title.fontSize_gu` (2.0) and `banner.subtitle.fontSize_gu` (1.4)
+      render on start and change by REST update mid-stream, in both
+      orientations; an update with `showBannerOverlay: false` removed it.
+      `banner.showIcon: false` removed Daily's default emoji icon.
+      `banner.margin_y_gu` lifts the banner from the bottom edge (not from the
+      `videoSettings.margin` band): 3.5 gu put its bottom 105 px above the
+      1080-pixel landscape edge, above the 3 gu footer band, and 4.5 gu put it
+      above the 4 gu portrait band; `banner.margin_x_gu` 1 kept it 1 gu from
+      the left. The banner is drawn over the tiles (portrait: over a chiclet).
+48. Viewer receive lists (PROVISIONAL; founder ruling 2026-11-19: a
     view-only viewer receives ONLY the people on stage). A viewer token
     (`meeting_token_viewer.json`) sends `permissions.canReceive` as
     `{"base": false, "byUserId": {<user id>: bool, ...}}`: nobody by

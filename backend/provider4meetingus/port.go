@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sneat-co/meetingus/backend/line4meetingus"
 )
 
 const (
@@ -246,7 +248,9 @@ func SplitUserID(userID string) (alias Alias, slot int, ok bool) {
 
 // TokenRequest asks for a participant entry token. Alias is the opaque
 // per-room alias (see NewAlias); Slot is the device slot, 1..MaxDeviceSlot. The
-// provider user id is UserID(Alias, Slot); no display name is ever sent. Tokens
+// provider user id is UserID(Alias, Slot). A display name (DisplayName) is
+// sent only for entries that can go on air; view-only (audience) tokens
+// carry none and stay opaque aliases. Tokens
 // are never owner tokens and carry no recording rights. Zero NotBefore means "now" and zero
 // Expires means NotBefore + DefaultTokenLifetime (see WithDefaults).
 //
@@ -266,7 +270,16 @@ type TokenRequest struct {
 	Expires     time.Time
 	ViewOnly    bool
 	ReceiveFrom ReceiveFrom
+	// DisplayName is the on-screen name the token gives a participant who
+	// can go on air (the caption's effective line or the product's default
+	// label); empty sends none. A line4meetingus.Valid line of at most
+	// MaxDisplayNameLen grapheme clusters; refused on a ViewOnly request.
+	DisplayName string
 }
+
+// MaxDisplayNameLen bounds TokenRequest.DisplayName, in grapheme clusters
+// (the room's caption limit).
+const MaxDisplayNameLen = 48
 
 // WithDefaults fills a zero NotBefore with now (whole seconds) and a zero
 // Expires with NotBefore + DefaultTokenLifetime.
@@ -289,7 +302,8 @@ func (r TokenRequest) Validate() error {
 		len(r.UserID()) > MaxProviderUserIDLen ||
 		r.NotBefore.Unix() <= 0 || r.NotBefore.Nanosecond() != 0 || r.Expires.Nanosecond() != 0 ||
 		!r.Expires.After(r.NotBefore) || r.Expires.Sub(r.NotBefore) > MaxTokenLifetime ||
-		r.ViewOnly && r.ReceiveFrom.Validate() != nil || !r.ViewOnly && r.ReceiveFrom != nil {
+		r.ViewOnly && r.ReceiveFrom.Validate() != nil || !r.ViewOnly && r.ReceiveFrom != nil ||
+		(r.DisplayName != "" && (r.ViewOnly || !line4meetingus.Valid(r.DisplayName, MaxDisplayNameLen))) {
 		return NewError(KindInvalidRequest, "validate_token", 0)
 	}
 	return nil

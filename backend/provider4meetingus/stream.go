@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/sneat-co/meetingus/backend/line4meetingus"
 )
 
 // Live streaming bounds.
@@ -27,7 +29,8 @@ const (
 	// included (the 2026-11-19 probe frames clip or wrap a ~42-character line
 	// at 1.6 gu on a 1080-pixel-wide picture).
 	StreamMarkPrefix = "AskStage.tv @"
-	// MaxStreamMarkLen bounds StreamLayout.Mark, in characters: the prefix
+	// MaxStreamMarkLen bounds StreamLayout.Mark (a line4meetingus.Valid
+	// line), in grapheme clusters: the prefix
 	// plus a YouTube handle (at most 30 characters) with room to spare.
 	MaxStreamMarkLen = 48
 	// MaxStreamBackgroundURLLen bounds StreamBackground.URL, in bytes.
@@ -232,6 +235,50 @@ type StreamLayout struct {
 	FooterBand  bool
 	Orientation StreamOrientation
 	Background  *StreamBackground
+	// Labels is how participants are named on the picture (StreamLabels).
+	Labels StreamLabels
+	// Banner is the lower-third name banner; nil shows none.
+	Banner *StreamBanner
+}
+
+// StreamLabels is how a stream names its participants on the picture.
+type StreamLabels string
+
+const (
+	// StreamLabelsNone: no participant labels on the picture.
+	StreamLabelsNone StreamLabels = ""
+	// StreamLabelsName: each tile shows the participant's token display
+	// name (TokenRequest.DisplayName). The composed label keeps the name the
+	// participant joined with: it changes only with a new token (rejoin).
+	StreamLabelsName StreamLabels = "name"
+)
+
+// Valid reports a known label style.
+func (s StreamLabels) Valid() bool { return s == StreamLabelsNone || s == StreamLabelsName }
+
+// Banner bounds, in characters.
+const (
+	MaxStreamBannerTitleLen    = 48
+	MaxStreamBannerSubtitleLen = 64
+)
+
+// StreamBanner is a lower-third banner: a title (for example a guest's
+// name) and an optional subtitle, one line each. It is drawn over the
+// picture (tiles included), above the footer band.
+type StreamBanner struct {
+	Title    string
+	Subtitle string
+}
+
+// Validate checks a line4meetingus.Valid title of at most
+// MaxStreamBannerTitleLen grapheme clusters and an empty or valid subtitle of
+// at most MaxStreamBannerSubtitleLen.
+func (b StreamBanner) Validate() error {
+	if !line4meetingus.Valid(b.Title, MaxStreamBannerTitleLen) ||
+		(b.Subtitle != "" && !line4meetingus.Valid(b.Subtitle, MaxStreamBannerSubtitleLen)) {
+		return NewError(KindInvalidRequest, "validate_stream_banner", 0)
+	}
+	return nil
 }
 
 // Validate checks 1..MaxGroupConnections distinct session ids, a single-line
@@ -250,8 +297,14 @@ func (l StreamLayout) Validate() error {
 		}
 		seen[id] = true
 	}
-	if !singleLine(l.Overlay, MaxStreamOverlayLen) || !singleLine(l.Mark, MaxStreamMarkLen) || !l.Orientation.Valid() {
+	if !singleLine(l.Overlay, MaxStreamOverlayLen) || (l.Mark != "" && !line4meetingus.Valid(l.Mark, MaxStreamMarkLen)) || !l.Orientation.Valid() ||
+		!l.Labels.Valid() {
 		return bad
+	}
+	if l.Banner != nil {
+		if err := l.Banner.Validate(); err != nil {
+			return err
+		}
 	}
 	if l.Background != nil {
 		return l.Background.Validate()

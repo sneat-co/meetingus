@@ -492,6 +492,7 @@ func (c *Client) CloseRoom(ctx context.Context, name string) error {
 type tokenProps struct {
 	Room        string `json:"room_name"`
 	UserID      string `json:"user_id"`
+	UserName    string `json:"user_name,omitempty"`
 	NotBefore   int64  `json:"nbf"`
 	Exp         int64  `json:"exp"`
 	IsOwner     bool   `json:"is_owner"`
@@ -510,7 +511,7 @@ type tokenProps struct {
 // req.ViewOnly a viewer token (canSend false, camera and microphone off,
 // receiving only req.ReceiveFrom).
 func entryTokenProps(req p.TokenRequest) tokenProps {
-	props := tokenProps{Room: req.Room, UserID: req.UserID(), NotBefore: req.NotBefore.Unix(), Exp: req.Expires.Unix(),
+	props := tokenProps{Room: req.Room, UserID: req.UserID(), UserName: req.DisplayName, NotBefore: req.NotBefore.Unix(), Exp: req.Expires.Unix(),
 		Permissions: participantPermissions()}
 	if req.ViewOnly {
 		props.Permissions = viewerPermissions(req.ReceiveFrom)
@@ -521,7 +522,7 @@ func entryTokenProps(req p.TokenRequest) tokenProps {
 
 // IssueEntryToken mints a non-owner, no-recording participant token (a
 // view-only token for req.ViewOnly) for the device slot user id
-// "{alias}-{slot}". No display name is ever sent. The
+// "{alias}-{slot}", named req.DisplayName (`user_name`) when set. The
 // request is bounded by the injected clock (see TokenRequest.ValidateAt).
 // It deliberately sends no eject_at_token_exp or eject_after_elapsed
 // (PROVISIONAL: either would override the room timers).

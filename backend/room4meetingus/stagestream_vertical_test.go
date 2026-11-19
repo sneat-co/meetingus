@@ -561,3 +561,63 @@ func TestSyncVerticalWarningWithEarlierStopFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Labels and the banner of a plan go to both orientations on start and
+// every Sync; SetBanner changes the banner mid-stream and syncs at once.
+func TestPlanLabelsAndBanner(t *testing.T) {
+	e := connectedEnv(t)
+	x, f := newStageStream(t, e)
+	e.setStage(stageChange(0, "u1"))
+	plan := verticalPlan()
+	plan.Labels, plan.Banner = p.StreamLabelsName, &p.StreamBanner{Title: "Alex Smith", Subtitle: "Founder"}
+	if _, err := x.StartPlan(e.ctx, stageSubject, plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range f.started() {
+		if st.Layout.Labels != p.StreamLabelsName || st.Layout.Banner == nil || st.Layout.Banner.Title != "Alex Smith" {
+			t.Fatalf("%+v", st.Layout)
+		}
+	}
+	nb := &p.StreamBanner{Title: "Bo Guest"}
+	oa, err := x.SetBanner(e.ctx, stageSubject, nb)
+	nb.Title = "changed by caller" // the stream keeps its own copy
+	if err != nil || oa.Layout.Banner.Title != "Bo Guest" {
+		t.Fatal(err, oa.Layout.Banner)
+	}
+	if _, err := x.SetBanner(e.ctx, stageSubject, nil); err != nil {
+		t.Fatal(err)
+	}
+	u := f.sent()
+	if len(u) != 4 || u[0].Layout.Banner.Title != "Bo Guest" || u[1].Layout.Banner.Title != "Bo Guest" ||
+		u[1].Layout.Orientation != p.StreamPortrait || u[2].Layout.Banner != nil || u[3].Layout.Banner != nil || u[3].Layout.Labels != p.StreamLabelsName {
+		t.Fatalf("%+v", u)
+	}
+	if _, err := x.SetBanner(e.ctx, stageSubject, &p.StreamBanner{Title: "a\nb"}); !errors.Is(err, p.ErrInvalidRequest) || len(f.sent()) != 4 {
+		t.Fatal(err)
+	}
+	// Resume validates labels and banner too
+	bad := verticalPlan()
+	bad.Labels = "names"
+	if err := x.Resume(e.ctx, stageSubject, bad); !errors.Is(err, p.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+}
+
+// SetBanner keeps the overlay the stream already shows.
+func TestSetBannerKeepsOverlay(t *testing.T) {
+	e := connectedEnv(t)
+	x, f, _ := started(t, e)
+	if _, err := x.SetBanner(e.ctx, stageSubject, &p.StreamBanner{Title: "Bo"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Sync(e.ctx, stageSubject, "other overlay"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.SetBanner(e.ctx, stageSubject, nil); err != nil {
+		t.Fatal(err)
+	}
+	u := f.sent()
+	if len(u) != 3 || u[0].Layout.Overlay != mark || u[1].Layout.Overlay != "other overlay" || u[2].Layout.Overlay != "other overlay" {
+		t.Fatalf("%+v", u)
+	}
+}
