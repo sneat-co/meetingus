@@ -134,6 +134,9 @@ const (
 	// caption line (Caption state rejected-by-user) and enters again once
 	// both agree on a line.
 	ReasonCaptionRejected Reason = "caption_rejected"
+	// ReasonCaptionInvalid (service): the person's stored caption breaks its
+	// limits (Caption.Validate), so no token is issued with it.
+	ReasonCaptionInvalid Reason = "caption_invalid"
 )
 
 var productReasons = map[Reason]Class{
@@ -150,7 +153,7 @@ var roomReasons = map[Reason]Class{
 	ReasonAdmissionExpired: ClassService, ReasonDecisionExpired: ClassService, ReasonTokenTooShort: ClassService,
 	ReasonRoomBusy: ClassService, ReasonRateLimited: ClassRetry, ReasonPresenceUnavailable: ClassService,
 	ReasonCheckingDevices: ClassRetry, ReasonTurnRequired: ClassPolicy, ReasonConsentRequired: ClassPolicy,
-	ReasonCaptionRejected: ClassPolicy,
+	ReasonCaptionRejected: ClassPolicy, ReasonCaptionInvalid: ClassService,
 }
 
 // Class returns the reason's classification, or "" for an unknown reason.

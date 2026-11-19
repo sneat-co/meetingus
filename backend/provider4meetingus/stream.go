@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/sneat-co/meetingus/backend/line4meetingus"
 )
 
 // Live streaming bounds.
@@ -27,7 +29,8 @@ const (
 	// included (the 2026-11-19 probe frames clip or wrap a ~42-character line
 	// at 1.6 gu on a 1080-pixel-wide picture).
 	StreamMarkPrefix = "AskStage.tv @"
-	// MaxStreamMarkLen bounds StreamLayout.Mark, in characters: the prefix
+	// MaxStreamMarkLen bounds StreamLayout.Mark (a line4meetingus.Valid
+	// line), in grapheme clusters: the prefix
 	// plus a YouTube handle (at most 30 characters) with room to spare.
 	MaxStreamMarkLen = 48
 	// MaxStreamBackgroundURLLen bounds StreamBackground.URL, in bytes.
@@ -267,11 +270,12 @@ type StreamBanner struct {
 	Subtitle string
 }
 
-// Validate checks a non-empty single-line title of at most
-// MaxStreamBannerTitleLen characters and a single-line subtitle of at most
-// MaxStreamBannerSubtitleLen.
+// Validate checks a line4meetingus.Valid title of at most
+// MaxStreamBannerTitleLen grapheme clusters and an empty or valid subtitle of
+// at most MaxStreamBannerSubtitleLen.
 func (b StreamBanner) Validate() error {
-	if b.Title == "" || !singleLine(b.Title, MaxStreamBannerTitleLen) || !singleLine(b.Subtitle, MaxStreamBannerSubtitleLen) {
+	if !line4meetingus.Valid(b.Title, MaxStreamBannerTitleLen) ||
+		(b.Subtitle != "" && !line4meetingus.Valid(b.Subtitle, MaxStreamBannerSubtitleLen)) {
 		return NewError(KindInvalidRequest, "validate_stream_banner", 0)
 	}
 	return nil
@@ -293,7 +297,7 @@ func (l StreamLayout) Validate() error {
 		}
 		seen[id] = true
 	}
-	if !singleLine(l.Overlay, MaxStreamOverlayLen) || !singleLine(l.Mark, MaxStreamMarkLen) || !l.Orientation.Valid() ||
+	if !singleLine(l.Overlay, MaxStreamOverlayLen) || (l.Mark != "" && !line4meetingus.Valid(l.Mark, MaxStreamMarkLen)) || !l.Orientation.Valid() ||
 		!l.Labels.Valid() {
 		return bad
 	}

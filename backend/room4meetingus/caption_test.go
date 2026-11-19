@@ -8,6 +8,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dal-go/dalgo/dal"
+	"github.com/dal-go/record"
+
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
@@ -42,10 +45,10 @@ func tokenRequests(e *env) func() []p.TokenRequest {
 	}
 }
 
-// The founder's flow: the moderator overwrites, the user rejects and stays
-// out, the moderator accepts the user's line, and only then the user enters
-// with it.
-func TestCaptionNegotiationGatesEntry(t *testing.T) {
+// The founder's flow: the moderator's line overwrites the user's, the user
+// rejects it and stays out, the moderator accepts the user's line, and only
+// then the user enters, with it.
+func TestCaptionRejectBlocksEntryUntilAgreed(t *testing.T) {
 	e := newEnv(t)
 	reqs := tokenRequests(e)
 	at := e.caption(captionOf("u1", "u1", c.CaptionSelf, c.CaptionSetLine, "Alex, host", 0))
@@ -86,15 +89,63 @@ func TestEntryLabelDefaults(t *testing.T) {
 	}
 }
 
-// A pending moderator line does not hold anyone out; Agreed stays.
-func TestCaptionPendingDoesNotBlock(t *testing.T) {
+// A moderator's line is effective at once: the next token carries it, and
+// a user's counter-proposal does not replace it until the moderator accepts.
+func TestModeratorLineIsEffectiveAtOnce(t *testing.T) {
 	e := newEnv(t)
 	reqs := tokenRequests(e)
+	enter := func(n int) { // u1 has two device slots
+		t.Helper()
+		if _, err := e.svc.Enter(e.ctx, EnterRequest{UserID: "u1", Location: loc, RequestID: rid(n), Role: c.RoleParticipant, DisplayLabel: "Alex"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	e.caption(captionOf("u1", "mod1", c.CaptionModerator, c.CaptionSetLine, "Alex S.", 0))
-	if _, err := e.svc.Enter(e.ctx, EnterRequest{UserID: "u1", Location: loc, RequestID: rid(1), Role: c.RoleParticipant, DisplayLabel: "Alex"}); err != nil {
+	enter(1)
+	e.caption(captionOf("u1", "u1", c.CaptionSelf, c.CaptionSetLine, "Alex, host", 1))
+	if got := e.attendee("u1").Caption; got.State != c.CaptionAwaitingModerator {
+		t.Fatalf("%+v", got)
+	}
+	enter(2)
+	r := reqs()
+	if len(r) != 2 || r[0].DisplayName != "Alex S." || r[1].DisplayName != "Alex S." {
+		t.Fatalf("%+v", r)
+	}
+	// the moderator accepts the counter-proposal: it is the next token's name
+	at := e.caption(captionOf("u1", "mod1", c.CaptionModerator, c.CaptionAccept, "", 2))
+	if line, ok := at.Caption.Effective(); line != "Alex, host" || !ok {
+		t.Fatal(line, ok)
+	}
+}
+
+// A stored caption that breaks its limits refuses entry (service class).
+func TestCaptionCorruptRefusesEntry(t *testing.T) {
+	e := newEnv(t)
+	if err := e.db.RunReadwriteTransaction(e.ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		return tx.Set(ctx, record.NewRecordWithData(AttendeeKey(loc, "u1"), &c.Attendee{Caption: &c.Caption{State: "weird", Rev: 1}}))
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if r := reqs(); len(r) != 1 || r[0].DisplayName != "Alex" {
+	e.refusedWith("u1", 1, c.ReasonCaptionInvalid)
+	if c.ReasonCaptionInvalid.Class() != c.ClassService {
+		t.Fatal("class")
+	}
+}
+
+// A view-only (audience) entry never reads the caption: a rejected caption
+// does not hold a viewer out, and the token carries no name.
+func TestViewOnlyEntryCarriesNoName(t *testing.T) {
+	e := newEnv(t, withRoomKind(RoomShow), withKinds(viewerKinds()...))
+	e.clk.Set(tStart)
+	reqs := tokenRequests(e)
+	e.auth.Decide(oneDevice(c.KindViewer))
+	e.caption(captionOf("u1", "mod1", c.CaptionModerator, c.CaptionSetLine, "Alex S.", 0))
+	e.caption(captionOf("u1", "u1", c.CaptionSelf, c.CaptionReject, "", 1))
+	res, err := e.svc.Enter(e.ctx, EnterRequest{UserID: "u1", Location: loc, RequestID: rid(1), Role: c.RoleParticipant, DisplayLabel: "Alex"})
+	if err != nil || res.Outcome != OutcomeAdmitted {
+		t.Fatal(err, res)
+	}
+	if r := reqs(); len(r) != 1 || !r[0].ViewOnly || r[0].DisplayName != "" {
 		t.Fatalf("%+v", r)
 	}
 }

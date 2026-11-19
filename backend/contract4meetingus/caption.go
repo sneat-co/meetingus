@@ -3,16 +3,15 @@ package contract4meetingus
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/dal-go/dalgo/dal"
+
+	"github.com/sneat-co/meetingus/backend/line4meetingus"
 )
 
 // MaxCaptionLine bounds a caption line (and the display label the room puts
-// on a token), in characters. It may tighten once the stream label spike
+// on a token), in grapheme clusters (user-perceived characters). It may tighten once the stream label spike
 // (F-S1) measures what fits on the picture.
 const MaxCaptionLine = 48
 
@@ -21,18 +20,20 @@ const MaxCaptionLine = 48
 type CaptionState string
 
 const (
-	// CaptionAgreed: Agreed is the line both accept.
+	// CaptionAgreed: Agreed is the line both accept, and the effective one.
 	CaptionAgreed CaptionState = "agreed"
-	// CaptionAwaitingUser: the moderator proposed ModeratorLine; the person
-	// has not answered. Agreed is unchanged meanwhile.
+	// CaptionAwaitingUser: the moderator set ModeratorLine. It is EFFECTIVE at
+	// once (the moderator's version overwrites the person's); the person
+	// accepts it or rejects it.
 	CaptionAwaitingUser CaptionState = "awaiting-user"
-	// CaptionAwaitingModerator: the person answered a pending moderator line
-	// with their own UserLine; the moderator has not answered.
+	// CaptionAwaitingModerator: the person answered the moderator's line
+	// with a counter-proposal (UserLine). The moderator's line stays
+	// effective until the moderator accepts the person's line.
 	CaptionAwaitingModerator CaptionState = "awaiting-moderator"
 	// CaptionRejectedByUser: the person rejected ModeratorLine; their UserLine
-	// stands as the counter-proposal. The person is NOT admitted to the room
-	// until both agree (ReasonCaptionRejected), but a person already in the
-	// call is never removed by it.
+	// is the counter-proposal. The person is NOT admitted to the room until
+	// both agree (ReasonCaptionRejected), but a person already in the call
+	// is never removed by it.
 	CaptionRejectedByUser CaptionState = "rejected-by-user"
 )
 
@@ -54,7 +55,8 @@ type Caption struct {
 var ErrCaptionInvalid = errors.New("meetingus: invalid caption")
 
 // Validate checks the stored caption: each line valid (ValidCaptionLine or
-// empty), a known state, a positive rev, and UpdatedBy set.
+// empty), a known state with the line it needs (Agreed when agreed,
+// ModeratorLine otherwise), a positive rev, UpdatedAt and UpdatedBy set.
 func (c Caption) Validate() error {
 	for _, l := range []string{c.UserLine, c.ModeratorLine, c.Agreed} {
 		if l != "" && !ValidCaptionLine(l) {
@@ -62,7 +64,14 @@ func (c Caption) Validate() error {
 		}
 	}
 	switch c.State {
-	case CaptionAgreed, CaptionAwaitingUser, CaptionAwaitingModerator, CaptionRejectedByUser:
+	case CaptionAgreed:
+		if c.Agreed == "" {
+			return ErrCaptionInvalid
+		}
+	case CaptionAwaitingUser, CaptionAwaitingModerator, CaptionRejectedByUser:
+		if c.ModeratorLine == "" {
+			return ErrCaptionInvalid
+		}
 	default:
 		return ErrCaptionInvalid
 	}
@@ -72,29 +81,31 @@ func (c Caption) Validate() error {
 	return nil
 }
 
-// ValidCaptionLine: 1..MaxCaptionLine characters of valid UTF-8, no control
-// or line/paragraph separator characters, and no leading or trailing space.
-func ValidCaptionLine(s string) bool {
-	return s != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= MaxCaptionLine &&
-		strings.IndexFunc(s, captionBreaking) < 0 && strings.TrimSpace(s) == s
+// Effective is the line the person is shown with, and whether they may
+// enter: Agreed when agreed; the moderator's line while the person has not
+// answered it or proposes another (awaiting-user, awaiting-moderator);
+// nothing, and no entry, while the person rejects it (rejected-by-user).
+// It is the one place this rule lives. A label change reaches the stream
+// only with a new entry token (the person rejoins); nobody is removed.
+func (c Caption) Effective() (line string, mayEnter bool) {
+	switch c.State {
+	case CaptionAgreed:
+		return c.Agreed, true
+	case CaptionRejectedByUser:
+		return "", false
+	}
+	return c.ModeratorLine, true
 }
 
-func captionBreaking(r rune) bool { return unicode.IsControl(r) || r == ' ' || r == ' ' }
+// ValidCaptionLine is line4meetingus.Valid with MaxCaptionLine: NFC, no
+// control, format or separator characters (a zero-width joiner only inside
+// an emoji), no leading or trailing space, at least one letter or digit, at
+// most MaxCaptionLine grapheme clusters.
+func ValidCaptionLine(s string) bool { return line4meetingus.Valid(s, MaxCaptionLine) }
 
-// SanitizeCaptionLine makes a caption-safe line from free text (a product's
-// default label): control and separator characters become spaces, runs of
-// spaces collapse, the ends are trimmed and the result is cut to
-// MaxCaptionLine characters. Invalid UTF-8 gives "".
-func SanitizeCaptionLine(s string) string {
-	if !utf8.ValidString(s) {
-		return ""
-	}
-	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || captionBreaking(r) }), " ")
-	if r := []rune(s); len(r) > MaxCaptionLine {
-		s = strings.TrimSpace(string(r[:MaxCaptionLine]))
-	}
-	return s
-}
+// SanitizeCaptionLine makes a valid caption line from free text (a
+// product's default label), or "" (line4meetingus.Sanitize).
+func SanitizeCaptionLine(s string) string { return line4meetingus.Sanitize(s, MaxCaptionLine) }
 
 // CaptionActor is who changes a caption. Whether the caller may act as
 // CaptionModerator (a host or moderator of the meeting) or as CaptionSelf
@@ -134,23 +145,23 @@ var ErrCaptionTransition = errors.New("meetingus: caption change does not follow
 // Actor. Rev is the caption rev the caller answers (0 when there is no
 // caption yet). A change that leaves the stored caption as it is succeeds
 // whatever Rev is (a retried change is idempotent); any other change with a
-// stale Rev is ErrCaptionStale.
+// stale Rev is ErrCaptionStale. Line is NFC-normalised before it is checked.
 //
-// Transitions (state before -> after; "pending moderator line" = state
-// awaiting-user, awaiting-moderator or rejected-by-user):
-//   - self set-line L: none/agreed -> agreed, Agreed = UserLine = L;
-//     awaiting-user -> awaiting-moderator, UserLine = L; awaiting-moderator and
-//     rejected-by-user keep their state, UserLine = L.
-//   - moderator set-line L: any -> awaiting-user, ModeratorLine = L, Agreed
-//     unchanged; when L equals the current Agreed, or the UserLine the person
-//     proposes, it is agreed at once (Agreed = L).
-//   - self accept: with a pending moderator line -> agreed, Agreed = ModeratorLine.
-//   - self reject: awaiting-user or awaiting-moderator -> rejected-by-user.
-//   - moderator accept: with a UserLine and not agreed -> agreed, Agreed = UserLine.
+// Transitions (the founder's rule: "Moderators version overwrites user
+// version but user can reject it and then does not join until both agreed -
+// either moderator accepts user's line or user accepts moderator's line"):
+//   - self set-line L with no ModeratorLine: agreed, Agreed = UserLine = L.
+//   - self set-line L once a ModeratorLine exists: UserLine = L as a
+//     counter-proposal; L equal to ModeratorLine is acceptance (agreed);
+//     rejected-by-user stays rejected; otherwise awaiting-moderator.
+//   - moderator set-line L: ModeratorLine = L, awaiting-user (effective at
+//     once); L equal to the current Agreed, or to the person's pending
+//     counter-proposal, is agreed at once.
+//   - self accept (awaiting-user, awaiting-moderator, rejected-by-user):
+//     agreed, Agreed = ModeratorLine.
+//   - self reject (awaiting-user, awaiting-moderator): rejected-by-user.
+//   - moderator accept (a UserLine, not agreed): agreed, Agreed = UserLine.
 //   - moderator reject: never (ErrCaptionTransition).
-//
-// Agreed changes only on agreement, so a disagreement never changes the line
-// of someone already in the call, and never removes them.
 type CaptionChange struct {
 	Subject
 	UserID string
@@ -170,23 +181,23 @@ func (ch CaptionChange) Apply(cur *Caption) (next Caption, changed bool, err err
 	if cur != nil {
 		c = *cur
 	}
+	line := line4meetingus.Normalize(ch.Line)
 	pending := c.State == CaptionAwaitingUser || c.State == CaptionAwaitingModerator || c.State == CaptionRejectedByUser
 	switch {
-	case ch.Action == CaptionSetLine && !ValidCaptionLine(ch.Line), ch.Action != CaptionSetLine && ch.Line != "":
+	case ch.Action == CaptionSetLine && !ValidCaptionLine(line), ch.Action != CaptionSetLine && ch.Line != "":
 		return c, false, ErrCaptionInvalid
 	case ch.Actor == CaptionSelf && ch.Action == CaptionSetLine:
-		c.UserLine = ch.Line
-		switch c.State {
-		case CaptionAwaitingUser:
+		c.UserLine = line
+		switch {
+		case c.ModeratorLine == "", line == c.ModeratorLine:
+			c.State, c.Agreed = CaptionAgreed, line
+		case c.State != CaptionRejectedByUser:
 			c.State = CaptionAwaitingModerator
-		case CaptionAwaitingModerator, CaptionRejectedByUser:
-		default:
-			c.State, c.Agreed = CaptionAgreed, ch.Line
 		}
 	case ch.Actor == CaptionModerator && ch.Action == CaptionSetLine:
-		c.ModeratorLine, c.State = ch.Line, CaptionAwaitingUser
-		if ch.Line == c.Agreed || (pending && ch.Line == c.UserLine) {
-			c.State, c.Agreed = CaptionAgreed, ch.Line
+		c.ModeratorLine, c.State = line, CaptionAwaitingUser
+		if line == c.Agreed || (pending && line == c.UserLine) {
+			c.State, c.Agreed = CaptionAgreed, line
 		}
 	case ch.Actor == CaptionSelf && ch.Action == CaptionAccept:
 		if c.State == CaptionAgreed && c.Agreed == c.ModeratorLine {

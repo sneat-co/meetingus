@@ -79,17 +79,21 @@ func readAttendeeRW(ctx context.Context, tx dal.ReadSession, loc Location, userI
 	return attendeeRW{read: at, data: at.stored()}, nil
 }
 
-// captionLabel is the display label an entry token carries: the agreed
-// caption, else the product's default label (sanitised); refused while the
-// person has rejected the moderator's line.
+// captionLabel is the display label an entry token carries: the caption's
+// effective line (c.Caption.Effective), else the product's default label
+// (sanitised). It refuses while the person rejects the moderator's line,
+// and refuses a stored caption that breaks its limits (corrupt data must
+// not reach a token).
 func captionLabel(a *c.Attendee, productDefault string) (string, c.Reason) {
 	if a != nil && a.Caption != nil {
-		if a.Caption.State == c.CaptionRejectedByUser {
+		if a.Caption.Validate() != nil {
+			return "", c.ReasonCaptionInvalid
+		}
+		line, mayEnter := a.Caption.Effective()
+		if !mayEnter {
 			return "", c.ReasonCaptionRejected
 		}
-		if a.Caption.Agreed != "" {
-			return a.Caption.Agreed, ""
-		}
+		return line, ""
 	}
 	return c.SanitizeCaptionLine(productDefault), ""
 }

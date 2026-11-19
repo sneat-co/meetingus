@@ -18,8 +18,10 @@ type StreamEvent struct {
 	// Room is the event's room name when it is a valid one, else "".
 	Room string
 	// Orientation is the instance the event names: landscape or portrait
-	// when the event carries a known instance id of Room, "" when it names
-	// none or another instance.
+	// when the event carries a known instance id of Room. "" means UNKNOWN
+	// (no instance id, or another instance), never landscape: do not
+	// attribute such an event to either feed. (daily-js client events carry
+	// instanceId; the webhook payload shape is not yet captured.)
 	Orientation StreamOrientation
 	// Destinations is how many destinations a warning names (the provider
 	// reduces each to scheme://host, so they cannot be told apart or matched

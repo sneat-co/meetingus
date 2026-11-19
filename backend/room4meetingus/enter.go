@@ -27,9 +27,11 @@ type EnterRequest struct {
 	Role      c.Role
 	// DisplayLabel is the product's default on-screen label for the person
 	// (display title, else full name, else user id), computed by the product
-	// at entry and never stored. The token carries the agreed caption when
-	// there is one (Attendee.Caption), else this label, sanitised and cut to
-	// c.MaxCaptionLine characters (c.SanitizeCaptionLine); empty sends none.
+	// at entry and never stored. A token for an entry that can go on air
+	// carries the caption's effective line when there is a caption
+	// (c.Caption.Effective), else this label, sanitised and cut to
+	// c.MaxCaptionLine grapheme clusters (c.SanitizeCaptionLine); empty sends
+	// none. View-only (audience) tokens never carry a name.
 	DisplayLabel string
 }
 
@@ -855,10 +857,11 @@ func (e *entry) tx2(ctx context.Context, epoch int) (st step, err error) {
 		if r == "" {
 			r = e.recheck(v, adm, gate, now)
 		}
-		if r == "" {
+		if r == "" && !adm.Kind.ViewOnly() {
 			// The caption is read in the transaction that commits the
 			// credential the token is minted for: a person who rejected the
-			// moderator's line is refused until both agree.
+			// moderator's line is refused until both agree. View-only
+			// (audience) entries never go on air: no caption check, no name.
 			a, err := readAttendeeRW(ctx, tx, e.loc, e.req.UserID)
 			if err != nil {
 				return err

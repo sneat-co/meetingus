@@ -33,7 +33,9 @@ func TestCaptionTransitions(t *testing.T) {
 	}{
 		// self set-line
 		{"self set, none", nil, set(CaptionSelf, uLine), capt(CaptionAgreed, uLine, "", uLine), nil, true},
-		{"self set, agreed", capt(CaptionAgreed, "", mLine, mLine), set(CaptionSelf, uLine), capt(CaptionAgreed, uLine, mLine, uLine), nil, true},
+		{"self set, agreed, no moderator line", capt(CaptionAgreed, other, "", other), set(CaptionSelf, uLine), capt(CaptionAgreed, uLine, "", uLine), nil, true},
+		{"self set, agreed on moderator line", capt(CaptionAgreed, "", mLine, mLine), set(CaptionSelf, uLine), capt(CaptionAwaitingModerator, uLine, mLine, mLine), nil, true},
+		{"self set = moderator line", capt(CaptionAwaitingUser, other, mLine, other), set(CaptionSelf, mLine), capt(CaptionAgreed, mLine, mLine, mLine), nil, true},
 		{"self set, awaiting-user", capt(CaptionAwaitingUser, "", mLine, ""), set(CaptionSelf, uLine), capt(CaptionAwaitingModerator, uLine, mLine, ""), nil, true},
 		{"self set, awaiting-moderator", capt(CaptionAwaitingModerator, other, mLine, ""), set(CaptionSelf, uLine), capt(CaptionAwaitingModerator, uLine, mLine, ""), nil, true},
 		{"self set, rejected", capt(CaptionRejectedByUser, other, mLine, ""), set(CaptionSelf, uLine), capt(CaptionRejectedByUser, uLine, mLine, ""), nil, true},
@@ -96,20 +98,37 @@ func TestCaptionLineRules(t *testing.T) {
 			t.Errorf("%q refused", l)
 		}
 	}
-	for _, l := range []string{"", " a", "a ", "a\nb", "a\tb", "a b", "\xff", strings.Repeat("a", MaxCaptionLine+1)} {
+	for _, l := range []string{"", " a", "a ", "a\nb", "a\tb", "a\u2028b", "\xff", strings.Repeat("a", MaxCaptionLine+1)} {
 		if ValidCaptionLine(l) {
 			t.Errorf("%q accepted", l)
 		}
 	}
 	for in, want := range map[string]string{
 		"  Alex \n Smith\t":                   "Alex Smith",
-		"a b\u0007c":                          "a b c",
+		"a\u2028b\u0007c":                     "a b c",
 		"\xff":                                "",
 		strings.Repeat("x", 47) + " yyy":      strings.Repeat("x", 47),
 		strings.Repeat("ä", MaxCaptionLine+3): strings.Repeat("ä", MaxCaptionLine),
 	} {
 		if got := SanitizeCaptionLine(in); got != want || (got != "" && !ValidCaptionLine(got)) {
 			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCaptionEffective(t *testing.T) {
+	for _, tc := range []struct {
+		c     Caption
+		line  string
+		enter bool
+	}{
+		{*capt(CaptionAgreed, uLine, mLine, uLine), uLine, true},
+		{*capt(CaptionAwaitingUser, uLine, mLine, uLine), mLine, true},
+		{*capt(CaptionAwaitingModerator, uLine, mLine, ""), mLine, true},
+		{*capt(CaptionRejectedByUser, uLine, mLine, ""), "", false},
+	} {
+		if l, e := tc.c.Effective(); l != tc.line || e != tc.enter {
+			t.Errorf("%s: %q %v", tc.c.State, l, e)
 		}
 	}
 }
@@ -125,6 +144,8 @@ func TestCaptionValidate(t *testing.T) {
 		func(c *Caption) { c.Rev = 0 },
 		func(c *Caption) { c.UpdatedBy = "" },
 		func(c *Caption) { c.UpdatedAt = time.Time{} },
+		func(c *Caption) { c.Agreed = "" },
+		func(c *Caption) { c.State, c.ModeratorLine = CaptionAwaitingUser, "" },
 	} {
 		b := ok
 		mut(&b)

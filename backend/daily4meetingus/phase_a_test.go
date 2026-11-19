@@ -78,6 +78,8 @@ func TestParseStreamEvent(t *testing.T) {
 		{ev("streaming.updated", rn+`,"instanceId":"`+portraitID+`"`), p.StreamEvent{Kind: p.StreamEventUpdated, Room: room, Orientation: p.StreamPortrait}, ""},
 		{ev("streaming.ended", rn+`,"instance_id":"6f1c3e2a-0000-5aaa-8bbb-0123456789ab"`), p.StreamEvent{Kind: p.StreamEventEnded, Room: room}, ""},
 		{ev("streaming.ended", `"room_name":"bad room","instance_id":"`+instanceID+`"`), p.StreamEvent{Kind: p.StreamEventEnded}, ""},
+		// no instance id: Orientation is UNKNOWN (""), never landscape
+		{ev("streaming.started", rn), p.StreamEvent{Kind: p.StreamEventStarted, Room: room}, ""},
 		{ev("streaming.error", rn+`,"error_message":"rtmp-error 'publish' cmd failed"`), p.StreamEvent{Kind: p.StreamEventError, Room: room}, p.KindBadStreamKey},
 		{ev("streaming.error", rn+`,"error_message":"boom"`), p.StreamEvent{Kind: p.StreamEventError, Room: room}, p.KindStreamFailed},
 		{ev("streaming.warning", rn+`,"warning_message":"x","details":{"endpoints":["rtmps://a","rtmp://b"]}`), p.StreamEvent{Kind: p.StreamEventWarning, Room: room, Destinations: 2}, p.KindDestinationDropped},
