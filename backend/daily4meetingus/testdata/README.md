@@ -206,7 +206,7 @@ the first traced line, before the probe can refuse xtrace). The retry
 until the exit trap stops it.
 
 34. HIGH RISK, PRIVACY: start `POST /rooms/:name/live-streaming/start` sends
-    `{"instanceId": ..., "endpoints": [{"endpoint": "{url}/{key}"}, ...],
+    `{"instanceId": ..., "rtmpUrl": "{url}/{key}" (an array for several),
     "layout": {"preset": "custom", "composition_id": "daily:baseline",
     "composition_params": {...}, "participants": {"video": [...], "audio": [...]}}}`.
     Daily's REST schema for the `custom` layout lists only `preset`,
@@ -215,6 +215,7 @@ until the exit trap stops it.
     only. Two failure modes: Daily answers the WHOLE start (and every update)
     with 400, so no stream starts; or Daily IGNORES the field, so EVERY camera
     and microphone in the call is broadcast, including people never put on air.
+    (Update sends the same layout WITHOUT `composition_id`; see item 44.)
     The probe must start AND update with one selected and one unselected
     session and confirm on the received stream that the unselected one is
     absent. If the field is rejected or ignored, FAIL CLOSED (do not just drop
@@ -242,13 +243,15 @@ until the exit trap stops it.
     keep the destinations? (Changing destinations needs stop + start; Daily's
     add/remove-endpoints work only on named room `streaming_endpoints`, which
     would store the key at the provider, so they are not used.)
-40. Stop with no stream running: the start/update/stop pages document only 200
-    and 400, so a stop with nothing to stop may answer 400, not 404. The client
-    then returns `KindInvalidRequest` rather than success. Once the probe shows
-    the answer, map it (status plus `error`) to success, or keep it. Callers may
-    retry `StopStream` safely in either case (it is idempotent in effect), and
-    SHOULD retry it on `KindUnknownOutcome` so a lost answer does not leave a
-    stream running and billing.
+40. Stop with no stream running: PARTLY ANSWERED by the AskStage rehearsal of
+    2026-11-19: every stop with no stream running answered 400 (the worker
+    retried ~15 times). `StopStream` now treats a 400 `invalid-request-error`
+    whose `info` says nothing is streaming (`notStreaming` in `stream.go`) as
+    success; any other 400 stays `KindInvalidRequest`. STILL OPEN: the exact
+    `info` wording was not captured (the client discarded error bodies), so
+    the match is by meaning; record the real text here at the next run.
+    Callers SHOULD retry `StopStream` on `KindUnknownOutcome` so a lost answer
+    does not leave a stream running and billing.
 41. Instance id: every call names one fixed instance per room,
     `instanceId` = UUIDv5(URL namespace, "meetingus-live-stream:" + room), so a
     start retried after an unknown outcome cannot open a second stream (the
@@ -258,17 +261,20 @@ until the exit trap stops it.
     same instance answer 400 ("already streaming") or restart it? Rule for
     callers until answered: after `KindUnknownOutcome` on start, call
     `StopStream` (or wait for `streaming.started`) before retrying.
-42. Destinations go in direct per-start `endpoints: [{"endpoint": url}]`
-    objects, not `rtmpUrl` (Daily's docs warn against sensitive values in
-    `rtmpUrl`; the REST schema accepts both). Does REST accept a full RTMP URL
-    in `endpoint` without a room `streaming_endpoints` entry (the add/remove
-    pages say names must match room entries; the start page does not)? If not,
-    fall back to `rtmpUrl` and record that Daily's warning applies. When the
-    in-call `endpoints` start answers 400, the probe first retries once
-    without `maxDuration` and once without `layout.participants`; if either
-    succeeds it names that field as refused and stops (FAIL CLOSED). Only when
-    both still answer 400 does it try the `rtmpUrl` form, concludes q42 only
-    if that start succeeds, and then runs the q34 phases on that stream.
+42. ANSWERED by the AskStage rehearsal of 2026-11-19: REST start reads
+    `endpoints[].endpoint` as the NAME of a room `streaming_endpoints` entry
+    and answers 400 `invalid-request-error` "... endpoints are not found on the
+    streaming_endpoints field on room properties" for a URL, with every
+    layout. The same start with the destination in `rtmpUrl` (a string), the
+    `custom` / `daily:baseline` layout with `participants`, `instanceId` and
+    `maxDuration` answered 200 `{"status":"sent"}`, the stream reached the
+    RTMP receiver, and stop with `instanceId` answered 200. Destinations now
+    go in `rtmpUrl` (an array for several). Daily's daily-js docs warn against
+    sensitive values in `rtmpUrl` because a browser call exposes them; this
+    call is server-to-server, and the key is still never stored, logged or
+    sent as a room property. When the in-call start answers 400, the probe
+    retries once without `maxDuration` and once without `layout.participants`;
+    if either succeeds it names that field as refused and stops (FAIL CLOSED).
 43. `maxDuration`: every start sends it (the port's
     `StreamStart.MaxDuration`, default `DefaultStreamMaxDuration` = 3 h,
     bounds 1 min..4 h, whole seconds), so a lost or refused stop costs at most
@@ -277,6 +283,25 @@ until the exit trap stops it.
     first half: the second needs an operator to keep one stream running past
     its 600 s and watch the destination, which the probe does not do (its
     trap stops every stream on exit).
+
+44. ANSWERED by the AskStage rehearsal of 2026-11-19 (attempt 3 and two
+    direct probes): `POST /rooms/:name/live-streaming/update` with
+    `layout.composition_id` answers 400 `invalid-request-error` "layout.composition_id
+    can only be set in a start* call, not on update", at +0 s, +1.5 s, +4 s
+    and +8 s after a 200 start. Every stage sync therefore failed and
+    `StageStream` stopped the stream within a second of starting it. The same
+    update WITHOUT `composition_id` (preset `custom`, `composition_params`,
+    `participants`) answered 200 `{"status":"sent"}` at every delay and the
+    RTMP receiver kept publishing. `UpdateStream` now omits `composition_id`;
+    the stream keeps the start's `daily:baseline` composition.
+    ANSWERED for item 34 by rehearsal attempt 4 (same day, this driver): one
+    continuous 1 min 43 s stream across 14 updates. The recording's colour
+    and tone markers show the caller added by an update in picture and sound
+    within about 1.3 s, and removed by the update after their transfer in both
+    within about 0.2 s. The same person in the private room was never in the
+    broadcast, and host and co-host stayed throughout. So `participants`
+    applies on update without `composition_id`, and an update that removes a
+    session drops it from the received stream.
 
 ## Answered by the first real Daily run (2026-11-13)
 

@@ -1,0 +1,23 @@
+:host {
+  display: inline-block;
+  flex: none;
+  width: var(--sms-size, 16px);
+  height: var(--sms-size, 16px);
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: sms-spin 0.9s linear infinite;
+}
+:host(.big) {
+  --sms-size: 32px;
+}
+@keyframes sms-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :host {
+    animation-duration: 3s;
+  }
+}

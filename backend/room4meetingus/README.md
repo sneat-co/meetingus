@@ -5,7 +5,7 @@ Reusable entry core for the meetingus group room. Products plug in through
 `facade4meetingus.RecordFactory`; the provider is reached only through
 `provider4meetingus.Transport`. HTTP endpoints (`room_enter`,
 `room_enter_status`, `room_state`) live in `api4meetingus` and are mounted only
-by `meetingus.ModuleWithRoom(...)`; `meetingus.Module()` is unchanged.
+by `meetingusext.ModuleWithRoom(...)`; `meetingusext.Module()` is unchanged.
 
 ## Stream-ended advisories
 
