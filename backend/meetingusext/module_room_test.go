@@ -1,4 +1,4 @@
-package meetingus
+package meetingusext
 
 import (
 	"context"
@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sneat-co/meetingus/backend/api4meetingus"
+	"github.com/sneat-co/meetingus/backend/const4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/meetingus/backend/contract4meetingus/roomtest"
+	"github.com/sneat-co/meetingus/backend/dbo4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/extension"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/api4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/const4meetingus"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus/roomtest"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/dbo4meetingus"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
 )
 
 type factory struct{}

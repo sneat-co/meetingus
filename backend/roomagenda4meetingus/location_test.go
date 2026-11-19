@@ -9,7 +9,7 @@ import (
 
 	"github.com/sneat-co/sneat-go-core/coretypes"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 func TestEntryPointsNeverPanic(t *testing.T) {
