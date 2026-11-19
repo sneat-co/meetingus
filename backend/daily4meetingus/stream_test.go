@@ -113,7 +113,9 @@ func TestStartStreamBody(t *testing.T) {
 	if len(s.reqs) != 1 || s.reqs[0].method != http.MethodPost || s.reqs[0].path != "/v1/rooms/"+room+"/live-streaming/start" {
 		t.Fatalf("%+v", s.reqs)
 	}
-	want := `{"instanceId":"` + instanceID + `","layout":{"composition_id":"daily:baseline","composition_params":{"showTextOverlay":true,"text.align_vertical":"bottom","text.content":"` + mark + `"},` +
+	want := `{"instanceId":"` + instanceID + `","width":1920,"height":1080,"layout":{"composition_id":"daily:baseline","composition_params":{` +
+		`"mode":"split","showImageOverlay":false,"showTextOverlay":true,"text.align_vertical":"bottom","text.content":"` + mark + `",` +
+		`"videoSettings.grid.highlightDominant":false,"videoSettings.margin.bottom_gu":0,"videoSettings.preferredParticipantIds":"sess-a,sess-b","videoSettings.split.direction":"auto-by-viewport"},` +
 		`"participants":{"audio":["sess-a","sess-b"],"video":["sess-a","sess-b"]},"preset":"custom"},` +
 		`"rtmpUrl":["` + rtmpURL + "/" + rtmpKey + `","rtmp://b.example.test/app/` + rtmpKey2 + `"],"maxDuration":10800}`
 	if g := normalise(t, []byte(s.reqs[0].body)); g != normalise(t, []byte(want)) {
@@ -176,7 +178,7 @@ func TestStartStreamWithoutOverlay(t *testing.T) {
 	if err := streamClient(t, s, nil).StartStream(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(s.reqs[0].body, `"composition_params":{"showTextOverlay":false}`) || strings.Contains(s.reqs[0].body, "text.content") {
+	if !strings.Contains(s.reqs[0].body, `"showTextOverlay":false`) || strings.Contains(s.reqs[0].body, "text.content") {
 		t.Fatal(s.reqs[0].body)
 	}
 }
@@ -187,7 +189,8 @@ func TestUpdateStreamBodyCarriesNoDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"instanceId":"` + instanceID + `","layout":{"composition_params":{"showTextOverlay":true,"text.align_vertical":"bottom","text.content":"` + mark + `"},"participants":{"audio":["sess-c"],"video":["sess-c"]},"preset":"custom"}}`
+	want := `{"instanceId":"` + instanceID + `","layout":{"composition_params":{"mode":"single","showImageOverlay":false,"showTextOverlay":true,"text.align_vertical":"bottom","text.content":"` + mark + `",` +
+		`"videoSettings.grid.highlightDominant":false,"videoSettings.margin.bottom_gu":0,"videoSettings.preferredParticipantIds":"sess-c"},"participants":{"audio":["sess-c"],"video":["sess-c"]},"preset":"custom"}}`
 	if s.reqs[0].path != "/v1/rooms/"+room+"/live-streaming/update" || normalise(t, []byte(s.reqs[0].body)) != normalise(t, []byte(want)) {
 		t.Fatalf("%+v", s.reqs)
 	}
@@ -507,8 +510,8 @@ func TestStreamMutationsNeverRetriedWithRetriesOn(t *testing.T) {
 		cl := mk(t, c)
 		_ = cl.StartStream(ctx, startReq())
 		_ = cl.UpdateStream(ctx, p.StreamUpdate{Room: room, Layout: startReq().Layout})
-		_ = cl.StopStream(ctx, room)
-		if len(s.reqs) != 3 {
+		_ = cl.StopStream(ctx, room) // one stop per instance
+		if len(s.reqs) != 4 {
 			t.Fatalf("retried: %d requests", len(s.reqs))
 		}
 	}

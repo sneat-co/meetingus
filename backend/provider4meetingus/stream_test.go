@@ -36,16 +36,17 @@ func assertNoStreamSecret(t *testing.T, label, got string) {
 
 func TestStreamMarkExact(t *testing.T) {
 	got, err := StreamMark("chan_1.x")
-	if err != nil || got != "🎙️ AskStage.tv  @chan_1.x" {
+	if err != nil || got != "AskStage.tv @chan_1.x" {
 		t.Fatalf("%q %v", got, err)
 	}
-	if !strings.Contains(got, "tv  @") || strings.Contains(got, "tv   @") {
-		t.Fatal("exactly two spaces before @")
+	if err := (StreamLayout{OnAir: []string{"s"}, Overlay: got, Mark: got}).Validate(); err != nil {
+		t.Fatalf("mark must be a valid overlay and mark: %v", err)
 	}
-	if err := (StreamLayout{OnAir: []string{"s"}, Overlay: got}).Validate(); err != nil {
-		t.Fatalf("mark must be a valid overlay: %v", err)
+	longest := strings.Repeat("a", MaxStreamMarkLen-len(StreamMarkPrefix))
+	if m, err := StreamMark(longest); err != nil || len(m) != MaxStreamMarkLen {
+		t.Fatalf("%q %v", m, err)
 	}
-	for _, bad := range []string{"", "a b", "@x", strings.Repeat("a", 65), "ä"} {
+	for _, bad := range []string{"", "a b", "@x", strings.Repeat("a", 65), "ä", longest + "a"} {
 		if _, err := StreamMark(bad); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatalf("%q accepted", bad)
 		}

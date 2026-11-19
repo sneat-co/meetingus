@@ -310,6 +310,94 @@ until the exit trap stops it.
     applies on update without `composition_id`, and an update that removes a
     session drops it from the received stream.
 
+45. ANSWERED by the AskStage layout probe of 2026-11-19 (two runs, one call
+    with three participants, frames checked on the RTMP receiver; the probe is
+    `rtmp_layout_probe_test.go` in the sneat-go rehearsal worktree, never
+    committed). Every start, update and stop answered 200 `{"status":"sent"}`.
+    - Two instances at once: a landscape and a portrait instance in the same
+      room started 0.6 s apart, both went on air, were updated independently
+      and stopped independently. `StopStream` stops both (landscape
+      `streamInstanceID`, unchanged; portrait `portraitInstanceID` =
+      UUIDv5(URL namespace, "meetingus-live-stream:" + room + "/portrait")).
+    - Size: top-level `width`/`height` on start; 1080x1920 gave a portrait
+      picture. `videoBitrate` (kbps) is sent only when set: a start with
+      `"videoBitrate": 7000` answered 200 (item 46); its effect is not
+      measurable with the probe's flat synthetic video (the recording averaged
+      ~230 kbps either way).
+    - Stage order: `videoSettings.preferredParticipantIds` (comma-separated
+      session ids) placed tiles in the given order, in grid, dominant and split.
+    - Portrait modes: `dominant` with `videoSettings.dominant.position: top`,
+      `splitPos: 0.5`, `followDomFlag: false`, `numChiclets: n-1` put the first
+      id full-width on top over a row of the others; `split` with
+      `videoSettings.split.direction: auto-by-viewport` stacked two on a
+      portrait picture, and (item 46) put two side by side, full height, on
+      landscape. Landscape grid with the default settings drew a white frame
+      around one tile (taken to be the dominant-speaker highlight); with
+      `videoSettings.grid.highlightDominant: false` (item 46) no tile had a
+      frame.
+    - Footer band: `videoSettings.margin.bottom_gu` 3 (landscape) and 4
+      (portrait) kept every tile above the band (1 gu = 30 px on a 1080-pixel
+      short side). The text overlay sits in the band. A ~42-character line at
+      `text.fontSize_gu` 1.6 overflowed the 1080-pixel portrait width (cut at
+      the right edge) and wrapped to two lines when longer; at `text.offset_y_gu`
+      -0.6 the descenders touched the bottom edge. Item 46 measured the
+      placement the driver now sends.
+    - Background image: declared on START only as
+      `layout.session_assets: {"images/bg.png": "<https url>"}` and shown with
+      `showImageOverlay: true`, `image.assetName: "bg.png"`,
+      `image.zPosition: "background"`, `image.fullScreen: true`,
+      `image.fullScreenScaleMode: "fill"`, in both orientations. Updates
+      never resend `session_assets` and answered 200 (whether an update can
+      switch to another asset declared at start is not visible in the
+      frames: full-bleed tiles covered it). The asset is ALWAYS declared under the
+      fixed name `images/bg.png`, whatever the URL's format or extension:
+      WebP bytes (`https://www.gstatic.com/webp/gallery/1.webp`) declared as
+      `images/webp.png` rendered full-screen, and custom backgrounds come from
+      the media edge as extension-less WebP URLs
+      (`https://media.sneat.co/m/{mediaID}/stream-landscape|stream-portrait`);
+      presets are PNG at askstage.tv.
+    - An extension-less PNG URL (`https://placehold.co/1080x1920/png`,
+      declared as `images/noext.png`) was accepted (update 200) but the frame
+      showed a plain dark colour, not the image; the stream kept running.
+      Whether the media-edge URL renders is confirmed only for the WebP form
+      above, not for that host; check the first real stream.
+
+46. ANSWERED by the review probe of 2026-11-19 (meetingus#38 review M4; two
+    runs, three synthetic participants, RTMP receiver recordings; the probe
+    program lived in a scratch directory and was not committed):
+    - Stop of a portrait instance that never started, while the landscape
+      instance was live: 400 `{"error":"invalid-request-error","info":"room
+      <name> does not have an active live stream with instance id <id>"}`
+      (`stoppedAlready`: success). The landscape recording ran on unbroken.
+      Stopping the portrait again after it was stopped: the same 400. So
+      `StopStream`'s second (portrait) stop is harmless for a landscape-only
+      stream.
+    - A landscape start with `"videoBitrate": 7000`, `"width": 1920`,
+      `"height": 1080` and `"backgroundColor": "#F6E3D3"`: 200
+      `{"status":"sent"}`; the received picture was 1920x1080.
+    - `backgroundColor` (start only) is the canvas colour: with no image the
+      area outside the tiles was #F2DDCD on the recording (#F6E3D3 after
+      encoding). With an image Daily cannot load (a 404 HTML URL declared as
+      `images/bg.png`), the portrait background was a flat #93AB8A grey-green,
+      NOT the fallback colour, and the stream kept running. So the colour is
+      the fallback only when no image is sent; a broken image is not replaced
+      by it. The preset URLs at
+      `https://askstage.tv/assets/stream-backgrounds/*.png` answered 404 on
+      2026-11-19: they must be live before a host sends them.
+    - Mark placement, landscape, 3 gu band, `text.align_vertical: bottom`,
+      `text.align_horizontal: center` (honoured: the line was centred),
+      `text.fontSize_gu` 1.6: `text.offset_y_gu` -1 clipped the descenders at
+      the bottom edge, -2 clipped more, -3 pushed the line out of the picture,
+      +1 lifted it fully into view, 0 centred it in the band. So a POSITIVE
+      offset moves the line up. The driver sends 0 for landscape. For portrait
+      (4 gu band, 1.2 gu font) it sends +1, derived from the same grid-unit
+      geometry; the portrait frame at -1 (this probe) clipped as landscape
+      did, and +1 is not yet captured on a portrait frame.
+    - With `highlightDominant: false`, grid tiles had no highlight frame;
+      `split` of two on landscape put them side by side, full height, and
+      `videoSettings.margin.bottom_gu: 0` (no band) let the tiles reach the
+      bottom edge.
+
 ## Answered by the first real Daily run (2026-11-13)
 
 Source: the qualification run report

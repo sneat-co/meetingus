@@ -22,9 +22,24 @@ const (
 	MaxStreamKeyLen = 512
 	// MaxStreamOverlayLen bounds the on-stream text overlay, in characters.
 	MaxStreamOverlayLen = 120
-	// StreamMarkPrefix is the on-stream mark before the channel handle. The
-	// two spaces before "@" are deliberate.
-	StreamMarkPrefix = "🎙️ AskStage.tv  @"
+	// StreamMarkPrefix is the on-stream mark before the channel handle. It
+	// is short so the whole mark fits one line of the footer band, portrait
+	// included (the 2026-11-19 probe frames clip or wrap a ~42-character line
+	// at 1.6 gu on a 1080-pixel-wide picture).
+	StreamMarkPrefix = "AskStage.tv @"
+	// MaxStreamMarkLen bounds StreamLayout.Mark, in characters: the prefix
+	// plus a YouTube handle (at most 30 characters) with room to spare.
+	MaxStreamMarkLen = 48
+	// MaxStreamBackgroundURLLen bounds StreamBackground.URL, in bytes.
+	MaxStreamBackgroundURLLen = 1024
+	// MinStreamVideoBitrate and MaxStreamVideoBitrate bound a non-zero
+	// StreamStart.VideoBitrate, in kbps.
+	MinStreamVideoBitrate = 6000
+	MaxStreamVideoBitrate = 8000
+	// MinStreamSide and MaxStreamSide bound a non-zero StreamStart.Width and
+	// Height, in pixels (Daily composes at most 1920 on the long side).
+	MinStreamSide = 320
+	MaxStreamSide = 1920
 	// DefaultStreamMaxDuration caps a stream whose StreamStart sets no
 	// MaxDuration: a lost or refused stop then costs at most this long,
 	// not the provider's own default (Daily: 15000 s). It covers a 70-minute
@@ -37,13 +52,81 @@ const (
 
 var streamChannelPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
-// StreamMark is the on-stream mark for a channel handle:
-// "🎙️ AskStage.tv  @{channel}" (two spaces before "@").
+// StreamMark is the short on-stream mark for a channel handle:
+// "AskStage.tv @{channel}". A mark longer than MaxStreamMarkLen is refused.
+// Put it in StreamLayout.Mark (or, for older callers, Overlay).
 func StreamMark(channel string) (string, error) {
-	if !streamChannelPattern.MatchString(channel) {
+	m := StreamMarkPrefix + channel
+	if !streamChannelPattern.MatchString(channel) || len(m) > MaxStreamMarkLen {
 		return "", NewError(KindInvalidRequest, "stream_mark", 0)
 	}
-	return StreamMarkPrefix + channel, nil
+	return m, nil
+}
+
+// StreamOrientation picks the shape of a stream and, at the provider, its
+// instance: a room may run one landscape and one portrait stream at once.
+type StreamOrientation string
+
+const (
+	// StreamLandscape is the 16:9 stream ("" means the same). Its provider
+	// instance is the one a room has always used.
+	StreamLandscape StreamOrientation = "landscape"
+	// StreamPortrait is the 9:16 (vertical) stream, run as a second instance.
+	StreamPortrait StreamOrientation = "portrait"
+)
+
+// Portrait reports the portrait orientation; anything else is landscape.
+func (o StreamOrientation) Portrait() bool { return o == StreamPortrait }
+
+// Valid reports a known orientation ("" counts as landscape).
+func (o StreamOrientation) Valid() bool {
+	return o == "" || o == StreamLandscape || o == StreamPortrait
+}
+
+// StreamBackground is a full-picture image behind the participants' video.
+// The provider fetches URL itself when the stream starts, so it must be a
+// public https image (PNG, JPEG or WebP; it need not have a file extension)
+// that is already served: send only URLs known to answer 200.
+//
+// Color is the fallback canvas: a solid "#RRGGBB" colour the provider
+// paints, without any fetch, wherever neither video nor image covers the
+// picture. Empty means DefaultStreamBackgroundColor. Measured with Daily
+// (daily4meetingus/testdata/README.md item 46): with no image the canvas is
+// this colour; an image Daily cannot load (a 404) is NOT replaced by it, the
+// background is then a flat grey-green, and the stream still runs.
+type StreamBackground struct {
+	URL   string
+	Color string
+}
+
+// DefaultStreamBackgroundColor is the fallback canvas colour: Sunrise warm
+// cream (CommittedMe/AskStage brand direction).
+const DefaultStreamBackgroundColor = "#F6E3D3"
+
+var streamColorPattern = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+
+// FallbackColor is Color, or DefaultStreamBackgroundColor when empty.
+func (b StreamBackground) FallbackColor() string {
+	if b.Color == "" {
+		return DefaultStreamBackgroundColor
+	}
+	return b.Color
+}
+
+// Validate checks an absolute https URL with a host, no user info and no
+// fragment, of visible ASCII and at most MaxStreamBackgroundURLLen bytes,
+// and an empty or "#RRGGBB" colour.
+func (b StreamBackground) Validate() error {
+	bad := NewError(KindInvalidRequest, "validate_stream_background", 0)
+	if !printableASCII(b.URL, MaxStreamBackgroundURLLen) || strings.Contains(b.URL, "#") ||
+		(b.Color != "" && !streamColorPattern.MatchString(b.Color)) {
+		return bad
+	}
+	u, err := url.Parse(b.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || !validPort(u.Port()) {
+		return bad
+	}
+	return nil
 }
 
 // StreamDestination is one RTMP output: the ingest URL and the stream key,
@@ -116,23 +199,36 @@ func (d StreamDestination) Target() Secret {
 }
 
 // StreamLayout is what the stream shows. OnAir lists the provider session ids
-// (as returned by Transport.Presence) whose video and audio go on air; it is
-// input only and never stored. Overlay is the optional on-stream text, for
-// example StreamMark(channel); empty means no overlay.
+// (as returned by Transport.Presence) whose video and audio go on air, in
+// STAGE ORDER (host, co-host, guests): the provider places them in that
+// order. It is input only and never stored.
 //
-// PROVISIONAL, PRIVACY: that ONLY the OnAir sessions are broadcast is not yet
-// verified against the provider. For Daily it rests on layout.participants,
-// which Daily's REST schema does not list; if Daily ignored it, EVERY camera
-// in the room would be broadcast. No host wiring may use this port until the
-// real-account probe (daily4meetingus/testdata/README.md question 34, script
-// live-stream-probe.sh) shows unselected sessions stay off the stream.
+// Mark is the short footer mark, for example StreamMark(channel), centred in
+// the footer band. Overlay is the older free text, kept for compatibility:
+// it is shown only when Mark is empty. FooterBand reserves a band at the
+// bottom of the picture that no video covers, so the mark never covers a
+// face. Orientation picks the provider instance (and shape) the layout is
+// for. Background is the image behind the video; nil means none.
+//
+// PRIVACY: only the OnAir sessions are broadcast. For Daily this rests on
+// layout.participants, which Daily's REST schema does not list; the
+// 2026-11-19 rehearsal measured it on a real account
+// (daily4meetingus/testdata/README.md item 44): a session added by an update
+// appeared and one removed by an update left the received stream, and a
+// person never selected was never broadcast.
 type StreamLayout struct {
-	OnAir   []string
-	Overlay string
+	OnAir       []string
+	Overlay     string // deprecated: use Mark
+	Mark        string
+	FooterBand  bool
+	Orientation StreamOrientation
+	Background  *StreamBackground
 }
 
-// Validate checks 1..MaxGroupConnections distinct session ids and a single-line
-// overlay of at most MaxStreamOverlayLen characters.
+// Validate checks 1..MaxGroupConnections distinct session ids, a single-line
+// overlay of at most MaxStreamOverlayLen characters, a single-line mark of at
+// most MaxStreamMarkLen characters, a known orientation and a valid
+// background.
 func (l StreamLayout) Validate() error {
 	bad := NewError(KindInvalidRequest, "validate_stream_layout", 0)
 	if len(l.OnAir) == 0 || len(l.OnAir) > MaxGroupConnections {
@@ -145,11 +241,18 @@ func (l StreamLayout) Validate() error {
 		}
 		seen[id] = true
 	}
-	if !utf8.ValidString(l.Overlay) || utf8.RuneCountInString(l.Overlay) > MaxStreamOverlayLen ||
-		strings.IndexFunc(l.Overlay, lineBreaking) >= 0 {
+	if !singleLine(l.Overlay, MaxStreamOverlayLen) || !singleLine(l.Mark, MaxStreamMarkLen) || !l.Orientation.Valid() {
 		return bad
 	}
+	if l.Background != nil {
+		return l.Background.Validate()
+	}
 	return nil
+}
+
+// singleLine: valid UTF-8, at most maxLen characters, no line break.
+func singleLine(s string, maxLen int) bool {
+	return utf8.ValidString(s) && utf8.RuneCountInString(s) <= maxLen && strings.IndexFunc(s, lineBreaking) < 0
 }
 
 // lineBreaking: control characters and the Unicode line/paragraph separators.
@@ -164,6 +267,35 @@ type StreamStart struct {
 	// no stop arrives. Zero means DefaultStreamMaxDuration; otherwise it must
 	// be whole seconds within MinStreamMaxDuration..MaxStreamMaxDuration.
 	MaxDuration time.Duration
+	// Width and Height are the picture size in pixels. Both zero means the
+	// orientation's default (Size); otherwise both are set, even, within
+	// MinStreamSide..MaxStreamSide and in the layout's orientation.
+	Width, Height int
+	// VideoBitrate is in kbps: zero means the provider default, otherwise
+	// MinStreamVideoBitrate..MaxStreamVideoBitrate.
+	VideoBitrate int
+}
+
+// Size is Width x Height, or the orientation's default when both are zero:
+// 1920x1080 landscape, 1080x1920 portrait.
+func (r StreamStart) Size() (width, height int) {
+	if r.Width == 0 && r.Height == 0 {
+		if r.Layout.Orientation.Portrait() {
+			return 1080, 1920
+		}
+		return 1920, 1080
+	}
+	return r.Width, r.Height
+}
+
+// validPicture checks the size and the bitrate.
+func (r StreamStart) validPicture() bool {
+	if r.VideoBitrate != 0 && (r.VideoBitrate < MinStreamVideoBitrate || r.VideoBitrate > MaxStreamVideoBitrate) {
+		return false
+	}
+	w, h := r.Size()
+	side := func(n int) bool { return n >= MinStreamSide && n <= MaxStreamSide && n%2 == 0 }
+	return side(w) && side(h) && r.Layout.Orientation.Portrait() == (h > w)
 }
 
 // EffectiveMaxDuration is MaxDuration, or DefaultStreamMaxDuration when unset.
@@ -175,10 +307,10 @@ func (r StreamStart) EffectiveMaxDuration() time.Duration {
 }
 
 // Validate checks the room name, 1..MaxStreamDestinations distinct valid
-// destinations, the layout and the max duration.
+// destinations, the layout, the max duration, the size and the bitrate.
 func (r StreamStart) Validate() error {
 	bad := NewError(KindInvalidRequest, "validate_stream_start", 0)
-	if !ValidRoomName(r.Room) || len(r.Destinations) == 0 || len(r.Destinations) > MaxStreamDestinations {
+	if !ValidRoomName(r.Room) || len(r.Destinations) == 0 || len(r.Destinations) > MaxStreamDestinations || !r.validPicture() {
 		return bad
 	}
 	if d := r.EffectiveMaxDuration(); d < MinStreamMaxDuration || d > MaxStreamMaxDuration || d%time.Second != 0 {
@@ -198,15 +330,17 @@ func (r StreamStart) Validate() error {
 	return r.Layout.Validate()
 }
 
-// LogValue logs only a safe summary: the room, how many destinations and
-// on-air sessions, and whether an overlay is set.
+// LogValue logs only a safe summary: the room, the orientation, how many
+// destinations and on-air sessions, and whether an overlay or mark is set.
 func (r StreamStart) LogValue() slog.Value {
-	return slog.GroupValue(slog.String("room", r.Room), slog.Int("destinations", len(r.Destinations)),
-		slog.Int("on_air", len(r.Layout.OnAir)), slog.Bool("overlay", r.Layout.Overlay != ""))
+	return slog.GroupValue(slog.String("room", r.Room), slog.String("orientation", string(r.Layout.Orientation)),
+		slog.Int("destinations", len(r.Destinations)), slog.Int("on_air", len(r.Layout.OnAir)),
+		slog.Bool("overlay", r.Layout.Overlay != "" || r.Layout.Mark != ""))
 }
 
-// StreamUpdate changes what a running stream shows (on-air sessions and
-// overlay). Destinations cannot be changed by an update: stop and start again.
+// StreamUpdate changes what a running stream shows (on-air sessions, mark,
+// background). Layout.Orientation picks the instance it updates.
+// Destinations cannot be changed by an update: stop and start again.
 type StreamUpdate struct {
 	Room   string
 	Layout StreamLayout
@@ -238,14 +372,25 @@ func (r StreamUpdate) Validate() error {
 // A StartStream with KindUnknownOutcome may have started the stream, and the
 // port has no read-back: call StopStream (or wait for the provider's
 // "stream started" event) BEFORE retrying StartStream. Implementations name
-// one fixed stream instance per room, so a retry cannot start a second
-// stream, but a provider "already streaming" refusal after a lost start would
-// still read as DefinitelyNotApplied.
+// one fixed stream instance per room and orientation, so a retry cannot
+// start a second stream of that orientation, but a provider "already
+// streaming" refusal after a lost start would still read as
+// DefinitelyNotApplied.
 type LiveStreamer interface {
 	StartStream(ctx context.Context, req StreamStart) error
 	UpdateStream(ctx context.Context, req StreamUpdate) error
-	// StopStream stops the room's stream. A room with no call or no stream
-	// is success. It is idempotent in effect: callers may always retry it, and
-	// should on KindUnknownOutcome.
+	// StopStream stops the room's streams, landscape AND portrait. A room
+	// with no call or no stream (of either orientation) is success. It is
+	// idempotent in effect: callers may always retry it, and should on
+	// KindUnknownOutcome. It tries both even when one fails.
 	StopStream(ctx context.Context, room string) error
+}
+
+// OrientationStopper is an OPTIONAL LiveStreamer extension, found by type
+// assertion: it stops only the room's stream of one orientation, with the
+// same success rules as StopStream. A LiveStreamer without it can still run
+// a portrait stream, but a portrait that must be stopped on its own can then
+// only be stopped with StopStream, which stops landscape too.
+type OrientationStopper interface {
+	StopOrientation(ctx context.Context, room string, o StreamOrientation) error
 }

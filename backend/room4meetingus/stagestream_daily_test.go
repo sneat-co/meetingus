@@ -110,7 +110,8 @@ func TestStageStreamDailyBlocksReplacementUntilStopConfirmed(t *testing.T) {
 				t.Fatalf("room did not roll over: epoch=%d room=%q", e.currentEpoch(), current)
 			}
 
-			script.expect(streamHTTPStep{room: old, action: "stop", status: tc.status})
+			// StopStream stops both instances (landscape, then portrait).
+			script.expect(streamHTTPStep{room: old, action: "stop", status: tc.status}, streamHTTPStep{room: old, action: "stop", status: tc.status})
 			_, err := stream.Start(e.ctx, stageSubject, mark, to)
 			if !errors.Is(err, ErrStreamNotCleared) || errors.Is(err, ErrStreamStopped) ||
 				p.KindOf(err) != tc.kind || p.StatusOf(err) != tc.status || !slices.Equal(stream.live[loc], []string{old}) {
@@ -118,6 +119,7 @@ func TestStageStreamDailyBlocksReplacementUntilStopConfirmed(t *testing.T) {
 			}
 
 			script.expect(
+				streamHTTPStep{room: old, action: "stop", status: http.StatusNotFound},
 				streamHTTPStep{room: old, action: "stop", status: http.StatusNotFound},
 				streamHTTPStep{room: current, action: "start", status: http.StatusOK},
 			)
@@ -135,6 +137,7 @@ func TestStageStreamDailyStopsAfterCancelledUpdateLosesResponse(t *testing.T) {
 	defer cancel()
 	script.expect(
 		streamHTTPStep{room: room, action: "update", cancel: cancel},
+		streamHTTPStep{room: room, action: "stop", status: http.StatusNotFound},
 		streamHTTPStep{room: room, action: "stop", status: http.StatusNotFound},
 	)
 	_, err := stream.Sync(ctx, stageSubject, mark)
