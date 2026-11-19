@@ -13,8 +13,10 @@ name: Frontend CI
 
 on:
   pull_request:
+    paths-ignore: ['backend/**', '.github/workflows/backend-ci.yml']
   push:
     branches: [main]
+    paths-ignore: ['backend/**', '.github/workflows/backend-ci.yml']
 
 permissions:
   contents: read
@@ -28,5 +30,26 @@ jobs:
     name: lint · test · build
     uses: sneat-co/cicd/.github/workflows/nx-ci.yml@main
     with:
-      working-directory: "."
-      targets: "lint test build"
+      working-directory: '.'
+      targets: 'lint test build'
+
+  meeting-e2e:
+    # Blocking, backend-free layout gate for the meeting room (consent prompt,
+    # agenda, endings): Vite serves @sneat/ext-meeting's sources, Playwright
+    # measures them in Chromium. Not an nx target, so never a cache hit.
+    name: ext-meeting layout e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: sneat-co/cicd/actions/setup-pnpm-node@main
+        with:
+          working-directory: '.'
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright test --config=libs/extensions/meetingus/meeting/e2e/playwright.config.ts
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: meeting-e2e-results
+          path: test-results/meeting-layout/
+          retention-days: 14
