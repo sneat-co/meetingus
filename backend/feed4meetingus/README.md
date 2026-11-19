@@ -16,7 +16,7 @@ The provider specifics sit behind `provider4meetingus.WebhookVerifier` and
 `EventParser`. The Daily implementation is the single file
 `daily4meetingus/webhook.go`, so a correction of the live format touches only
 that file. The HTTP endpoint `room_provider_events` is in `api4meetingus`. It
-is mounted only by `meetingus.ModuleWithRoom` when the room options include
+is mounted only by `meetingusext.ModuleWithRoom` when the room options include
 `room4meetingus.WithProviderFeed`.
 
 ## Decisions (fail-closed where the documents are silent or conflict)

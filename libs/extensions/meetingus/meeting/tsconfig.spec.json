@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "../../../../dist/out-tsc",
+    "module": "esnext",
+    "allowImportingTsExtensions": true,
+    "types": ["vitest/globals", "vitest/importMeta", "vite/client", "node"]
+  },
+  "files": ["src/test-setup.ts"],
+  "include": ["vite.config.mts", "src/**/*.spec.ts", "src/**/*.test.ts", "src/**/*.d.ts"],
+  "angularCompilerOptions": {
+    "extendedDiagnostics": {
+      "checks": {
+        "nullishCoalescingNotNullable": "suppress",
+        "optionalChainNotNullable": "suppress"
+      }
+    }
+  }
+}

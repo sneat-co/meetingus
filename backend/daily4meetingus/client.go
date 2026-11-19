@@ -167,7 +167,9 @@ func statusError(op string, res *http.Response, mutation bool) *p.Error {
 }
 
 // once performs one HTTP attempt into out. Errors never include the key, the URL or any body.
-func (c *Client) once(ctx context.Context, op, method, path string, payload []byte, out any, mutation bool) *p.Error {
+// When errBody is set, a non-2xx answer's body (at most 4096 bytes) is kept
+// there for the caller to classify; it is never logged or returned.
+func (c *Client) once(ctx context.Context, op, method, path string, payload []byte, out any, mutation bool, errBody *[]byte) *p.Error {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(payload))
@@ -182,7 +184,10 @@ func (c *Client) once(ctx context.Context, op, method, path string, payload []by
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096)) // let the connection be reused
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 4096)) // also lets the connection be reused
+		if errBody != nil {
+			*errBody = b
+		}
 		return statusError(op, res, mutation)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, ResponseLimit+1))
@@ -202,7 +207,7 @@ func doJSON[T any](c *Client, ctx context.Context, op, method, path string, body
 	}
 	for attempt := 0; ; attempt++ {
 		var out T
-		e := c.once(ctx, op, method, path, payload, &out, !idempotent)
+		e := c.once(ctx, op, method, path, payload, &out, !idempotent, nil)
 		if e == nil {
 			return out, nil
 		}
@@ -565,12 +570,19 @@ func (c *Client) Presence(ctx context.Context, room string) ([]p.PresentParticip
 		data = data[:maxPresence]
 	}
 	out := make([]p.PresentParticipant, 0, len(data))
+	sessionOwners := make(map[string]string, len(data))
 	at := map[string]int{} // user id -> index in out
 	for _, x := range data {
 		alias, slot, ok := p.SplitUserID(x.UserID)
 		if x.Room != room || !p.ValidOpaqueID(x.ID) || !ok || x.JoinTime.Unix() <= 0 || x.JoinTime.Year() >= 2100 {
 			return nil, mismatch(op)
 		}
+		// An ejection addresses the session ID. Reject conflicting ownership
+		// before per-device deduplication can hide the earlier row.
+		if owner, seen := sessionOwners[x.ID]; seen && owner != x.UserID {
+			return nil, mismatch(op)
+		}
+		sessionOwners[x.ID] = x.UserID
 		pp := p.PresentParticipant{SessionID: x.ID, UserID: x.UserID, Alias: alias, Slot: slot, JoinedAt: x.JoinTime}
 		if i, dup := at[x.UserID]; dup {
 			if x.JoinTime.After(out[i].JoinedAt) {
