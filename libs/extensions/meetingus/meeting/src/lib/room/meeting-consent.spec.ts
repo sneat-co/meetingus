@@ -3,7 +3,7 @@ import {
   consentDisclosure,
   consentRequest,
   consentState,
-} from '@sneat/extension-meetingus/testing';
+} from '@sneat/extension-meetingus-ui/testing';
 import {
   IMeetingConsentLabels,
   IMeetingConsentRequest,

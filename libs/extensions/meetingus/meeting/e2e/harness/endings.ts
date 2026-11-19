@@ -21,7 +21,7 @@
 import '../../styles/meeting-room-theme.css';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
-import { DailyRoomAdapter } from '@sneat/extension-meetingus/daily';
+import { DailyRoomAdapter } from '@sneat/extension-meetingus-ui/daily';
 import {
   IMeetingRoomEnterResponse,
   IMeetingRoomEntry,

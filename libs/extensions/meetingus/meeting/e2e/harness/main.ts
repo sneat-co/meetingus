@@ -1,6 +1,6 @@
 // The room with a recording-consent prompt, for the layout test: the
 // library's own components, the fake media adapter and the fixtures (the
-// testing entry's own `@sneat/extension-meetingus` import is aliased to the same
+// testing entry's own `@sneat/extension-meetingus-ui` import is aliased to the same
 // sources by vite.config.mts).
 // Query: cs=<consent state> lang=en|de|ru ag=turn|topic (the agenda beside
 // the call: a turn, or the backend's agenda-items golden with a running topic

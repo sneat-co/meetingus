@@ -16,7 +16,7 @@ import type {
   DailyParticipant,
   DailyTrackState,
 } from '@daily-co/daily-js';
-import type { DailyApi, DailyCallPort } from '@sneat/extension-meetingus/daily';
+import type { DailyApi, DailyCallPort } from '@sneat/extension-meetingus-ui/daily';
 
 let nextTrack = 1;
 
