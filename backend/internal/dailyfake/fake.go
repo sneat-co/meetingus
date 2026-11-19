@@ -633,6 +633,8 @@ func (f *Fake) mintToken(in []byte) (int, []byte) {
 			RecordingUI json.RawMessage `json:"enable_recording_ui"`
 			StartCloud  json.RawMessage `json:"start_cloud_recording"`
 			Transcribe  json.RawMessage `json:"auto_start_transcription"`
+			AudioOff    bool            `json:"start_audio_off"`
+			VideoOff    bool            `json:"start_video_off"`
 			Permissions struct {
 				Presence *bool           `json:"hasPresence"`
 				Send     *bool           `json:"canSend"`
@@ -650,9 +652,12 @@ func (f *Fake) mintToken(in []byte) (int, []byte) {
 			return apiError(http.StatusBadRequest, "owner, recording and admin rights are refused")
 		}
 	}
-	// Our tokens must never hide a participant from presence or mute/deafen them.
-	if pm := pr.Permissions; pm.Presence == nil || !*pm.Presence || pm.Send == nil || !*pm.Send || !pm.Receive["base"] {
-		return apiError(http.StatusBadRequest, "tokens must grant presence, send and receive")
+	// Our tokens must never hide a participant from presence or deafen them.
+	// A sending token starts with camera and microphone on; only a view-only
+	// token withholds send, and it starts with both off.
+	if pm := pr.Permissions; pm.Presence == nil || !*pm.Presence || pm.Send == nil || !pm.Receive["base"] ||
+		pr.AudioOff == *pm.Send || pr.VideoOff == *pm.Send {
+		return apiError(http.StatusBadRequest, "tokens must grant presence, send (none for a view-only token) and receive")
 	}
 	f.tokSeq++
 	tok := FakeToken(pr.Room, pr.User, pr.Nbf, pr.Exp, f.tokSeq)

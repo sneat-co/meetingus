@@ -502,7 +502,7 @@ type lifecycleInput struct {
 // reads again): a schedule outage never closes a room.
 func (s *Service) lifecycleSchedule(ctx context.Context, tx dal.ReadTransaction, b ProductBinding, loc Location) *c.Schedule {
 	sched, err := b.Schedule.Schedule(ctx, readOnly{tx: tx}, c.Subject{Product: loc.Product, SpaceID: loc.SpaceID, MeetingID: loc.MeetingID})
-	if err != nil || !validSchedule(sched, loc) {
+	if err != nil || !validSchedule(sched, loc, b.Room) {
 		logus.Warningf(ctx, "meetingus room: sweep schedule unavailable: session=%s", loc.MeetingID)
 		return nil
 	}
@@ -671,11 +671,14 @@ func (s *Service) cleanup(ctx context.Context, g *GateRecord) providerWork {
 		for _, pp := range present {
 			ids = append(ids, pp.SessionID)
 		}
-		switch err := t.Eject(ctx, g.RoomName, ids...); {
-		case err == nil:
-			work.ejected = len(ids)
-		case !errors.Is(err, p.ErrNotLive):
-			logus.Warningf(ctx, "meetingus room: eject before delete failed (the delete ends the connections): kind=%s", p.KindOf(err))
+		// a full show room with churn lists more than one eject call takes
+		for batch := range slices.Chunk(ids, p.MaxEjectIDs) {
+			switch err := t.Eject(ctx, g.RoomName, batch...); {
+			case err == nil:
+				work.ejected += len(batch)
+			case !errors.Is(err, p.ErrNotLive):
+				logus.Warningf(ctx, "meetingus room: eject before delete failed (the delete ends the connections): kind=%s", p.KindOf(err))
+			}
 		}
 	}
 	if err := t.CloseRoom(ctx, g.RoomName); err != nil {
