@@ -310,8 +310,9 @@ func (w *ViewerReceiveWorker) dueRooms(now time.Time) map[c.Subject]bool {
 
 // watchNext is when RunDue next looks at its watched rooms (zero: all
 // settled), dropping each room once it is settled for this call: synced
-// successfully in this call (after sync sequence callStart; a later hint syncs inline in its own
-// request), dropped from tracking, or failing with no viewer known to eject
+// successfully in this call with no hint arriving during that sync (after
+// sync sequence callStart; a hint after the sync ends syncs inline in its
+// own request), dropped from tracking, or failing with no viewer known to eject
 // for EjectAfter (blind). A room whose sync is in flight elsewhere (Start's,
 // or an inline hint's), or that is due but found no free slot, is polled
 // (never a zero wait); a failing room is looked at when it is due.
@@ -536,17 +537,22 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 	}
 	if res.Room != "" && res.Room != r.room {
 		// a new epoch: nothing of the old one holds
-		r.room, r.applied, r.viewers, r.confirmed = res.Room, nil, nil, nil
+		r.room, r.applied, r.viewers, r.confirmed, r.blindSince = res.Room, nil, nil, nil, time.Time{}
 	}
 	if len(res.Viewers) > 0 {
-		r.viewers = res.Viewers
+		r.viewers, r.blindSince = res.Viewers, time.Time{}
 	}
 	if err == nil {
 		if res.Sent > 0 {
 			r.confirmed = &receiveKnown{room: res.Room, applied: res.From, viewers: res.Viewers, at: now}
 		}
-		w.syncSeq++
-		r.applied, r.failingSince, r.blindSince, r.backoff, r.syncedSeq = res.From, time.Time{}, time.Time{}, 0, w.syncSeq
+		if !hinted {
+			// settles the room for RunDue; a sync that saw a hint arrive
+			// may have read the stage before that change, so it does not
+			w.syncSeq++
+			r.syncedSeq = w.syncSeq
+		}
+		r.applied, r.failingSince, r.blindSince, r.backoff = res.From, time.Time{}, time.Time{}, 0
 		next := now.Add(w.jitter(w.l.Reconcile))
 		if now.Before(r.settleUntil) {
 			next = earlier(next, now.Add(w.jitter(w.l.SettleEvery)))
@@ -611,7 +617,7 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 	if r.room == room {
 		// every viewer we knew is gone; anyone who re-enters gets a token
 		// from the stage of their entry (Enter)
-		r.viewers, r.applied, r.failingSince = nil, res.From, time.Time{}
+		r.viewers, r.applied, r.failingSince, r.blindSince = nil, res.From, time.Time{}, time.Time{}
 	}
 }
 

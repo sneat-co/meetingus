@@ -1357,3 +1357,29 @@ func TestViewerReceiveTrackRowsCap(t *testing.T) {
 		t.Fatal(len(w.rooms), logs.all())
 	}
 }
+
+// Delta review of r6: a successful sync during which a hint arrived (so the
+// hint did not sync inline, and the sync may have read the stage before that
+// change) does not settle the room for RunDue; one without a hint does.
+func TestViewerReceiveHintedSyncDoesNotSettle(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(viewerID, c.KindViewer, 1)
+	w := newWorker(t, e, ViewerReceiveLimits{})
+	w.Hint(e.ctx, stageSubject)
+	w.mu.Lock()
+	w.rooms[stageSubject].running = true
+	w.mu.Unlock()
+	e.tr.presenceHook = func() { w.Hint(e.ctx, stageSubject) } // arrives during the sync
+	w.sync(e.ctx, stageSubject)
+	e.tr.presenceHook = nil
+	if r := w.roomOf(stageSubject); r.syncedSeq != 0 || !r.due.Equal(e.clk.Now()) {
+		t.Fatalf("a hinted sync settled the room: %+v", r)
+	}
+	w.mu.Lock()
+	w.rooms[stageSubject].running = true
+	w.mu.Unlock()
+	w.sync(e.ctx, stageSubject)
+	if r := w.roomOf(stageSubject); r.syncedSeq != 1 {
+		t.Fatalf("an unhinted sync did not settle the room: %+v", r)
+	}
+}
