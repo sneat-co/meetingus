@@ -1292,6 +1292,24 @@ describe('MeetingRoomComponent', () => {
       expect(host.events).toEqual(['entered']);
     });
 
+    it('a viewer comes back as a viewer: the automatic rejoin sends viewOnly with camera and mic off', async () => {
+      host.viewOnly.set(true);
+      await inCall();
+      goOffline();
+      adapter.dropConnection();
+      adapter.failConnection('offline');
+      await tick();
+      goOnline();
+      await tick();
+      expect(adapter.joinRequests.length).toBe(2);
+      expect(adapter.joinRequests[1]).toMatchObject({
+        viewOnly: true,
+        startCameraOn: false,
+        startMicOn: false,
+      });
+      expect(state()).toBe('joined');
+    });
+
     it('online (Daily gave up, the network is back): tries at once, backs off after a failed try, and gets in', async () => {
       await inCall();
       let n = 0;
@@ -2436,6 +2454,25 @@ describe('MeetingRoomComponent', () => {
       await settle();
       expect(adapter.micOn()).toBe(false);
       expect(adapter.cameraOn()).toBe(false);
+    });
+
+    it('keeps controls hidden and presses unrecorded when the flag flips off mid-call', async () => {
+      adapter.setDevices({
+        cameras: [
+          { id: 'c1', label: 'One' },
+          { id: 'c2', label: 'Two' },
+        ],
+        microphones: [],
+        speakers: [],
+      });
+      host.viewOnly.set(true);
+      await settle();
+      await enter();
+      host.viewOnly.set(false);
+      await settle();
+      expect(q('[data-testid="mic-toggle"]')).toBeNull();
+      expect(q('[data-testid="camera-toggle"]')).toBeNull();
+      expect(q('[data-testid="settings"]')).toBeNull();
     });
 
     it('is the usual room when off: camera check, controls, no viewOnly flag', async () => {

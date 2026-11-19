@@ -272,7 +272,12 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     }
     let s: ISession;
     try {
-      s = kept ?? (await this.open(request.container.ownerDocument));
+      s =
+        kept ??
+        (await this.open(
+          request.container.ownerDocument,
+          request.viewOnly === true,
+        ));
     } catch (e) {
       if (this.destroyed) throw new Error('adapter destroyed', { cause: e });
       return this.settle(gen, { status: 'failed', ...this.failureOf(e) });
@@ -523,9 +528,9 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
    * `open()` of this adapter is settled and its caller has kept or let go of
    * its call object (Check camera, then Join, before daily-js has loaded).
    */
-  private open(doc: Document): Promise<ISession> {
+  private open(doc: Document, viewOnly = false): Promise<ISession> {
     const before = this.opening;
-    const next = before.then(() => this.create(doc));
+    const next = before.then(() => this.create(doc, viewOnly));
     // Resolves a turn after `next`: its caller (which awaits `next` itself)
     // runs first and releases a call object it no longer wants.
     this.opening = next.then(
@@ -535,7 +540,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     return next;
   }
 
-  private async create(doc: Document): Promise<ISession> {
+  private async create(doc: Document, viewOnly = false): Promise<ISession> {
     const daily = await this.load();
     await released;
     if (this.destroyed) throw new Error('adapter destroyed');
@@ -567,7 +572,8 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       gone,
       endGone,
       mode: 'preview',
-      viewOnly: false,
+      // Before `wire`: no device event can list devices for a viewer.
+      viewOnly,
       wanted: { video: false, audio: false },
       joinedOnce: false,
       closed: false,

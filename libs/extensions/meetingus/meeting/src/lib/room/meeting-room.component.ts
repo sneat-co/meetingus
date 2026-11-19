@@ -412,7 +412,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
             [cameraOn]="cameraOn()"
             [devices]="devices()"
             [ownControls]="!!adapter().drawsOwnControls"
-            [viewOnly]="viewOnly()"
+            [viewOnly]="sendBlocked()"
             [exiting]="exiting()"
             (micToggle)="toggleMic()"
             (cameraToggle)="toggleCamera()"
@@ -547,6 +547,12 @@ export class MeetingRoomComponent {
    * `canSend: false`).
    */
   readonly viewOnly = input(false);
+  /** The mode the call (re)joined with: a flip mid-call waits for a rejoin. */
+  private readonly joinedViewOnly = signal(false);
+  /** No mic or camera control or choice: a viewer now, or joined as one. */
+  protected readonly sendBlocked = computed(
+    () => this.viewOnly() || this.joinedViewOnly(),
+  );
   /** How long "Check camera" may wait for the picture before it gives up. */
   readonly previewTimeoutMs = input(20000);
   /** The small touches, each on unless set to `false` here (see `IMeetingRoomDelight`). */
@@ -1728,6 +1734,7 @@ export class MeetingRoomComponent {
         let joinError = false;
         // Read now: a change made while this entry waited for it counts.
         const viewOnly = this.viewOnly();
+        this.joinedViewOnly.set(viewOnly);
         const { mic: micOn, camera: cameraOn } = this.entryMedia(rejoin);
         // `'join'` only when `join` is called next, in this same task, with
         // the camera on: the adapter may hand its camera to the call.
@@ -1921,14 +1928,14 @@ export class MeetingRoomComponent {
   }
 
   protected toggleMic(): void {
-    if (this.viewOnly()) return;
+    if (this.sendBlocked()) return;
     const on = !this.micOn();
     this.choose({ mic: on });
     this.adapter().setMicOn(on);
   }
 
   protected toggleCamera(): void {
-    if (this.viewOnly()) return;
+    if (this.sendBlocked()) return;
     const on = !this.cameraOn();
     this.choose({ camera: on });
     this.adapter().setCameraOn(on);
@@ -1941,7 +1948,7 @@ export class MeetingRoomComponent {
   }
 
   protected selectDevice(kind: MeetingDeviceKind, id: string): void {
-    if (this.viewOnly()) return;
+    if (this.sendBlocked()) return;
     this.adapter().selectDevice(kind, id);
   }
 }
