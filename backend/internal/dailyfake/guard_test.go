@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const fakeImportSuffix = "/meetingus/internal/dailyfake"
+const fakeImportSuffix = "/meetingus/backend/internal/dailyfake"
 
 // offenders lists non-test .go files outside the dailyfake directory that
 // import dailyfake.
@@ -72,7 +72,7 @@ func TestGuardDetectsViolation(t *testing.T) {
 		}
 	}
 	imp := `package x
-import _ "example.com/m/meetingus/internal/dailyfake"
+import _ "example.com/m/meetingus/backend/internal/dailyfake"
 `
 	write("prod/prod.go", imp)
 	write("prod/prod_test.go", imp)       // tests may import it

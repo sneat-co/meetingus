@@ -91,7 +91,7 @@ func TestFakes(t *testing.T) {
 	var _ c.AgendaPlanSource = (*AgendaPlan)(nil)
 }
 
-const importSuffix = "/meetingus/contract4meetingus/roomtest"
+const importSuffix = "/meetingus/backend/contract4meetingus/roomtest"
 
 // offenders lists non-test .go files outside roomtest that import roomtest.
 func offenders(t *testing.T, root string) []string {
@@ -147,7 +147,7 @@ func TestGuardDetectsViolation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	imp := "package x\nimport _ \"example.com/m/meetingus/contract4meetingus/roomtest\"\n"
+	imp := "package x\nimport _ \"example.com/m/meetingus/backend/contract4meetingus/roomtest\"\n"
 	write("prod/prod.go", imp)
 	write("prod/prod_test.go", imp)
 	write("roomtest/inside.go", imp)
