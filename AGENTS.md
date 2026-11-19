@@ -1,7 +1,7 @@
 # AI agent guidance
 
 This is **meetingus**, the implementation repo of the meetings extension:
-the Angular library `@sneat/ext-meeting` under `libs/extensions/meetingus/`,
+the Angular library `@sneat/extension-meetingus` under `libs/extensions/meetingus/`,
 the Go module `github.com/sneat-co/meetingus/backend` under `backend/`, and a
 dev app in `apps/meetingus-app`. The library moved here with its git history
 from sneat-apps (`libs/meeting`, deleted there); this repo is its only source
@@ -13,7 +13,7 @@ retrospectives) are planned to sit beside the core.
 The extension's contract, when it gets one, lives in `sneat-co/sneat-ext-contracts`
 (`libs/meetingus/`), not here. Keep implementation internals in this repo.
 
-`@sneat/ext-meeting` is released by bumping its `package.json` version; the push
+`@sneat/extension-meetingus` is released by bumping its `package.json` version; the push
 to `main` publishes it (README, "Frontend"). Nothing deploys from this repo.
 
 Build against the shared platform standards.

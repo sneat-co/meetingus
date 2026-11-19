@@ -4,7 +4,7 @@
  * <sneat-meeting-recording-status>, <sneat-meeting-entry-wait>); inside a
  * room they take the room's tokens, the dark stage's included. Include this file once in the host
  * app's global styles, for example in angular.json:
- *   "styles": ["node_modules/@sneat/ext-meeting/styles/meeting-room-theme.css"]
+ *   "styles": ["node_modules/@sneat/extension-meetingus/styles/meeting-room-theme.css"]
  * (inside this monorepo: libs/extensions/meetingus/meeting/styles/meeting-room-theme.css).
  *
  * Each token reads --sneat-meeting-room-<name> first, then Ionic's variable,

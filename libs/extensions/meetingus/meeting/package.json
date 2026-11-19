@@ -1,6 +1,6 @@
 {
-  "name": "@sneat/ext-meeting",
-  "version": "0.3.1",
+  "name": "@sneat/extension-meetingus",
+  "version": "0.4.1",
   "license": "SEE LICENSE IN LICENSE",
   "publishConfig": {
     "access": "public"

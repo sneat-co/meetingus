@@ -35,9 +35,9 @@ jobs:
 
   meeting-e2e:
     # Blocking, backend-free layout gate for the meeting room (consent prompt,
-    # agenda, endings): Vite serves @sneat/ext-meeting's sources, Playwright
+    # agenda, endings): Vite serves @sneat/extension-meetingus's sources, Playwright
     # measures them in Chromium. Not an nx target, so never a cache hit.
-    name: ext-meeting layout e2e
+    name: extension-meetingus layout e2e
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
