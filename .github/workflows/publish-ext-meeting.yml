@@ -51,7 +51,10 @@ jobs:
           npm publish "$dist" --access public --dry-run
           exit $?
         fi
-        if npm view "$name@$version" version >/dev/null 2>&1; then
+        # Asked without the token (the package is public), so an expired
+        # NPM_TOKEN never turns a push without a version bump into a failure.
+        published="$(NPM_CONFIG_USERCONFIG=/dev/null npm view "$name@$version" version 2>/dev/null || true)"
+        if [ "$published" = "$version" ]; then
           echo "$name@$version is already on npm: nothing to publish."
           exit 0
         fi

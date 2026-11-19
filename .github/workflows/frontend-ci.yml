@@ -13,8 +13,10 @@ name: Frontend CI
 
 on:
   pull_request:
+    paths-ignore: ['backend/**', '.github/workflows/backend-ci.yml']
   push:
     branches: [main]
+    paths-ignore: ['backend/**', '.github/workflows/backend-ci.yml']
 
 permissions:
   contents: read

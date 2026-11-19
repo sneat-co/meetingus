@@ -53,3 +53,7 @@ vitest.config.*.timestamp*
 .nx/polygraph
 .nx/self-healing
 __screenshots__/
+
+# Playwright output
+/test-results/
+/playwright-report/
