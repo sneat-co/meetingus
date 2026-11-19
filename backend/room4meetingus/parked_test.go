@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus/roomtest"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
+	"github.com/sneat-co/meetingus/backend/contract4meetingus/roomtest"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 // sibling is a second service on the same database bound only to another

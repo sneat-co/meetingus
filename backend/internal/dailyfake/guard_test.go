@@ -52,8 +52,8 @@ func offenders(t *testing.T, root string) []string {
 }
 
 func TestNoProductionImportsOfDailyfake(t *testing.T) {
-	// backend root: .../backend/pkg/extensions/meetingus/internal/dailyfake
-	root := filepath.Join("..", "..", "..", "..", "..")
+	// backend root: .../backend/internal/dailyfake
+	root := filepath.Join("..", "..")
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatal("backend root not found", err)
 	}

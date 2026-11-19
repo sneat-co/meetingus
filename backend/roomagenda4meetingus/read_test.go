@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	agenda "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/agenda4meetingus"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	agenda "github.com/sneat-co/meetingus/backend/agenda4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 func TestNew(t *testing.T) {

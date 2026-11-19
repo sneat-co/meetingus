@@ -8,7 +8,7 @@ import (
 	"github.com/dal-go/dalgo/dal"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 // Seams for the agenda endpoints (F16b, roomagenda4meetingus). Additive: the
@@ -42,7 +42,7 @@ func (s *Service) Product(id coretypes.ExtID) (ProductBinding, bool) {
 }
 
 // HasAgenda reports whether some product binding has an agenda plan source
-// (meetingus.ModuleWithRoom mounts the agenda endpoints only then).
+// (meetingusext.ModuleWithRoom mounts the agenda endpoints only then).
 func (s *Service) HasAgenda() bool {
 	for _, b := range s.cf.products {
 		if b.Agenda != nil {
@@ -53,7 +53,7 @@ func (s *Service) HasAgenda() bool {
 }
 
 // HasConsentMembers reports whether some product binding shows the
-// per-member consent status (ConsentMemberStatusVisible; meetingus.ModuleWithRoom
+// per-member consent status (ConsentMemberStatusVisible; meetingusext.ModuleWithRoom
 // mounts room_consent_members only then).
 func (s *Service) HasConsentMembers() bool {
 	for _, b := range s.cf.products {
@@ -65,7 +65,7 @@ func (s *Service) HasConsentMembers() bool {
 }
 
 // HasConsent reports whether some product binding has a disclosure source
-// (meetingus.ModuleWithRoom mounts the consent endpoints only then).
+// (meetingusext.ModuleWithRoom mounts the consent endpoints only then).
 func (s *Service) HasConsent() bool {
 	for _, b := range s.cf.products {
 		if b.Disclosure != nil {
