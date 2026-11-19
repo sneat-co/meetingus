@@ -19,7 +19,7 @@ The endpoints are in `api4meetingus`:
 - `room_consent_members` lists who agreed, only under the product's policy
   (decision 16).
 
-`meetingus.ModuleWithRoom` mounts them when at least one product binding has
+`meetingusext.ModuleWithRoom` mounts them when at least one product binding has
 a `Disclosure` source. They do not need a provider feed.
 
 ## Stored state

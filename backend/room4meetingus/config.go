@@ -3,9 +3,11 @@ package room4meetingus
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
+	"github.com/dal-go/record"
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 	"github.com/sneat-co/meetingus/backend/facade4meetingus"
 	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
@@ -109,10 +111,21 @@ func (e *RateLimitedError) Is(target error) bool { return target == ErrRateLimit
 // ProductBinding binds one product's ports. Meetings is the product's
 // canonical meeting record factory; its ExtensionID must equal Product.
 type ProductBinding struct {
-	Product   coretypes.ExtID
-	Authority c.EntryAuthority
-	Schedule  c.ScheduleSource
-	Meetings  facade4meetingus.RecordFactory
+	// RequireBroadcastConsent excludes every on-air participant without valid
+	// affirmative broadcast consent. This trusted, nonstored product binding
+	// cannot be overridden by a request. False preserves absent-consent behavior
+	// for noncallers; present withdrawal/removal/malformed consent always excludes.
+	RequireBroadcastConsent bool
+	// TurnExpiry opts this product into atomic turn-deadline scheduling and
+	// product-owned cleanup. Nil preserves the existing lifecycle behavior.
+	TurnExpiry c.TurnExpiryPreparer
+	Product    coretypes.ExtID
+	Authority  c.EntryAuthority
+	Schedule   c.ScheduleSource
+	Meetings   facade4meetingus.RecordFactory
+	// ExistingSubject returns the canonical, product-owned group for an isolated
+	// conversation. Its record must already exist and is never created by the room.
+	ExistingSubject func(Location) (*record.Key, error)
 	// Agenda is the product's agenda plan (F16b). Optional: without it the
 	// room serves no agenda for the product (roomagenda4meetingus).
 	Agenda c.AgendaPlanSource
@@ -132,7 +145,68 @@ type ProductBinding struct {
 	// Roster is the session's expected members and mentor for that list
 	// (required when ConsentMemberStatusVisible, unused otherwise).
 	Roster c.SessionRosterSource
+	// Kinds are the participant kinds the product's decisions may carry.
+	// Optional: empty means c.GroupKinds (member and mentor), the behaviour
+	// before show kinds existed. A show product sets c.ShowKinds. A decision
+	// of any other kind is malformed (authority_unavailable).
+	Kinds c.KindSet
+	// Room is the provider room profile of the product's rooms. Optional:
+	// empty is RoomGroup (12 connections, the behaviour before show rooms);
+	// a show product sets RoomShow (10).
+	Room RoomKind
+	// InProcessOnly hides the product from the generic HTTP room endpoints
+	// (room_enter, room_state, agenda, consent): they answer for it exactly
+	// as for an unknown product, and only the product's own routes reach the
+	// room, in process. For a product whose clients must never send or learn
+	// Space and meeting ids (AskStage, show-length C11). Default false: the
+	// endpoints serve the product, the behaviour before (CommittedMe).
+	InProcessOnly bool
 }
+
+// UnservedProduct is the stand-in the HTTP endpoints pass for a product that
+// is InProcessOnly. It can never be bound (config refuses it), so the room
+// answers it as an unknown product.
+const UnservedProduct coretypes.ExtID = "unservedproduct"
+
+// ServesHTTP reports whether the generic HTTP endpoints may pass product to
+// the room: false only for a bound InProcessOnly product. An unbound product
+// is served, so the room gives its own unknown-product answer.
+func (s *Service) ServesHTTP(product coretypes.ExtID) bool {
+	b, ok := s.cf.products[product]
+	return !ok || !b.InProcessOnly
+
+}
+
+// RoomKind selects a product's provider room profile.
+type RoomKind string
+
+const (
+	// RoomGroup is the group room: p.GroupProfile, p.MaxGroupConnections.
+	RoomGroup RoomKind = ""
+	// RoomShow is the show room: p.ShowProfile, p.MaxShowConnections.
+	RoomShow RoomKind = "show"
+	// RoomPrivateConversation only admits in-process product decisions and has no recording or streaming surface.
+	RoomPrivateConversation RoomKind = "private_conversation"
+)
+
+// Validate recognises the supported room kinds.
+func (k RoomKind) Validate() error {
+	if k != RoomGroup && k != RoomShow && k != RoomPrivateConversation {
+		return ErrInvalidConfig
+	}
+	return nil
+}
+
+// Profile is the provider room profile of the kind, expiring at expiresAt.
+func (k RoomKind) Profile(expiresAt time.Time) p.RoomProfile {
+	if k == RoomShow {
+		return p.ShowProfile(expiresAt)
+	}
+	return p.GroupProfile(expiresAt)
+}
+
+// MaxConnections is the kind's connection cap.
+func (k RoomKind) MaxConnections() int { return k.Profile(time.Time{}).MaxConnections }
 
 // IntentFailure describes an entry whose intent could not be written.
 type IntentFailure struct {
@@ -140,20 +214,37 @@ type IntentFailure struct {
 	SpaceID   coretypes.SpaceID
 	MeetingID string
 	AttemptID string
-	At        time.Time
+	// At is the press: the room's clock when Enter began, before the intent
+	// write (not when that write failed, up to the work timeout later).
+	// SettleIntentFailure judges the press at this instant.
+	At time.Time
 	// RequesterVerified is false whenever the authority has not confirmed the
 	// requester. The intent write is the first step of an entry, so this core
 	// always reports false; recovery for an unverified requester must never
 	// force session review (it may only record after asking the authority).
 	RequesterVerified bool
+	// UserID is the authenticated requester (the user part of AttemptID) and
+	// Role the requested role (always participant: no other role reaches the
+	// intent). Additive (2026-11-13): SettleIntentFailure needs both.
+	UserID string
+	Role   c.Role
 }
 
 // IntentRecovery is called when the entry intent cannot be written (a
 // storage failure: client cancellation cannot fail it, the write runs
-// detached). A later task binds it to a delayed task that, once storage
-// recovers, persists refused_service for the session (plan R4.1 ruling 2) —
-// and, per the review ruling, only for a requester the authority allowed at
-// least once: an unverified requester never forces review.
+// detached). The binding enqueues a delayed host task (the IntentFailure is
+// its whole payload) that, once storage recovers, calls
+// Service.SettleIntentFailureOutcome until it returns a nil error. Its explicit
+// InvalidRequest outcome is terminal; every nonnil error retries, including
+// infrastructure errors wrapping ErrInvalidRequest. The legacy sentinel alone
+// is not terminal evidence.
+// That operation asks the product authority and records the outcome; the
+// binding itself never records anything and never treats the requester as
+// verified (plan R4.1 ruling 2: an unverified requester never forces review).
+// RecoverIntent must only enqueue: it runs on the failing request, while
+// storage is down, so it must never call SettleIntentFailure synchronously.
+// The IntentFailure is not signed: the task handler must not be reachable by
+// clients, and its payload must come only from this hook.
 type IntentRecovery interface {
 	RecoverIntent(ctx context.Context, f IntentFailure) error
 }
@@ -180,6 +271,7 @@ type config struct {
 	limiter      RateLimiter
 	sweep        time.Duration // the longest an open epoch goes without a lifecycle sweep (Tick)
 	feed         *ProviderFeed
+	invalidate   func(context.Context, c.Subject)
 	bad          bool
 }
 
@@ -193,6 +285,12 @@ type ProviderFeed struct {
 	// the host). Optional: without it the feed logs an ERROR per retry it
 	// could not schedule and relies on a sweeper over ListUnprocessed.
 	Retry EventRetry
+	// OnPresenceChanged is an optional, best-effort in-process hint after a
+	// verified join or leave is newly committed. Subject and epoch identify
+	// the recorded event. Callers must obtain current state separately.
+	// The observer runs inline, may see a cancelled context, and must
+	// return promptly and allow concurrent calls.
+	OnPresenceChanged func(context.Context, c.Subject, int)
 }
 
 // EventRetry is the port through which the provider feed asks the host to
@@ -262,12 +360,22 @@ func WithProduct(b ProductBinding) Option {
 		if _, dup := cf.products[b.Product]; dup {
 			cf.bad = true
 		}
+		b.Kinds = slices.Clone(b.Kinds) // validated once: the caller's slice is not kept
 		cf.products[b.Product] = b
 	}
 }
 
 // WithIntentRecovery sets the intent-write failure hook (required).
 func WithIntentRecovery(r IntentRecovery) Option { return func(cf *config) { cf.recovery = r } }
+
+// WithStageInvalidation sets an optional, best-effort in-process hint after
+// SetStage commits a revision or Revoke commits a new revocation. The InTx
+// methods leave notification to the transaction owner. The observer runs
+// inline, may receive a canceled context, and must return promptly and
+// allow concurrent calls. Delivery is neither durable nor ordered.
+func WithStageInvalidation(fn func(context.Context, c.Subject)) Option {
+	return func(cf *config) { cf.invalidate = fn }
+}
 
 // WithTokenLifetime sets the entry token lifetime: whole seconds, at least
 // MinTokenRemaining+10s, at most p.MaxTokenLifetime.
@@ -334,8 +442,8 @@ func (cf *config) validate() error {
 		within(cf.confirm, max(5*time.Second, cf.readback), 5*time.Minute) && within(cf.settle, time.Second, time.Minute) && cf.limiter != nil &&
 		within(cf.sweep, 5*time.Second, 10*time.Minute)
 	for id, b := range cf.products {
-		ok = ok && productPattern.MatchString(string(id)) && b.Authority != nil && b.Schedule != nil && b.Meetings != nil &&
-			b.Meetings.ExtensionID() == id && (!b.ConsentMemberStatusVisible || b.Disclosure != nil && b.Roster != nil)
+		ok = ok && productPattern.MatchString(string(id)) && id != UnservedProduct && b.Authority != nil && b.Schedule != nil && b.validSubject() && (!b.ConsentMemberStatusVisible || b.Disclosure != nil && b.Roster != nil) &&
+			b.Kinds.Validate() == nil && b.Room.Validate() == nil
 	}
 	if !ok {
 		return ErrInvalidConfig
@@ -352,4 +460,11 @@ func sleepTimer(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+func (b ProductBinding) validSubject() bool {
+	if b.Room == RoomPrivateConversation {
+		return b.InProcessOnly && b.ExistingSubject != nil && b.Meetings == nil && b.Disclosure == nil && b.Agenda == nil && b.Roster == nil && !b.ConsentMemberStatusVisible
+	}
+	return b.ExistingSubject == nil && b.Meetings != nil && b.Meetings.ExtensionID() == b.Product
 }
