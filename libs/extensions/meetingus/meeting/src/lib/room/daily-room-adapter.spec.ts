@@ -20,6 +20,7 @@ import {
   DAILY_METHODS_USED,
   DailyErrorName,
   FakeDaily,
+  FakeDailyCall,
   FakeTrack,
 } from './fake-daily.test';
 
@@ -392,6 +393,36 @@ describe('DailyStage', () => {
     expect(play.mock.calls.length).toBe(before + 1);
     stage.clear();
   });
+
+  it("paints its gutters, empty cells and tiles from the host's tokens, today's colours by default", () => {
+    const stage = new DailyStage(document, {
+      names: true,
+      onPlayFailed: () => undefined,
+    });
+    document.body.append(stage.root);
+    // Three people in two columns: one cell stays empty (the root shows).
+    stage.render(
+      ['a', 'b', 'c'].map((id) => ({
+        sessionId: id,
+        key: id,
+        name: id,
+        isLocal: id === 'a',
+        speaking: false,
+      })),
+    );
+    const css = (el: Element) =>
+      (el.getAttribute('style') ?? '').replace(/\s+/g, '');
+    const root = css(stage.root);
+    expect(root).toContain('background:var(--smr-tiles-bg,#000)');
+    expect(root).not.toMatch(/background:#000/);
+    const tiles = [...stage.root.querySelectorAll('.sneat-daily-tile')];
+    expect(tiles).toHaveLength(3);
+    for (const tile of tiles) {
+      expect(css(tile)).toContain('background:var(--smr-tile-bg,#202124)');
+      expect(css(tile)).toContain('color:var(--smr-tile-text,#e8eaed)');
+    }
+    stage.clear();
+  });
 });
 
 describe('DailyRoomAdapter', () => {
@@ -456,6 +487,31 @@ describe('DailyRoomAdapter', () => {
   });
 
   describe('join', () => {
+    it('joins a viewer with camera and microphone off, never starting or listing devices', async () => {
+      const a = make();
+      a.selectDevice('camera', 'cam-2');
+      await flush();
+      const enumerate = vi.spyOn(FakeDailyCall.prototype, 'enumerateDevices');
+      const startCamera = vi.spyOn(FakeDailyCall.prototype, 'startCamera');
+      await joined(a, {
+        startCameraOn: true,
+        startMicOn: true,
+        viewOnly: true,
+      });
+      expect(daily.call.joinOptions).toEqual({
+        url: URL_OK,
+        token: TOKEN,
+        startVideoOff: true,
+        startAudioOff: true,
+      });
+      expect(a.cameraOn()).toBe(false);
+      expect(a.micOn()).toBe(false);
+      expect(enumerate).not.toHaveBeenCalled();
+      expect(startCamera).not.toHaveBeenCalled();
+      enumerate.mockRestore();
+      startCamera.mockRestore();
+    });
+
     it('loads daily-js only on join, then joins the room URL with the token and the start settings', async () => {
       const a = make();
       a.setCameraOn(true);

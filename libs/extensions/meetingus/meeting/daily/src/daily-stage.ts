@@ -75,9 +75,13 @@ export class DailyStage {
     const root = doc.createElement('div');
     root.className = MEETING_MEDIA_ROOT_CLASS;
     root.dataset['provider'] = 'daily';
+    // The gutters and an empty cell show the root: a host themes it (and
+    // the tiles) with --smr-tiles-bg, --smr-tile-bg and --smr-tile-text
+    // (meeting-room-theme.css maps --sneat-meeting-room-tiles[-…]).
     root.style.cssText =
       'display:grid;gap:4px;padding:4px;box-sizing:border-box;' +
-      'background:#000;overflow:hidden;width:100%;height:100%';
+      'background:var(--smr-tiles-bg,#000);overflow:hidden;width:100%;' +
+      'height:100%';
     this.root = root;
   }
 
@@ -148,7 +152,8 @@ export class DailyStage {
     box.className = 'sneat-daily-tile';
     box.style.cssText =
       'position:relative;overflow:hidden;border-radius:8px;min-width:0;' +
-      'min-height:0;background:#202124;color:#e8eaed;display:grid;' +
+      'min-height:0;background:var(--smr-tile-bg,#202124);' +
+      'color:var(--smr-tile-text,#e8eaed);display:grid;' +
       'place-items:center';
     const video = doc.createElement('video');
     video.autoplay = true;

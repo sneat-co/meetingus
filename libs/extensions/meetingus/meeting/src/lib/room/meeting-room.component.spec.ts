@@ -49,6 +49,7 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       [recordingAction]="recordingAction()"
       (recordingPressed)="events.push('recording-pressed')"
       [startCameraOn]="startCameraOn()"
+      [viewOnly]="viewOnly()"
       [allowAudioOnly]="allowAudioOnly()"
       [roster]="roster()"
       [fillScreen]="fill()"
@@ -84,6 +85,7 @@ class HostComponent {
   readonly testLabel = signal<string | undefined>(undefined);
   readonly recording = signal<IMeetingRecording | undefined>(undefined);
   readonly startCameraOn = signal(true);
+  readonly viewOnly = signal(false);
   readonly allowAudioOnly = signal(true);
   readonly showBack = signal(true);
   readonly roster = signal<'auto' | 'always' | 'never'>('auto');
@@ -1130,7 +1132,7 @@ describe('MeetingRoomComponent', () => {
       expect(gear?.getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('scrolls the opened Settings panel into view (it opens under the row on phones)', async () => {
+    it('opens Settings over the stage with focus on its first picker, never scrolling the page', async () => {
       const scrolled: Element[] = [];
       const proto = HTMLElement.prototype as unknown as {
         scrollIntoView?: (o?: unknown) => void;
@@ -1146,7 +1148,14 @@ describe('MeetingRoomComponent', () => {
         q<HTMLButtonElement>('[data-testid="settings"]')?.click();
         fixture.detectChanges();
         await fixture.whenStable();
-        expect(scrolled).toEqual([q('sneat-meeting-room-settings')]);
+        expect(scrolled).toEqual([]);
+        expect(document.activeElement).toBe(q('[data-testid="camera-select"]'));
+        // Bounded to the room above the row: it scrolls, never leaves the screen.
+        expect(
+          q('sneat-meeting-room-settings')?.style.getPropertyValue(
+            '--smr-settings-max',
+          ),
+        ).toMatch(/^\d+px$/);
       } finally {
         proto.scrollIntoView = before;
       }
@@ -2420,6 +2429,43 @@ describe('MeetingRoomComponent', () => {
       list.dispatchEvent(new Event('scroll'));
       fixture.detectChanges();
       expect(roster.classList.contains('more-below')).toBe(false);
+    });
+  });
+
+  describe('view only', () => {
+    it('shows no camera check, joins with both off and says so', async () => {
+      host.viewOnly.set(true);
+      await settle();
+      expect(q('[data-testid="preview-toggle"]')).toBeNull();
+      await enter();
+      expect(adapter.previewCount).toBe(0);
+      expect(adapter.joinRequests[0]).toMatchObject({
+        startCameraOn: false,
+        startMicOn: false,
+        viewOnly: true,
+      });
+    });
+
+    it('keeps only Exit in the call, however the host defaults are set', async () => {
+      host.viewOnly.set(true);
+      host.startCameraOn.set(true);
+      await enter();
+      adapter.setParticipants([remote('a')]);
+      await settle();
+      expect(view()).toBe('call');
+      expect(q('[data-testid="mic-toggle"]')).toBeNull();
+      expect(q('[data-testid="camera-toggle"]')).toBeNull();
+      expect(q('[data-testid="settings"]')).toBeNull();
+      expect(q('[data-testid="exit"]')).not.toBeNull();
+    });
+
+    it('is the usual room when off: camera check, controls, no viewOnly flag', async () => {
+      await settle();
+      expect(q('[data-testid="preview-toggle"]')).not.toBeNull();
+      await enter();
+      expect(q('[data-testid="mic-toggle"]')).not.toBeNull();
+      expect(q('[data-testid="camera-toggle"]')).not.toBeNull();
+      expect('viewOnly' in adapter.joinRequests[0]).toBe(false);
     });
   });
 
