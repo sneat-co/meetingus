@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/sneat-co/sneat-go-core/coretypes"
@@ -91,11 +92,31 @@ func TestDefaultBindingKindsUnchanged(t *testing.T) {
 func TestKindsArePerProductBinding(t *testing.T) {
 	for _, k := range c.ShowKinds() {
 		e := newShowEnv(t)
+		wantParticipants := 1
+		if k == c.KindSpeaker {
+			// Exercise admission, not just kind recognition: a speaker needs
+			// a real show-room turn and consent under the new room gate.
+			e.showAuth.Decide(kindDecision(c.KindHost))
+			if res := e.enterAt(showLoc, "u_host01", 10); res.Outcome != OutcomeAdmitted {
+				t.Fatalf("host setup: %+v", res)
+			}
+			sub := c.Subject{Product: showProduct, SpaceID: space, MeetingID: meetingID}
+			st, err := e.svc.SetStage(e.ctx, c.StageChange{Subject: sub, By: "u_host01", OnAir: []string{"u_host01"},
+				Prompt: &c.StagePrompt{PromptID: "p1", UserID: "u1", QuestionID: "q1"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = e.svc.SetStage(e.ctx, c.StageChange{Subject: sub, Rev: st.Rev, By: "u_host01", OnAir: []string{"u_host01", "u1"},
+				Turn: &c.StageTurn{UserID: "u1", PromptID: "p1", EndsAt: e.clk.Now().Add(time.Minute)}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = e.svc.SetConsent(e.ctx, c.ConsentChange{Subject: sub, UserID: "u1", Answer: c.ConsentYes, Wording: "broadcast-v1"}); err != nil {
+				t.Fatal(err)
+			}
+			wantParticipants = 2
+		}
 		e.showAuth.Decide(kindDecision(k))
 		if res := e.enterAt(showLoc, "u1", 1); res.Outcome != OutcomeAdmitted {
-			if k == c.KindSpeaker && res.Reason != c.ReasonAuthorityUnavailable {
-				continue // a speaker is further checked by the stage (later slice)
-			}
 			t.Fatalf("%s: %+v", k, res)
 		}
 		var adm AdmissionRecord
@@ -103,8 +124,22 @@ func TestKindsArePerProductBinding(t *testing.T) {
 			t.Fatalf("%s: stored kind %q", k, adm.Kind)
 		}
 		var g GateRecord
-		if !e.get(EpochKey(showLoc, 1), &g) || len(g.Participants) != 1 || g.Participants[0].Kind != string(k) {
+		if !e.get(EpochKey(showLoc, 1), &g) || len(g.Participants) != wantParticipants {
 			t.Fatalf("%s: gate %+v", k, g.Participants)
+		}
+		found := false
+		for _, participant := range g.Participants {
+			if participant.UserID == "u1" {
+				found = true
+				if participant.Kind != string(k) {
+					t.Fatalf("%s: gate kind %q", k, participant.Kind)
+				}
+			} else if participant.UserID != "u_host01" || participant.Kind != string(c.KindHost) {
+				t.Fatalf("unexpected gate participant: %+v", participant)
+			}
+		}
+		if !found {
+			t.Fatal("admitted user missing from gate")
 		}
 		// the same kind from the commitius authority is malformed in commitius's room
 		e.auth.Decide(kindDecision(k))
@@ -195,6 +230,18 @@ func TestAuthorizeMemberUsesTheBoundBinding(t *testing.T) {
 	other := Location{Product: "other", SpaceID: space, MeetingID: meetingID}
 	if _, ok, err := check(ProductBinding{Product: "other", Authority: e.showAuth, Kinds: c.ShowKinds()}, other); ok || err != nil {
 		t.Fatal(ok, err)
+	}
+	// A same-product binding must still use the registered authority and kinds.
+	alternate := roomtest.NewAuthority(c.EntryDecision{})
+	e.showAuth.Decide(func(c.EntryQuery) (c.EntryDecision, error) {
+		return c.EntryDecision{Reason: c.ReasonNotFound}, nil
+	})
+	alternate.Decide(kindDecision(c.KindMember))
+	substituted := show
+	substituted.Authority = alternate
+	substituted.Kinds = c.GroupKinds()
+	if _, ok, err := check(substituted, showLoc); ok || err != nil || len(alternate.Queries()) != 0 {
+		t.Fatalf("same-product binding replaced the registered authority: ok=%v, err=%v", ok, err)
 	}
 	// group kinds through commitius's own binding still work
 	e.auth.Decide(kindDecision(c.KindMember))

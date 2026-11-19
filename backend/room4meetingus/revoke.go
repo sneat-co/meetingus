@@ -65,7 +65,11 @@ func (s *Service) ScheduleChangedInTx(ctx context.Context, tx dal.ReadwriteTrans
 	if gateRec.Exists() && !ch.Cancelled && gate.liveAt(s.now()) && ch.Revision != gate.OccurrenceRevision {
 		return &c.RoomOpenError{ClosesAt: gate.ClosesAt}
 	}
-	return tx.Set(ctx, sweepRecord(loc, room.CurrentEpoch, s.now()))
+	queued, err := s.prepareSweepTrigger(ctx, tx, loc, room.CurrentEpoch, s.now())
+	if err != nil {
+		return err
+	}
+	return tx.Set(ctx, queued)
 }
 
 // ScheduleChanged implements c.RoomLifecycle: it sweeps the room now.
@@ -79,41 +83,58 @@ func (s *Service) ScheduleChanged(ctx context.Context, sub c.Subject) error {
 // current epoch due now. Call it BEFORE any write in tx: it reads the room
 // and the revocation. A person already revoked keeps the first revocation.
 func (s *Service) RevokeInTx(ctx context.Context, tx dal.ReadwriteTransaction, r c.Revocation) error {
+	_, err := s.revokeInTx(ctx, tx, r)
+	return err
+}
+
+func (s *Service) revokeInTx(ctx context.Context, tx dal.ReadwriteTransaction, r c.Revocation) (bool, error) {
 	loc := Location{Product: r.Product, SpaceID: r.SpaceID, MeetingID: r.MeetingID}
 	if err := s.bound(loc); err != nil {
-		return err
+		return false, err
 	}
 	reason, ok := c.RevocationReason(r.Reason)
 	if !ok || !idPattern.MatchString(r.UserID) {
-		return ErrInvalidRequest
+		return false, ErrInvalidRequest
 	}
 	room, rev := &RoomRecord{}, &RevocationRecord{}
 	roomRec, revRec := record.NewRecordWithData(RoomKey(loc), room), record.NewRecordWithData(RevocationKey(loc, r.UserID), rev)
 	if err := tx.GetMulti(ctx, []record.Record{roomRec, revRec}); err != nil {
-		return err
+		return false, err
 	}
 	if revRec.Exists() {
-		return nil
+		return false, nil
 	}
 	now := s.now()
 	*rev = RevocationRecord{UserID: r.UserID, Reason: reason, RevokedAt: now}
 	writes := []record.Record{revRec}
 	if roomRec.Exists() && room.CurrentEpoch >= 1 {
-		writes = append(writes, sweepRecord(loc, room.CurrentEpoch, now))
+		queued, err := s.prepareSweepTrigger(ctx, tx, loc, room.CurrentEpoch, now)
+		if err != nil {
+			return false, err
+		}
+		writes = append(writes, queued)
 	}
-	return tx.SetMulti(ctx, writes)
+	err := tx.SetMulti(ctx, writes)
+	return err == nil, err
 }
 
 // Revoke implements c.RoomLifecycle: RevokeInTx in its own transaction, then
 // a sweep of the room at once (best effort: a failed ban or readback is
 // retried by Tick with backoff).
 func (s *Service) Revoke(ctx context.Context, r c.Revocation) error {
+	var added bool
 	if err := s.rw(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-		return s.RevokeInTx(ctx, tx, r)
+		var err error
+		added, err = s.revokeInTx(ctx, tx, r)
+		return err
 	}); err != nil {
 		return err
 	}
-	if _, err := s.SweepRoom(ctx, Location{Product: r.Product, SpaceID: r.SpaceID, MeetingID: r.MeetingID}); err != nil {
+	sub := c.Subject{Product: r.Product, SpaceID: r.SpaceID, MeetingID: r.MeetingID}
+	if added {
+		s.notifyStageInvalidation(ctx, sub)
+	}
+	if _, err := s.SweepRoom(ctx, subjectLocation(sub)); err != nil {
 		logus.Warningf(ctx, "meetingus room: sweep after revocation failed (Tick retries): session=%s", r.MeetingID)
 	}
 	return nil
