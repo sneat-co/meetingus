@@ -1,14 +1,18 @@
 package room4meetingus
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/sneat-co/sneat-go-core/coretypes"
+	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/strongo/logus"
 
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
@@ -45,8 +49,20 @@ type ViewerReceiveLimits struct {
 	// never has two syncs in flight.
 	Concurrency int
 	// MaxRooms bounds the rooms tracked; a hint for one more is dropped
-	// with an error log (default 1000).
+	// with an error log (default 1000). It also caps RunDue's room-index
+	// queries.
 	MaxRooms int
+	// SyncOnHint runs a hinted room's sync inside the hinting call (bounded
+	// by SyncTimeout per sync, and re-run at most twice for hints that
+	// arrived meanwhile) when none is in flight, instead of only waking
+	// Start. Inline syncs are not counted against Concurrency. For hosts
+	// whose CPU is allocated only during requests (Cloud Run with CPU
+	// throttling): the request that changed the stage, consent or presence
+	// applies the narrowing itself, and RunDue on every Tick applies the
+	// rest and the fail-closed eject. There, a narrowing that keeps failing
+	// is ejected at the next Tick, so the bound is the Tick cadence (plus
+	// EjectAfter), not EjectAfter alone.
+	SyncOnHint bool
 }
 
 func (l ViewerReceiveLimits) withDefaults() (ViewerReceiveLimits, error) {
@@ -125,6 +141,8 @@ type ViewerReceiveWorker struct {
 	wg      sync.WaitGroup
 	started atomic.Bool
 	jitter  func(time.Duration) time.Duration
+	sleep   func(context.Context, time.Duration)
+	syncSeq uint64 // successful syncs so far (under mu): RunDue tells this call's from earlier ones
 }
 
 // receiveRoom is what the worker remembers of one room.
@@ -141,6 +159,7 @@ type receiveRoom struct {
 	// is skipped on; any failure clears it, so the next sync sends.
 	confirmed  *receiveKnown
 	blindSince time.Time // narrowing failing with no viewer known; zero: not
+	syncedSeq  uint64    // the worker's sync sequence of the last sync that succeeded
 }
 
 // NewViewerReceiveWorker builds a worker for s. s must have a transport that
@@ -159,7 +178,7 @@ func NewViewerReceiveWorker(s *Service, l ViewerReceiveLimits) (*ViewerReceiveWo
 	return &ViewerReceiveWorker{
 		s: s, l: l, rooms: map[c.Subject]*receiveRoom{},
 		wake: make(chan struct{}, 1), slots: make(chan struct{}, l.Concurrency),
-		jitter: addJitter,
+		jitter: addJitter, sleep: sleepFor,
 	}, nil
 }
 
@@ -170,8 +189,10 @@ func addJitter(d time.Duration) time.Duration {
 
 // Hint asks for a sync of sub's room as soon as possible and opens its
 // settle window: call it after every stage change, revocation, consent
-// change and video invalidation. It never blocks, and hints for one room
-// coalesce into one sync. Safe for concurrent use.
+// change and video invalidation. Hints for one room coalesce into one sync.
+// It blocks only with SyncOnHint: up to maxInlineRuns syncs of that room,
+// each at most SyncTimeout plus another SyncTimeout when it ejects. Safe for
+// concurrent use.
 func (w *ViewerReceiveWorker) Hint(ctx context.Context, sub c.Subject) { w.hint(ctx, sub, true) }
 
 // HintPresence asks for a sync of sub's room as soon as possible without
@@ -202,8 +223,192 @@ func (w *ViewerReceiveWorker) hint(ctx context.Context, sub c.Subject, settle bo
 	if settle {
 		r.settleUntil = now.Add(w.l.Settle)
 	}
+	inline := w.l.SyncOnHint && !r.running
+	if inline {
+		r.running = true
+	}
 	w.mu.Unlock()
-	w.poke()
+	if inline {
+		w.syncInline(ctx, sub)
+	}
+	w.poke() // a sync in flight, or a re-run left due, is picked up by Start
+}
+
+// maxInlineRuns bounds the inline syncs of one hint: the first, and re-runs
+// for hints that arrived while it ran.
+const maxInlineRuns = 3
+
+// syncInline runs sub's sync (running is already set), then again while a
+// hint that arrived meanwhile left it due, so no hint is stranded.
+func (w *ViewerReceiveWorker) syncInline(ctx context.Context, sub c.Subject) {
+	for run := 1; ; run++ {
+		w.sync(ctx, sub)
+		w.mu.Lock()
+		r := w.rooms[sub]
+		again := run < maxInlineRuns && ctx.Err() == nil && r != nil && !r.running && !r.due.After(w.s.now())
+		if again {
+			r.running = true
+		}
+		w.mu.Unlock()
+		if !again {
+			return
+		}
+	}
+}
+
+// RunDue is a Tick's pass. It tracks every open room of a product that
+// admits viewers from the room index in storage, so a Tick on any instance
+// finds rooms that a request on another instance changed; a newly tracked
+// room is due at once. Then it answers for every room due at its start:
+// each is synced (up to Concurrency at once, failing rooms first), and
+// while a NARROWING keeps failing it is retried with backoff until it
+// succeeds or the viewers are ejected after EjectAfter, all within this
+// call. It waits for a sync that Start (or an inline hint) has in flight,
+// or for a free slot, until each room is settled or the deadline passes; a
+// healthy room costs one sync. A round that starts near the deadline can
+// still add a sync and an eject, so a call takes at most about EjectAfter +
+// MaxBackoff + 3×SyncTimeout (about 30 s by default) plus the index
+// queries. It waits only for the syncs it started, needs no Start and may
+// run beside it. On hosts without CPU between requests, call it on every
+// Tick: a narrowing never waits for a timer that cannot fire.
+func (w *ViewerReceiveWorker) RunDue(ctx context.Context) {
+	w.trackOpenRooms(ctx)
+	now := w.s.now()
+	deadline := now.Add(w.l.EjectAfter + w.l.MaxBackoff + w.l.SyncTimeout)
+	w.mu.Lock()
+	callStart := w.syncSeq
+	w.mu.Unlock()
+	watch := w.dueRooms(now)
+	for ctx.Err() == nil {
+		var wg sync.WaitGroup
+		w.dispatch(ctx, &wg)
+		wg.Wait()
+		now = w.s.now()
+		next := w.watchNext(watch, now, callStart)
+		if next.IsZero() || next.After(deadline) {
+			return
+		}
+		w.sleep(ctx, next.Sub(now))
+		if w.s.now().After(deadline) {
+			return
+		}
+	}
+}
+
+// dueRooms are the rooms RunDue answers for: due at its start.
+func (w *ViewerReceiveWorker) dueRooms(now time.Time) map[c.Subject]bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	watch := map[c.Subject]bool{}
+	for sub, r := range w.rooms {
+		if !r.due.After(now) || !r.failingSince.IsZero() {
+			watch[sub] = true
+		}
+	}
+	return watch
+}
+
+// watchNext is when RunDue next looks at its watched rooms (zero: all
+// settled), dropping each room once it is settled for this call: synced
+// successfully in this call with no hint arriving during that sync (after
+// sync sequence callStart; a hint after the sync ends syncs inline in its
+// own request), dropped from tracking, or failing with no viewer known to eject
+// for EjectAfter (blind). A room whose sync is in flight elsewhere (Start's,
+// or an inline hint's), or that is due but found no free slot, is polled
+// (never a zero wait); a failing room is looked at when it is due.
+func (w *ViewerReceiveWorker) watchNext(watch map[c.Subject]bool, now time.Time, callStart uint64) time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	poll := now.Add(max(w.l.MinBackoff/4, time.Millisecond))
+	var next time.Time
+	for sub := range watch {
+		r := w.rooms[sub]
+		var at time.Time
+		switch {
+		case r == nil, !r.running && r.failingSince.IsZero() && r.syncedSeq > callStart:
+			delete(watch, sub)
+			continue
+		case r.running, !r.due.After(now):
+			at = poll
+		case !r.failingSince.IsZero() && (len(r.viewers) > 0 || r.blindSince.IsZero()):
+			at = r.due
+		default:
+			delete(watch, sub)
+			continue
+		}
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	return next
+}
+
+// trackOpenRooms tracks (due now) every room of a viewer-admitting product
+// that has an epoch in the room index and is not tracked yet. A room whose
+// gate is not open is dropped on its first sync (Idle).
+func (w *ViewerReceiveWorker) trackOpenRooms(ctx context.Context) {
+	db, err := facade.GetSneatDB(ctx)
+	if err != nil {
+		logus.Warningf(ctx, "meetingus viewer receive: no database to list open rooms: %v", err)
+		return
+	}
+	for _, pr := range w.s.boundProducts() {
+		if !w.s.cf.products[coretypes.ExtID(pr)].Kinds.Admits(c.KindViewer) {
+			continue
+		}
+		// An open epoch's row is in the live index, or parked after repeated
+		// failed sweeps (lifecycle deferSweep); both are open rooms.
+		for _, collection := range []string{sweepsCollection, parkedSweepsCollection} {
+			rows, err := queryRows(ctx, db, collection, dueRange(pr, time.Time{}), w.l.MaxRooms)
+			if err != nil {
+				logus.Warningf(ctx, "meetingus viewer receive: open rooms not listed: product=%s index=%s kind=%s", pr, collection, p.KindOf(err))
+				continue
+			}
+			w.trackRows(ctx, rows)
+		}
+	}
+}
+
+// trackRows tracks the rooms of index rows, due now; past MaxRooms they are
+// skipped with an error log (fail closed needs every room tracked).
+func (w *ViewerReceiveWorker) trackRows(ctx context.Context, rows []sweepRow) {
+	now := w.s.now()
+	skipped := 0
+	w.mu.Lock()
+	for _, row := range rows {
+		sub := c.Subject{Product: coretypes.ExtID(row.Product), SpaceID: coretypes.SpaceID(row.SpaceID), MeetingID: row.MeetingID}
+		if _, ok := w.rooms[sub]; ok {
+			continue
+		}
+		if len(w.rooms) >= w.l.MaxRooms {
+			skipped++
+			continue
+		}
+		w.rooms[sub] = &receiveRoom{due: now}
+	}
+	w.mu.Unlock()
+	if skipped > 0 || len(rows) >= w.l.MaxRooms {
+		logus.Errorf(ctx, "meetingus viewer receive: open rooms beyond MaxRooms (%d) not tracked: skipped=%d listed=%d", w.l.MaxRooms, skipped, len(rows))
+	}
+}
+
+// failingRank orders dispatch: 0 for a room whose narrowing is failing, 1
+// for the rest.
+func failingRank(r *receiveRoom) int {
+	if r.failingSince.IsZero() {
+		return 1
+	}
+	return 0
+}
+
+// sleepFor waits d or until ctx is done.
+func sleepFor(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
 }
 
 func (w *ViewerReceiveWorker) poke() {
@@ -222,7 +427,7 @@ func (w *ViewerReceiveWorker) Start(ctx context.Context) error {
 	}
 	defer w.wg.Wait()
 	for {
-		w.dispatch(ctx)
+		w.dispatch(ctx, &w.wg)
 		next := w.next()
 		var tick <-chan time.Time
 		stop := func() bool { return false }
@@ -244,27 +449,40 @@ func (w *ViewerReceiveWorker) Start(ctx context.Context) error {
 // dispatch starts a sync for every room due now that has none in flight,
 // while a concurrency slot is free (a room left waiting is started when a
 // slot frees: each finished sync wakes the loop).
-func (w *ViewerReceiveWorker) dispatch(ctx context.Context) {
+// It returns how many it started; wg counts them (Start's own, or one
+// RunDue call's, so neither waits on the other's syncs).
+func (w *ViewerReceiveWorker) dispatch(ctx context.Context, wg *sync.WaitGroup) (started int) {
 	now := w.s.now()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// rooms whose narrowing is failing first: under slot pressure their
+	// retries (and eject) must not wait behind healthy rooms
+	due := make([]c.Subject, 0, len(w.rooms))
 	for sub, r := range w.rooms {
-		if r.running || r.due.After(now) {
-			continue
+		if !r.running && !r.due.After(now) {
+			due = append(due, sub)
 		}
+	}
+	slices.SortStableFunc(due, func(a, b c.Subject) int {
+		return cmp.Compare(failingRank(w.rooms[a]), failingRank(w.rooms[b]))
+	})
+	for _, sub := range due {
+		r := w.rooms[sub]
 		select {
 		case w.slots <- struct{}{}:
 		default:
-			return
+			return started
 		}
 		r.running = true
-		w.wg.Add(1)
+		started++
+		wg.Add(1)
 		go func() {
-			defer w.wg.Done()
+			defer wg.Done()
 			defer func() { <-w.slots; w.poke() }()
 			w.sync(ctx, sub)
 		}()
 	}
+	return started
 }
 
 // next is the earliest due instant of a room with no sync in flight (zero:
@@ -305,9 +523,9 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 	w.mu.Lock()
 	hinted := r.hints != seq
 	switch {
-	case ctx.Err() != nil:
+	case ctx.Err() != nil && (err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
 		w.mu.Unlock()
-		return // stopping
+		return // stopping (a provider failure seen before is still recorded below)
 	case errors.Is(err, ErrInvalidRequest), err == nil && res.Idle && !hinted:
 		delete(w.rooms, sub) // never syncable, or nothing to keep in step until the next hint
 		w.mu.Unlock()
@@ -319,14 +537,20 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 	}
 	if res.Room != "" && res.Room != r.room {
 		// a new epoch: nothing of the old one holds
-		r.room, r.applied, r.viewers, r.confirmed = res.Room, nil, nil, nil
+		r.room, r.applied, r.viewers, r.confirmed, r.blindSince = res.Room, nil, nil, nil, time.Time{}
 	}
 	if len(res.Viewers) > 0 {
-		r.viewers = res.Viewers
+		r.viewers, r.blindSince = res.Viewers, time.Time{}
 	}
 	if err == nil {
 		if res.Sent > 0 {
 			r.confirmed = &receiveKnown{room: res.Room, applied: res.From, viewers: res.Viewers, at: now}
+		}
+		if !hinted {
+			// settles the room for RunDue; a sync that saw a hint arrive
+			// may have read the stage before that change, so it does not
+			w.syncSeq++
+			r.syncedSeq = w.syncSeq
 		}
 		r.applied, r.failingSince, r.blindSince, r.backoff = res.From, time.Time{}, time.Time{}, 0
 		next := now.Add(w.jitter(w.l.Reconcile))
@@ -393,7 +617,7 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 	if r.room == room {
 		// every viewer we knew is gone; anyone who re-enters gets a token
 		// from the stage of their entry (Enter)
-		r.viewers, r.applied, r.failingSince = nil, res.From, time.Time{}
+		r.viewers, r.applied, r.failingSince, r.blindSince = nil, res.From, time.Time{}, time.Time{}
 	}
 }
 

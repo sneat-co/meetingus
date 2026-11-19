@@ -3,6 +3,7 @@ package room4meetingus
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -478,8 +479,9 @@ func newWorker(t *testing.T, e *env, l ViewerReceiveLimits) *ViewerReceiveWorker
 // runDue starts the syncs due now, waits for them and returns the next due
 // instant (what one turn of Start does, synchronously).
 func (w *ViewerReceiveWorker) runDue(ctx context.Context) time.Time {
-	w.dispatch(ctx)
-	w.wg.Wait()
+	var wg sync.WaitGroup
+	w.dispatch(ctx, &wg)
+	wg.Wait()
 	return w.next()
 }
 
@@ -1034,5 +1036,350 @@ func TestViewerReceiveFailedSendToNewViewerResent(t *testing.T) {
 	}
 	if got := widest(p.ReceiveFrom{"a": true, "b": false}, p.ReceiveFrom{"b": true, "c": false}); !got["a"] || !got["b"] || got["c"] {
 		t.Fatal(got)
+	}
+}
+
+// Without CPU between requests (Cloud Run CPU throttling): the hinting call
+// itself applies the narrowing, and RunDue on a Tick applies a failed one
+// and the fail-closed eject, with Start never running.
+func TestViewerReceiveSyncOnHint(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(hostID, c.KindHost, 1)
+	v := e.admitAs(viewerID, c.KindViewer, 2)
+	e.yes(hostID)
+	st := e.setStage(stageChange(0, hostID))
+	w := newWorker(t, e, ViewerReceiveLimits{SyncOnHint: true})
+	w.Hint(e.ctx, stageSubject) // inline: confirms the host
+	wantReceives(t, e.receives(v, hostID), true)
+	e.setStage(stageChange(st.Rev)) // the host goes off
+	w.HintPresence(e.ctx, stageSubject)
+	wantReceives(t, e.receives(v, hostID), false)
+	if r := w.roomOf(stageSubject); r.running || r.confirmed == nil {
+		t.Fatalf("%+v", r)
+	}
+	// a hint while a sync is in flight does not run a second one inline
+	w.mu.Lock()
+	w.rooms[stageSubject].running = true
+	w.mu.Unlock()
+	sent := e.tr.receives.Load()
+	w.Hint(e.ctx, stageSubject)
+	if e.tr.receives.Load() != sent {
+		t.Fatal("a second sync ran inline")
+	}
+	w.mu.Lock()
+	w.rooms[stageSubject].running = false
+	w.mu.Unlock()
+	// narrowing keeps failing: each Tick's RunDue retries; past EjectAfter it ejects
+	st = e.setStage(stageChange(e.room().Stage.Rev, hostID))
+	w.Hint(e.ctx, stageSubject)
+	e.tr.receiveErr.Store(p.NewError(p.KindUnknownOutcome, "update_receive", 0))
+	e.setStage(stageChange(st.Rev))
+	w.Hint(e.ctx, stageSubject) // inline, fails
+	if e.tr.ejects.Load() != 0 {
+		t.Fatal("ejected at once")
+	}
+	e.clk.Add(time.Minute) // the next Tick
+	w.RunDue(e.ctx)
+	if e.tr.ejects.Load() != 1 {
+		t.Fatal("not ejected at the next Tick", e.tr.ejects.Load())
+	}
+}
+
+// Review round 3 (meetingus#43), MAJOR 1: a hint that lands while an inline
+// sync runs is applied before the hinting call returns, never stranded.
+func TestViewerReceiveInlineReRunsForHintDuringSync(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(hostID, c.KindHost, 1)
+	v := e.admitAs(viewerID, c.KindViewer, 2)
+	e.yes(hostID)
+	st := e.setStage(stageChange(0, hostID))
+	w := newWorker(t, e, ViewerReceiveLimits{SyncOnHint: true})
+	once := true
+	e.tr.presenceHook = func() {
+		if once { // request B narrows while request A's inline sync runs
+			once = false
+			e.setStage(stageChange(st.Rev))
+			w.Hint(e.ctx, stageSubject) // sees the sync in flight
+		}
+	}
+	w.Hint(e.ctx, stageSubject) // request A
+	e.tr.presenceHook = nil
+	wantReceives(t, e.receives(v, hostID), false)
+	// a hint that keeps arriving re-runs at most maxInlineRuns times, then
+	// leaves the room due for Start or the next Tick
+	runs := 0
+	e.tr.presenceHook = func() { runs++; w.HintPresence(e.ctx, stageSubject) }
+	w.HintPresence(e.ctx, stageSubject)
+	e.tr.presenceHook = nil
+	if runs != maxInlineRuns || !w.roomOf(stageSubject).due.Equal(e.clk.Now()) {
+		t.Fatal(runs, w.roomOf(stageSubject).due)
+	}
+}
+
+// MAJOR 2: RunDue runs beside Start (and itself) without sharing a
+// WaitGroup; run with -race.
+func TestViewerReceiveRunDueBesideStart(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(viewerID, c.KindViewer, 1)
+	w := newWorker(t, e, ViewerReceiveLimits{Settle: time.Millisecond, SettleEvery: time.Millisecond, Reconcile: time.Millisecond,
+		Refresh: time.Millisecond, MinBackoff: time.Millisecond, MaxBackoff: time.Millisecond})
+	ctx, cancel := context.WithCancel(e.ctx)
+	done := make(chan error, 1)
+	go func() { done <- w.Start(ctx) }()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				w.Hint(ctx, stageSubject)
+				w.RunDue(ctx)
+			}
+		}()
+	}
+	wg.Wait()
+	cancel()
+	<-done
+}
+
+// MAJOR 3: a Tick on an instance that saw nothing finds the open room in
+// storage, syncs it, and ejects a narrowing that keeps failing within the
+// same RunDue.
+func TestViewerReceiveRunDueFindsRoomsAndFailsClosed(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(hostID, c.KindHost, 1)
+	v := e.admitAs(viewerID, c.KindViewer, 2)
+	e.yes(hostID)
+	e.setStage(stageChange(0, hostID))
+	w := newWorker(t, e, ViewerReceiveLimits{})
+	w.RunDue(e.ctx) // nothing hinted on this instance
+	wantReceives(t, e.receives(v, hostID), true)
+	other := newWorker(t, e, ViewerReceiveLimits{}) // another instance
+	other.sleep = func(_ context.Context, d time.Duration) { e.clk.Add(d) }
+	e.setStage(stageChange(e.room().Stage.Rev)) // narrowed on the first instance; its update failed
+	e.tr.receiveErr.Store(p.NewError(p.KindUnknownOutcome, "update_receive", 0))
+	other.RunDue(e.ctx)
+	if e.tr.ejects.Load() != 1 || !strings.Contains(logs.all(), "viewers ejected (fail closed)") {
+		t.Fatal("not ejected within the Tick", e.tr.ejects.Load())
+	}
+	// a widening failure is not retried within the Tick
+	clearErr(&e.tr.receiveErr)
+	third := newWorker(t, e, ViewerReceiveLimits{})
+	third.sleep = func(context.Context, time.Duration) { t.Fatal("slept without a failing narrowing") }
+	third.RunDue(e.ctx)
+}
+
+// RunDue without a database, or with the room index unreadable, still syncs
+// what it tracks; a cancelled sleep returns at once.
+func TestViewerReceiveRunDueFaults(t *testing.T) {
+	e := newViewerEnv(t)
+	w := newWorker(t, e, ViewerReceiveLimits{})
+	w.RunDue(noDB())
+	if !strings.Contains(logs.all(), "no database to list open rooms") {
+		t.Fatal(logs.all())
+	}
+	e.db.queryErr = func(int) error { return errors.New("query fault") }
+	w.RunDue(e.ctx)
+	e.db.queryErr = nil
+	if !strings.Contains(logs.all(), "open rooms not listed") {
+		t.Fatal(logs.all())
+	}
+	ctx, cancel := context.WithCancel(e.ctx)
+	cancel()
+	sleepFor(ctx, time.Hour)
+	sleepFor(e.ctx, time.Millisecond)
+}
+
+// RunDue skips products without viewers and stops at its deadline even when
+// a narrowing is still failing (the next Tick continues).
+func TestViewerReceiveRunDueBounds(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(hostID, c.KindHost, 1)
+	e.admitAs(viewerID, c.KindViewer, 2)
+	e.yes(hostID)
+	e.setStage(stageChange(0, hostID))
+	e.svc.cf.products["other"] = ProductBinding{Product: "other"} // no viewers
+	t.Cleanup(func() { delete(e.svc.cf.products, "other") })
+	w := newWorker(t, e, ViewerReceiveLimits{EjectAfter: time.Hour})
+	w.RunDue(e.ctx) // confirms the host
+	e.setStage(stageChange(e.room().Stage.Rev))
+	e.tr.receiveErr.Store(p.NewError(p.KindUnknownOutcome, "update_receive", 0))
+	slept := 0
+	w.sleep = func(_ context.Context, d time.Duration) { slept++; e.clk.Add(2 * time.Hour) }
+	w.Hint(e.ctx, stageSubject)
+	w.RunDue(e.ctx)
+	if slept != 1 || e.tr.ejects.Load() != 0 {
+		t.Fatal(slept, e.tr.ejects.Load())
+	}
+}
+
+// RunDue keeps dispatching while more rooms are due than Concurrency allows.
+func TestViewerReceiveRunDueBeyondConcurrency(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(viewerID, c.KindViewer, 1)
+	w := newWorker(t, e, ViewerReceiveLimits{Concurrency: 1})
+	w.Hint(e.ctx, stageSubject)
+	w.Hint(e.ctx, c.Subject{Product: product, SpaceID: space, MeetingID: "sess2"}) // no room: dropped on its sync
+	w.RunDue(e.ctx)
+	if len(w.rooms) != 1 || w.roomOf(stageSubject).due.Equal(e.clk.Now()) {
+		t.Fatal("not every due room was synced", len(w.rooms))
+	}
+}
+
+// Review rounds 4 and 5 (meetingus#43): RunDue waits for a watched room
+// whose sync another goroutine holds, or that found no free slot; a failing
+// room is looked at when due; a settled room, a dropped one and a failing
+// one with nobody to eject are no longer waited for.
+func TestViewerReceiveRunDueWatchNext(t *testing.T) {
+	e := newViewerEnv(t)
+	w := newWorker(t, e, ViewerReceiveLimits{})
+	at := e.clk.Now()
+	poll := at.Add(w.l.MinBackoff / 4)
+	sub2 := c.Subject{Product: product, SpaceID: space, MeetingID: "sess2"}
+	gone := c.Subject{Product: product, SpaceID: space, MeetingID: "gone"}
+	callStart := uint64(7)
+	watch := map[c.Subject]bool{stageSubject: true, sub2: true, gone: true}
+	w.rooms[stageSubject] = &receiveRoom{due: at.Add(time.Hour), failingSince: at, running: true, viewers: []string{"v"}}
+	w.rooms[sub2] = &receiveRoom{due: at} // due, no slot
+	if next := w.watchNext(watch, at, callStart); !next.Equal(poll) || watch[gone] {
+		t.Fatal(next, watch)
+	}
+	w.rooms[stageSubject].running = false
+	w.rooms[sub2].due, w.rooms[sub2].syncedSeq = at, callStart+1 // synced in this call; a hint left it due
+	if next := w.watchNext(watch, at, callStart); !next.Equal(at.Add(time.Hour)) || watch[sub2] {
+		t.Fatal(next, watch)
+	}
+	w.rooms[stageSubject].viewers = nil // failing, no viewer known yet: still watched
+	if next := w.watchNext(watch, at, callStart); !next.Equal(at.Add(time.Hour)) {
+		t.Fatal(next, watch)
+	}
+	w.rooms[stageSubject].blindSince = at // blind for EjectAfter: nobody to eject
+	if next := w.watchNext(watch, at, callStart); !next.IsZero() || len(watch) != 0 {
+		t.Fatal(next, watch)
+	}
+}
+
+// Under slot pressure a failing room is dispatched before healthy ones.
+func TestViewerReceiveDispatchFailingFirst(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(viewerID, c.KindViewer, 1)
+	w := newWorker(t, e, ViewerReceiveLimits{Concurrency: 1})
+	at := e.clk.Now()
+	for i := range 5 {
+		w.rooms[c.Subject{Product: product, SpaceID: space, MeetingID: fmt.Sprint("healthy", i)}] = &receiveRoom{due: at}
+	}
+	w.rooms[stageSubject] = &receiveRoom{due: at, failingSince: at}
+	presences := e.tr.presences.Load()
+	var wg sync.WaitGroup
+	if w.dispatch(e.ctx, &wg) != 1 {
+		t.Fatal("dispatched beyond Concurrency")
+	}
+	wg.Wait()
+	// only the real room reads presence (the healthy ones have no room: idle)
+	if e.tr.presences.Load() != presences+1 {
+		t.Fatal("the failing room was not dispatched first")
+	}
+}
+
+// Round 5 MAJOR: Start holds every slot when the Tick's RunDue begins; RunDue
+// waits for a slot and still ejects the failing narrowing before returning.
+func TestViewerReceiveRunDueWaitsForSlots(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(hostID, c.KindHost, 1)
+	e.admitAs(viewerID, c.KindViewer, 2)
+	e.yes(hostID)
+	st := e.setStage(stageChange(0, hostID))
+	w := newWorker(t, e, ViewerReceiveLimits{Concurrency: 1})
+	w.Hint(e.ctx, stageSubject)
+	w.RunDue(e.ctx) // confirms the host
+	e.setStage(stageChange(st.Rev))
+	e.tr.receiveErr.Store(p.NewError(p.KindUnknownOutcome, "update_receive", 0))
+	w.Hint(e.ctx, stageSubject)
+	w.slots <- struct{}{} // every slot held elsewhere
+	sleeps := 0
+	w.sleep = func(_ context.Context, d time.Duration) {
+		if d <= 0 {
+			t.Fatal("a zero wait would spin")
+		}
+		sleeps++
+		if sleeps == 3 {
+			<-w.slots // the other sync ends
+		}
+		e.clk.Add(d)
+	}
+	w.RunDue(e.ctx)
+	if e.tr.ejects.Load() != 1 || sleeps < 3 {
+		t.Fatal("not ejected within the Tick", e.tr.ejects.Load(), sleeps)
+	}
+}
+
+// Start beside RunDue, a narrowing that always fails: the viewers are
+// ejected before RunDue returns, whichever goroutine runs the failing sync.
+func TestViewerReceiveRunDueBesideStartFailsClosed(t *testing.T) {
+	for i := range 5 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			e := newViewerEnv(t)
+			e.admitAs(hostID, c.KindHost, 1)
+			e.admitAs(viewerID, c.KindViewer, 2)
+			e.yes(hostID)
+			st := e.setStage(stageChange(0, hostID))
+			w := newWorker(t, e, ViewerReceiveLimits{EjectAfter: 40 * time.Millisecond, SyncTimeout: 20 * time.Millisecond,
+				MinBackoff: 2 * time.Millisecond, MaxBackoff: 4 * time.Millisecond, Reconcile: time.Hour, Settle: time.Millisecond, SettleEvery: time.Hour})
+			w.sleep = func(ctx context.Context, d time.Duration) { e.clk.Add(d); sleepFor(ctx, d) }
+			w.Hint(e.ctx, stageSubject)
+			w.RunDue(e.ctx) // confirms the host
+			ctx, cancel := context.WithCancel(e.ctx)
+			done := make(chan error, 1)
+			go func() { done <- w.Start(ctx) }()
+			e.setStage(stageChange(st.Rev))
+			e.tr.receiveErr.Store(p.NewError(p.KindUnknownOutcome, "update_receive", 0))
+			w.Hint(e.ctx, stageSubject)
+			w.RunDue(e.ctx)
+			ejected := e.tr.ejects.Load()
+			cancel()
+			<-done
+			if ejected == 0 {
+				t.Fatal("RunDue returned before the failing narrowing was ejected", w.roomOf(stageSubject).failingSince, e.clk.Now(), logs.all())
+			}
+		})
+	}
+}
+
+// Rooms beyond MaxRooms in the room index are skipped with an error log.
+func TestViewerReceiveTrackRowsCap(t *testing.T) {
+	e := newViewerEnv(t)
+	w := newWorker(t, e, ViewerReceiveLimits{MaxRooms: 1})
+	row := func(id string) sweepRow {
+		return sweepRow{SweepRecord: SweepRecord{Product: string(product), SpaceID: string(space), MeetingID: id}}
+	}
+	w.trackRows(e.ctx, []sweepRow{row("m1"), row("m1"), row("m2")})
+	if len(w.rooms) != 1 || !strings.Contains(logs.all(), "beyond MaxRooms") {
+		t.Fatal(len(w.rooms), logs.all())
+	}
+}
+
+// Delta review of r6: a successful sync during which a hint arrived (so the
+// hint did not sync inline, and the sync may have read the stage before that
+// change) does not settle the room for RunDue; one without a hint does.
+func TestViewerReceiveHintedSyncDoesNotSettle(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(viewerID, c.KindViewer, 1)
+	w := newWorker(t, e, ViewerReceiveLimits{})
+	w.Hint(e.ctx, stageSubject)
+	w.mu.Lock()
+	w.rooms[stageSubject].running = true
+	w.mu.Unlock()
+	e.tr.presenceHook = func() { w.Hint(e.ctx, stageSubject) } // arrives during the sync
+	w.sync(e.ctx, stageSubject)
+	e.tr.presenceHook = nil
+	if r := w.roomOf(stageSubject); r.syncedSeq != 0 || !r.due.Equal(e.clk.Now()) {
+		t.Fatalf("a hinted sync settled the room: %+v", r)
+	}
+	w.mu.Lock()
+	w.rooms[stageSubject].running = true
+	w.mu.Unlock()
+	w.sync(e.ctx, stageSubject)
+	if r := w.roomOf(stageSubject); r.syncedSeq != 1 {
+		t.Fatalf("an unhinted sync did not settle the room: %+v", r)
 	}
 }
