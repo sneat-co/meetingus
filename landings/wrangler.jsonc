@@ -1,0 +1,41 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // PLACEHOLDER that must not deploy: ./customize.sh renames it to your extension
+  // id. Never rename it to `template` — a Worker with that name once consumed a
+  // slot on the Cloudflare Free plan (100 Workers) for nothing.
+  "name": "meetingus",
+  "compatibility_date": "2026-06-23",
+  "workers_dev": true,
+  // Assets-only: NO Worker script. Every request is answered by Cloudflare static
+  // assets (free, never billed or rate-limited against the Workers request
+  // quota). A path with a file gets that file; any other path gets the root-mounted
+  // Angular SPA shell dist/index.html (200, URL kept), so the app's routes need no
+  // list here. public/_redirects rewrites exactly `/` to the landing home
+  // (dist/landing.html) and holds the legacy 301s (see docs/HOSTING.md).
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  },
+  // APEX / CUSTOM DOMAIN — commented out by default so this repo deploys to
+  // `workers.dev` immediately (a working preview) with no dependency on a
+  // registered domain. To go live on your apex: uncomment the `routes` block
+  // below, set your real domain, and attach it once (needs Zone:DNS:Edit — see
+  // docs/HOSTING.md). Until then every push deploys a green preview.
+  //
+  // APEX-ONLY BY DEFAULT (recommended). The apex is the single canonical host.
+  // It is attached to this worker as a Cloudflare **Custom Domain** (Cloudflare
+  // manages the proxied DNS record + TLS cert).
+  //
+  // We deliberately do NOT add a `www.` custom domain here. If you want `www`
+  // to work, do NOT add it as a second custom domain (that serves duplicate
+  // content) — instead add a zone **Redirect Rule** (www -> apex, 301). See
+  // docs/HOSTING.md.
+  //
+  // NOTE: attaching/creating a custom domain requires a token with
+  // Zone:DNS:Edit — a plain OAuth/`workers`-only token cannot create them.
+  // Do it once in the Cloudflare dashboard (or with a DNS-scoped token), then
+  // CI keeps the worker in sync. See docs/HOSTING.md.
+  // "routes": [
+  //   { "pattern": "example.com", "custom_domain": true }
+  // ]
+}

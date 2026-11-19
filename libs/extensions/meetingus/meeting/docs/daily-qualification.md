@@ -42,7 +42,7 @@ mappings, listed in the README) against the real service.
 4. Serve the page from the repo root and open it:
 
    ```sh
-   node node_modules/vite/bin/vite.js --config libs/meeting/e2e/harness/vite.config.mts
+   node node_modules/vite/bin/vite.js --config libs/extensions/meetingus/meeting/e2e/harness/vite.config.mts
    # http://127.0.0.1:4291/qualify.html?room=<room url>
    ```
 

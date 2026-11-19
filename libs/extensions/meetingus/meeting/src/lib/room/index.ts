@@ -5,6 +5,7 @@
 // `@sneat/ext-meeting/testing`.
 export * from './meeting-media-adapter';
 export * from './meeting-room-view';
+export * from './meeting-initials';
 export * from './meeting-room.component';
 export * from './meeting-agenda-timeline';
 export * from './meeting-agenda-labels';

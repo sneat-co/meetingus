@@ -82,13 +82,20 @@ corners.
 "styles": ["node_modules/@sneat/ext-meeting/styles/meeting-room-theme.css"]
 ```
 
-(inside this monorepo: `libs/meeting/styles/meeting-room-theme.css`). Tokens:
+(inside this monorepo: `libs/extensions/meetingus/meeting/styles/meeting-room-theme.css`). Tokens:
 `--sneat-meeting-room-color`, `-muted`, `-surface`, `-line`, `-accent`,
 `-accent-contrast`, `-danger`, `-danger-contrast` (text on the solid danger
 of Exit and the recording pill; must reach 4.5:1 on `-danger`), `-danger-text`,
-`-stage`, `-stage-color`, `-off` and `-off-contrast` (the filled "off" state of
-Mute and Stop video), `-panel` (the opaque Settings panel and list of people),
-`-radius`, `-gap`; each falls back to Ionic's variable. Ionic's dark palette
+`-stage`, `-stage-color`, `-stage-panel` and `-stage-panel-color` (the
+surface and words of the in-call consent prompt and "can't be shown" line
+where they lie over the stage, on screens over 600 px wide; default
+`#14151a` / `#e9eaee`, so a light `-stage` with dark `-stage-color` keeps
+them readable; set both for a light panel, at 4.5:1 or more), `-tiles`,
+`-tile` and `-tile-color` (Daily's tile grid: the gutters and an empty cell,
+each tile, and its initials; default `#000`, `#202124`, `#e8eaed`), `-off`
+and `-off-contrast` (the filled "off" state of Mute and Stop video), `-panel`
+(the opaque Settings panel and list of people), `-radius`, `-gap`; each falls
+back to Ionic's variable. Ionic's dark palette
 is used as it is; the room's own dark defaults follow `color-scheme` where the
 browser has `light-dark()` (Safari 17.5+), and `data-theme="dark"` /
 `class="dark"` / `class="ion-palette-dark"` in every browser (Safari 16 too).
@@ -102,7 +109,22 @@ ancestor when the host knows what is above it (an Ionic toolbar, a session
 header); left unset, the room measures its own distance from the top of the
 page at the first render, when the call starts, and whenever the window, the
 visual viewport or anything from the room up to its scrolling container
-changes size (a header above it that loads later). On wide screens the stage
+changes size (a header above it that loads later).
+
+Full screen on phones is the host's choice: a host that gives the room the
+whole screen (a session page) sets `fillScreen`
+(`<sneat-meeting-room fillScreen …>`, or `[fillScreen]="true"`). Then, when
+the room is under 600 px wide or the screen is under 500 px tall (a phone in
+landscape), the call takes the whole screen below that offset, less 16 px at
+the bottom or the home indicator's safe-area inset when that is more (set
+`viewport-fit=cover` in the page's viewport meta for the inset to be known):
+the video takes what the status line, the controls and the people leave
+(never under 96 px), so the controls sit in the lower part, where a thumb
+reaches. While the consent prompt is open under the controls, or side
+content peeks below, the video stays short. Without `fillScreen` (the
+default) a room in a sidebar, a modal or a card keeps a bounded stage, 135 %
+of its column's width at most, whatever the window's height. Browsers without
+`dvh` (Safari before 15.4) use `vh`. On wide screens the stage
 is never wider than 16:9 of that height and is centred, and the status line,
 the controls and the people line up with its edges. The status line keeps its
 place while joining, so the controls do not move when the call connects.
@@ -254,7 +276,14 @@ there, under "Joining…"), `connectionHint` ("Your connection is unstable" in
 the status line, only while the adapter reports `connectionQuality` as
 `poor`) and `recordingPulse` (the recording pill pulses once when recording
 starts). All motion stops under `prefers-reduced-motion`, and none of them
-moves the layout.
+moves the layout. `layoutTransition` also turns on the room's own motion
+(220-240 ms, `cubic-bezier(0.2, 0.8, 0.2, 1)`): what a state brings fades in
+as the room joins, ends or comes back; the column slides to its place by a
+transform, so the change is not a layout shift; the consent prompt rises in
+and fades out; the stage glides to its new height when the prompt opens or
+is answered (the one motion of a layout property); and Settings rises from
+the row over the lower part of the video, at every width, so opening it
+moves nothing.
 
 Labels: the words added in this version (`checkCamera`, `hidePreview`,
 `poorConnection`, `showEveryone`, `close`, `waitingForCamera`,
@@ -304,7 +333,16 @@ Adapter rules: do not touch `window`, devices or the network before `join`
 (the room creates a factory adapter only in the browser, after its first
 render); `join` after `destroy` rejects; `failed` means media has been
 released; draw one root element with class `sneat-meeting-media-root` that
-fills the container. `drawsParticipantNames` hides the people strip
+fills the container. `selfLabel` in the join request is the room's word for
+the person's own tile (`labels.you`): an adapter that draws names never makes
+initials of it, nor of the English "You" a host may still hard-code (`isSelfLabel`), so a
+host whose only name for you is "You" gives your tile no initials, not a
+"Y". Your tile's caption still says it is you: "Sam Hughes (You)", or just
+"You". Initials follow one rule everywhere, `initialsOf` (exported, with `ownInitials` and `isSelfLabel`, for the `@sneat/ext-meeting/daily` entry, which draws its own tiles and imports them from this package): the
+first character of the first and the last word ("Mary Ann Smith" → "MS"),
+whole characters only (an emoji, a flag, a letter with its accents, a
+character outside the Basic Multilingual Plane), so the people strip and an
+adapter's tiles always agree. `drawsParticipantNames` hides the people strip
 (`roster="auto"`); `drawsOwnControls` hides Mute and Stop video. Optional:
 `preview(container, signal)` shows the person their own camera before they
 join, called only after they press "Check camera" (never on its own, so no
@@ -324,6 +362,118 @@ signal of `'good' | 'poor'`; report `poor` only once it has lasted a few
 seconds.
 `FakeMeetingMediaAdapter` for tests and demos is in
 `@sneat/ext-meeting/testing`; it never keeps a credential.
+
+#### Video required (`videoRequired`, `callKind`)
+
+A meeting can require cameras on. Two inputs, both new; with neither set
+the room behaves exactly as before:
+
+| Input           | Meaning                                                                                                                                                                                                                                                                 |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `videoRequired` | `true`: the meeting requires video. Default `false` (no host passes it yet).                                                                                                                                                                                            |
+| `callKind`      | `'group'` or `'one-to-one'`: the kind the host marks, never the number of people present. No default: a call of unknown kind cuts nobody off and shows neither the group joining notice nor the one-to-one notice, with a dev-mode warning when `videoRequired` is set. |
+
+The input is what the screens before entry show; the server's admission
+decision is the call's value: give it as `IMeetingRoomEntry.videoRequired`
+from `requestEntry` and it wins for that call (and for every later entry
+that carries none). In a group call where the admission says `true` and the
+page said otherwise, the room does not join: it shows the joining notice
+with Join, and joins only on that press, with the entry it was admitted
+with (held in a plain field until then, never a signal); a fresh entry is
+asked for only if that one expired meanwhile. A one-to-one call never waits. Admission `false` where the page said `true`: the call
+runs as with the option off. It applies to everyone, the host included.
+
+**Group call, before entry.** The invitation says "This group meets with
+cameras on.". When "Check camera" finds the camera blocked, missing or not
+starting, "Join without camera" becomes **Join anyway** (whatever
+`allowAudioOnly` says), with the check's words ("Your camera is blocked.
+Allow it in your browser's site settings, then check again." / "No camera
+was found." / "The camera did not start."), **Check camera again**, and,
+under Join anyway, "You won't see, hear or talk to the group until your
+camera is on. Your microphone stays off until you unmute.". Join stays
+second for a blocked or slow camera. When the entry will start with the
+camera off (a recorded camera-off choice, a cut-off, or `startCameraOn`
+`false`), the invitation, and the screen after Exit or a failed call, say
+"You'll join with your camera off." with that note under Join, Rejoin or
+Try again. The room never turns the camera on by itself.
+
+**Group call, cut off.** Each device is judged by its own camera: on means
+switched on, not blocked and sending. A camera starting at entry or
+interrupted counts as on for `MEETING_CAMERA_ALLOWANCE_MS` (5 s); off,
+blocked, lost, or not sending past that, the device is cut off at once. The
+allowance is suspended while the call reconnects or the room brings it back
+(a connection loss never cuts anyone off). When the cut-off starts the room
+switches both the microphone and the camera off and writes both into the
+choice recorder (whatever caused it, a browser denial included: here it
+departs from the rule above), and calls `adapter.setReceiving(false)`. A
+cut-off device stays connected and shows exactly, over a hidden stage:
+"Your camera is off, so you can't see, hear or talk to the group. Turn it on
+to come back.", **Turn camera on**, Settings (always, device pickers only),
+Exit, the host's `[roomClock]` content, the recording badge and the
+`roomConsent` slot; after a permission or device loss also the device hint.
+No Mute, no Stop video, no people, no status line, no `statusNote`, and the
+side content (the agenda) is hidden (kept mounted); the live region does
+not speak `statusNote`, and an entry that starts cut off shows no names
+while it joins. A microphone or camera that comes on by another route
+while cut off (a device picked in Settings, the provider) is switched off
+again. The reconnecting
+overlay shows no Mute or camera button; Turn camera on comes back with the
+call. Every later entry of the room (an automatic rejoin included) starts
+cut off and muted.
+
+Only the person's press of Turn camera on ends it, and only once the camera
+is sending: meanwhile the button says "Starting your camera…"; a browser
+refusal (`cameraProblem`) or no picture within
+`MEETING_CAMERA_START_TIMEOUT_MS` (10 s) shows "We couldn't start your
+camera." with the join screen's help, switches the camera off again (a late
+start sends nothing), and the person may press again. Back, others play
+again at once and the microphone stays off: "You're in. Your microphone is
+off — unmute when you're ready." shows right after, for
+`MEETING_BACK_IN_CALL_MS` (8 s) or until Unmute. In a one-to-one call the
+ordinary Start video also clears the notice once the camera is sending,
+after a refused Turn camera on too.
+
+**One-to-one.** Nobody is cut off; the join screen is today's ("Join without
+camera", `allowAudioOnly`), the microphone is untouched. In the call a
+camera that is off (by the same test) shows a band over the stage, not
+dismissible: "Your camera is off — {name} can't see you." (the other
+person's name, else `presentNames[0]`, else "the other person") with Turn
+camera on (failing as above). It goes once the camera is sending.
+
+Host slot: put the call clock in `[roomClock]` (shown under the stage, also
+while cut off); everything else projected stays as before.
+
+Adapter: `setReceiving(on)` (while `false` no remote audio or video is
+received, played or drawn, the call connected, kept across joins; Daily
+unsubscribes every remote track, and anyone who joins later, with
+`updateParticipants({'*': {setSubscribedTracks: false}})` and
+`setSubscribeToTracksAutomatically(false)`, and subscribes again on `true`), `cameraSending` (pictures
+are going out; left out, `cameraOn` counts as sending) and `cameraProblem`
+(why the camera stopped or would not start, cleared by `setCameraOn(true)`)
+are optional members. Turn camera on calls `setCameraOn(true, {
+awaitOutcome: true })`: the adapter reports only the definitive answer.
+Daily then waits for a camera-error or a live track, not reading a camera
+still being re-acquired as blocked, for at most `cameraSettleMs` (option,
+default 10 s); every other `setCameraOn` (and so every room with the option
+off) behaves as before. A room with `videoRequired` needs an adapter with
+`setReceiving` and without `drawsOwnControls` (a provider's own controls
+could unmute a cut-off device). `DailyRoomAdapter` and
+`FakeMeetingMediaAdapter` have all three (the fake also scripts
+`interruptCamera`, `resumeCamera`, `holdNextCameraStart`,
+`failNextCameraStartWith` and `loseCamera`).
+
+Labels: `videoRequiredLine`, `videoRequiredBlocked`, `videoRequiredNoCamera`,
+`videoRequiredNotStarted`, `videoRequiredCameraOff`, `joinAnyway`,
+`joinAnywayNote`, `cutOffMessage`, `turnCameraOn`, `startingCamera`,
+`cameraStartFailed`, `backInCall`, `oneToOneCameraOff(name)` and
+`otherPerson`, optional. The library ships these words in English only
+(there are no German or Russian sets for them): a set in another language
+that leaves them out shows them in English, so give your own words.
+
+Not in this slice: the one-minute join without camera, the request to stay,
+approvals and removal, and any attendance effect (a cut-off device's
+connected time counts as today). The cut-off runs in the person's own
+browser: an incentive, not policing.
 
 ### Daily adapter (`@sneat/ext-meeting/daily`)
 
@@ -346,9 +496,11 @@ import { provideDailyRoomAdapter } from '@sneat/ext-meeting/daily';
   providers: [
     provideDailyRoomAdapter({
       // The backend's token carries no user_name: name connections from
-      // the host's own map of aliases ({alias}-{slot} user ids).
+      // the host's own map of aliases ({alias}-{slot} user ids), and your
+      // own from your account, so your tile has your initials. The room
+      // labels your tile "You" itself: never return "You" as a name.
       participantName: ({ personAlias, isLocal, providerName }) =>
-        names.get(personAlias ?? '') || providerName || (isLocal ? 'You' : ''),
+        names.get(personAlias ?? '') || providerName || (isLocal ? ownName : ''),
       messages: { unsupportedBrowser: '…', deviceInUse: '…' },
     }),
   ],
@@ -513,8 +665,7 @@ whatever shows, so it returns to the column when the window grows.
 
 The layout guarantee is a Playwright test, `e2e/consent-layout.e2e.ts`,
 over a harness that serves this library's sources through Vite (no
-backend). CI runs it in the `e2e-smoke` job (`build-nx.yml`; it runs
-even when the login smoke step before it failed, and uploads
+backend). CI runs it in the `meeting-e2e` job (`frontend-ci.yml`; it uploads
 `test-results/meeting-layout` on failure): every consent state in English
 at 1280×720, 1024×576, 960×540, 800×450 and 640×360, German and Russian
 at 1024×576 and 800×450, English dark at two sizes, each page resized
@@ -524,7 +675,23 @@ line, or a notice alone), so a prompt that stops showing fails. `MEETING_LAYOUT_
 state at 1280×720, 1280×800, 1366×768, 1440×900, 1920×1080, 1280×600,
 1152×648, 1024×576, 960×540, 800×450, 640×360, 390×600 and 390×844 in
 English, German and Russian, light, dark and under a toolbar. From the
-repo root: `pnpm exec playwright test --config=libs/meeting/e2e/playwright.config.ts`.
+repo root: `pnpm exec playwright test --config=libs/extensions/meetingus/meeting/e2e/playwright.config.ts`.
+CI runs these tests in Chromium only. WebKit runs locally only: add
+`--browser=webkit` after `pnpm exec playwright install webkit`. Playwright's
+WebKit is desktop Safari's engine, not iOS Safari: it does not exercise the
+dynamic toolbars, safe areas or the on-screen keyboard. For those, walk the
+harness by hand on an iPhone: its `walk=` parameter (`e2e/harness/walk.ts`)
+plays the steps for you. `e2e/room-phone.e2e.ts` checks the call with
+`fillScreen` in portrait, in landscape and with the page shortened (an Android
+keyboard that resizes the page), and a narrow room without it.
+`e2e/own-tile.e2e.ts` checks your own tile.
+
+Manual real-device check (iPhone, Safari): open the harness with `fillScreen`,
+join, then focus a text field (for example the chat or agenda input) so the
+on-screen keyboard opens. iOS keeps the layout viewport at full height and
+the keyboard overlays it, so the "keyboard open" e2e (a shortened window)
+covers Android only. Confirm Mute, Stop video and Exit stay reachable above
+the keyboard and the page can scroll to them. Repeat in landscape.
 Beside the video it checks that each choice, the reassurance and the link
 are inside the viewport and unclipped, exactly one hint while the text
 scrolls (none otherwise) with three lines above it, side-by-side answers of
@@ -637,14 +804,26 @@ disclosure: {
 ```
 
 Pick the set with `consentLabelsFor(disclosure)` (`MEETING_CONSENT_LABEL_SETS`
-or your own sets). The component renders a request only when the set's
+or your own sets). **Your own sets:** the words added in 0.3.0 for a call
+that is or may be recording (`wordingMismatchCapturing`,
+`requestUnavailableCapturing`, `noticeUnavailableCapturing`,
+`decideLaterNoteCapturing`, `unknown`, `recordingMayBeOn`,
+`recordingNeutral`, `askNotAllowed`) are optional: a set without them gets
+the English ones, which never say recording is off. Give them in your
+language. (`MeetingConsentNotice` also gained members; a host that
+switches over it exhaustively must add them.) The component renders a request only when the set's
 `wordingId` and `locale` are the disclosure's and every fact is present
 (none has a default; `oneToOne` must agree with `kind`). Otherwise it shows
 no answer and one line: for a wording it does not have, "We can't show the
 recording request in this version of the app. Recording stays off." and
 `(wordingMismatch)`; for a missing fact (a server or host defect, which no
 update fixes), "The recording request can't be shown right now. Recording
-stays off." and, in dev mode, a log naming the fact. `(answered)` and
+stays off." and, in dev mode, a log naming the fact. "Recording stays
+off." is said only while recording is known to be off (`off`, `waiting`,
+`failed`); while capture is or may be on (`starting`, `recording`,
+`stopping`, `unknown`) the line ends before it (`wordingMismatchCapturing`,
+`requestUnavailableCapturing`, via `consentProblemText`): the pill carries
+the truth. `(answered)` and
 `(withdrawn)` echo `wordingId`, `locale`, `version`, `hash` and `kind`
 exactly as they came.
 
@@ -652,21 +831,33 @@ exactly as they came.
 canControlRecording? }`, with `mine` one of `needed`, `series`, `call`,
 `series-except-call`, `no` (by the request's scope), `no-series`,
 `no-call`, `withdrawn`, and `recording` one of `off`, `waiting`,
-`starting`, `recording`, `stopping`, `failed`, `unknown`. A request may
-carry `unverified` (not what the server hashed, or no wording in this
-locale: "can't be shown right now", no answer) and `withdrawOnly` (no
-request is open but a yes stands: only taking it back is offered).
+`starting`, `recording`, `stopping`, `failed`, `unknown`. **Recording
+fails closed:** any other value, or none, is read as `unknown`
+(`consentRecordingState`): the pill stays red and says "Recording may be
+on" (`recordingMayBeOn`), the line says "We can't confirm whether this call
+is being recorded. Assume it is." (`unknown`), never "stopping", and nobody
+is offered Start. Whoever may control recording is offered Stop: act as if
+it records (stopping a stopped recording is harmless). A request may carry `unverified` (not what the server hashed, or no
+wording in this locale: "can't be shown right now", no answer) and
+`withdrawOnly` (no request is open but a yes stands: only taking it back
+is offered). **A yes in force can always be taken back:** beside a request
+that cannot be shown (unverified, a missing fact, a wording this app does
+not have), the viewer's answer and "Change my answer" stay, and the change
+offers only the withdrawals.
 `askedBy` is a display name; '' reads as the set's neutral
 `askedByUnknown` ("Someone in this group", one-to-one "The other
 person"). `notice` (`MeetingConsentNotice`) is a line in the prompt's
 foot, or alone (over the video's foot, wide) when no prompt is open;
-`pending` disables every choice.
+`pending` disables the answers but never the way out ("Decide later",
+"Keep my answer"), and leaves "No, stop recording my calls" pressable: it
+replaces a narrower "no" still being retried.
 
 - **Asking** (`mine` is `needed`): a title, the asker, the points of the
   disclosure in full, and the choices, none of them selected. A series: "Yes,
   record all calls", "Only this call", "No". One call: "Yes, record this
   call", "No". Both add "Decide later" ("Recording stays off until you
-  answer."), the same size as the answers but the quiet one, which puts the
+  answer." while recording is known to be off; while it is or may be on,
+  "Not answering counts as no.", `decideLaterNoteCapturing`), the same size as the answers but the quiet one, which puts the
   prompt away without answering (it counts as not agreed) and leaves a small "Recording
   request · Answer" chip that brings it back. One-to-one requests (series
   and single call) leave out every sentence about a group or sharing.
@@ -687,7 +878,9 @@ foot, or alone (over the video's foot, wide) when no prompt is open;
 The status component says one neutral sentence for both a refusal and no
 answer yet: "Not recording. Waiting for everyone to agree." No counts, no
 "declined", and the person who asked sees the same. Otherwise "This call is
-being recorded. Everyone here agreed.", "Recording could not start. Nothing
+being recorded. Everyone here agreed." (only to a viewer whose yes covers
+this call; anyone else reads `recordingNeutral`, "This call is being
+recorded."), "Recording could not start. Nothing
 is being recorded." (with Start for whoever may control it), or the starting
 and stopping sentences. Under it, the person's own answer and "Change my
 answer"; after a full withdrawal, how to have earlier recordings deleted
@@ -695,9 +888,13 @@ answer"; after a full withdrawal, how to have earlier recordings deleted
 `canControlRecording` is set.
 
 One source of truth: pass `meetingConsentRecording(state, labels)` as the
-room's `[recording]`. The pill shows only while capture is starting, on or
-stopping; while the room asks or waits it is neutral, not red. The live
-region says the status sentence once (`IMeetingRecording.spoken`).
+room's `[recording]`. The pill shows only while capture is starting, on,
+stopping or unknown (its word from the consent set, `IMeetingRecording.label`);
+while the room asks or waits it is neutral, not red. The live
+region says the status sentence once (`IMeetingRecording.spoken`). Joining
+while capture is (or may be) on, with an answer needed, it says that
+first, then the request ("This call is being recorded. Recording request:
+…").
 
 **Questions for the attorney** (the draft is v1; nothing here is approved):
 
@@ -720,24 +917,32 @@ The server is the reference: sneat-work `meetingus`
 one file, `meeting-consent-wire.ts`; a spec parses the backend's goldens,
 copied to `src/lib/room/testdata/` (source commit named there), and fails
 on any key or value the mirror does not declare, on any key it requires
-that is missing, and on any declared key no golden carries (two are listed
-as not covered yet: the ask's `locale`, the answer's `recordedAs`).
+that is missing, and on any declared key no golden carries (listed as not
+covered yet: the disclosure's `textDigest`, the view's `mineHeld`, the
+ask's `locale`, the answer's `recordedAs`).
 
-| Server (wire)                                                                                                                                                    | View model / client                                                                                                     |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `disclosure` (series prompt), `request.disclosure` (the prompt's own; a call request's hash also covers the call)                                                | `request.disclosure`; the answer echoes the request's                                                                   |
-| `request.askedBy` (a contact id)                                                                                                                                 | `request.askedBy` = the host's `name(id)`, or '' (neutral words); never the id                                          |
-| `occurrence {id, revision, start}`                                                                                                                               | kept in `client.view()`; echoed by every answer (a `yes_call` must match it)                                            |
-| `mine`: `none`, `answer_needed`, `yes_series`, `yes_call`, `no_series`, `no_call`, `series_except_call`, `withdrawn`                                             | `mine`: no request shown, `needed`, `series`, `call`, `no-series`, `no-call`, `series-except-call`, `withdrawn`         |
-| `recording`: `off`, `waiting`, `starting`, `recording`, `stopping`, `failed` (only `off`/`waiting` until F25)                                                    | `recording`, unchanged                                                                                                  |
-| `canRequest`, `canControlRecording`                                                                                                                              | `client.canRequest()`, `canControlRecording`                                                                            |
-| `locales`, `reason: wording_unsupported` (no disclosure)                                                                                                         | read once more in the first of `locales` an app set has; else `unverified`                                              |
-| `{reason: not_found \| consent_unavailable}`                                                                                                                     | no state; `client.error()`                                                                                              |
-| `basedOnSeq`, `etag`, `{notModified: true}`                                                                                                                      | echoed by the answer; sent back by the next read                                                                        |
-| answer `{requestId?, choice, basedOnSeq, disclosure, occurrence}`; `choice` `yes_series`, `yes_call`, `no_series`, `no_call`, `withdraw_series`, `withdraw_call` | from the component's `(answered)` / `(withdrawn)` (`meetingConsentWireChoice`); `requestId` is the open request's id    |
-| answer `{outcome: recorded \| replayed \| refused, reason?, recordedAs?, mismatch?, view}`                                                                       | the view is adopted; a refusal sets `notice`                                                                            |
-| ask `{requestID, scope, locale?}` → `{outcome: requested \| refused, reason?, view}` (`request_open`, `request_limit`, `request_conflict`, `not_allowed`)        | `client.ask(scope)`: a fresh `requestID`, the same one on its retries; `notice` `ask_open`, `ask_limit`, `ask_not_sent` |
-| 400 `invalid_request`, 429 `rate_limited` + `Retry-After`, 503 `{error: not_persisted, held}` + `Retry-After`, 503 `service_unavailable`                         | thrown by the host's transport as `{status, error, held?, retryAfter?}`                                                 |
+**Not an exact mirror today.** The goldens are the server's at
+`dd5f065`; the server has moved on since (`mineHeld`, `textDigest` and
+further goldens, among them one of the client's request bodies). The
+mirror types `mineHeld` and `textDigest` as optional, and no UI asks a
+viewer to confirm a held answer yet. Re-copying the goldens waits until
+the consent storage is settled.
+
+| Server (wire)                                                                                                                                                    | View model / client                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `disclosure` (series prompt), `request.disclosure` (the prompt's own; a call request's hash also covers the call)                                                | `request.disclosure`; the answer echoes the request's                                                                                      |
+| `request.askedBy` (a contact id)                                                                                                                                 | `request.askedBy` = the host's `name(id)`, or '' (neutral words); never the id                                                             |
+| `occurrence {id, revision, start}`                                                                                                                               | kept in `client.view()`; echoed by every answer (a `yes_call` must match it)                                                               |
+| `mine`: `none`, `answer_needed`, `yes_series`, `yes_call`, `no_series`, `no_call`, `series_except_call`, `withdrawn`                                             | `mine`: no request shown, `needed`, `series`, `call`, `no-series`, `no-call`, `series-except-call`, `withdrawn`                            |
+| `recording`: `off`, `waiting`, `starting`, `recording`, `stopping`, `failed` (only `off`/`waiting` until F25)                                                    | `recording`; any other value, or none, is `unknown`                                                                                        |
+| `canRequest`, `canControlRecording`                                                                                                                              | `client.canRequest()`, `canControlRecording`                                                                                               |
+| `locales`, `reason: wording_unsupported` (no disclosure)                                                                                                         | read once more in the first of `locales` an app set has; else `unverified`                                                                 |
+| `{reason: not_found \| consent_unavailable}`                                                                                                                     | `client.error()`; `not_found` clears the state, `consent_unavailable` keeps it with `recording: 'unknown'`                                 |
+| `basedOnSeq`, `etag`, `{notModified: true}`                                                                                                                      | echoed by the answer; sent back by the next read                                                                                           |
+| answer `{requestId?, choice, basedOnSeq, disclosure, occurrence}`; `choice` `yes_series`, `yes_call`, `no_series`, `no_call`, `withdraw_series`, `withdraw_call` | from the component's `(answered)` / `(withdrawn)` (`meetingConsentWireChoice`); `requestId` is the open request's id                       |
+| answer `{outcome: recorded \| replayed \| refused, reason?, recordedAs?, mismatch?, view}`                                                                       | the view is adopted; a refusal sets `notice`                                                                                               |
+| ask `{requestID, scope, locale?}` → `{outcome: requested \| refused, reason?, view}` (`request_open`, `request_limit`, `request_conflict`, `not_allowed`)        | `client.ask(scope)`: a fresh `requestID`, the same one on its retries; `notice` `ask_open`, `ask_limit`, `ask_not_allowed`, `ask_not_sent` |
+| 400 `invalid_request`, 429 `rate_limited` + `Retry-After`, 503 `{error: not_persisted, held}` + `Retry-After`, 503 `service_unavailable`                         | thrown by the host's transport as `{status, error, held?, retryAfter?}`                                                                    |
 
 The disclosure hash (`meetingConsentDisclosureHash`, WebCrypto SHA-256 of
 `meetingConsentCanonical`: `JSON.stringify` of `{facts, kind, locale,
@@ -752,7 +957,12 @@ server.
 created per room. It reads every 5 s while a request is open or recording
 is not off and every 15 s otherwise (never under 2 s), sends the last
 `etag`, backs off after failures, waits out `Retry-After`, and stops while
-the tab is hidden. It exposes `state()` (the component's `state`),
+the tab is hidden. After `unknownAfterFailures` (2) failed reads in a row,
+or a `consent_unavailable` read, the last state stays with `recording:
+'unknown'` (the answer and its withdrawal stay; never "not recording" from
+a stale read) until a read succeeds. With nothing shown yet, the state is
+`{ recording: 'unknown' }` alone: the "Recording may be on" pill, never no
+pill. It exposes `state()` (the component's `state`),
 `labels()`, `notice()`, `pending()`, `canRequest()`, `view()` and
 `error()`.
 
@@ -763,17 +973,21 @@ the tab is hidden. It exposes `state()` (the component's `state`),
   it again." A yes whose request changed on screen since it was drawn, or
   that is `unverified`, is not sent. No answer: "Your answer was not saved.
   Please try again."; a 429: "Too many tries…"; `consent_unavailable`:
-  "…not available right now. Recording stays off."
+  "…not available right now." ("Recording stays off." added only while
+  recording is known to be off).
 - **A "no" or a withdrawal** is retried with the same body (so the server
   replays it) until it is stored: after a 503 (`not_persisted`, `held`
-  true or false: the same words), a 429 or no answer, waiting at least
-  `Retry-After`, doubling up to 30 s. Meanwhile: "Not saved yet —
-  retrying. Recording stays off." (`noticeRetrying`), or, while the call
-  is or may be recording (`starting`, `recording`, `stopping`, `unknown`),
-  "Not saved yet — retrying. Recording stops as soon as this is saved."
-  (`noticeRetryingWithdrawal`); every choice disabled, reads going on.
-  Hosts that render the notice themselves pass the state's `recording` to
-  `consentNoticeText(notice, labels, recording)`.
+  true or false: the same words), a 429, no answer, or a refusal with
+  `consent_unavailable` (never dropped: kept and sent again), waiting at least
+  `Retry-After`, doubling up to 30 s. Meanwhile, for **any withdrawal**
+  (notice `retrying_withdrawal`, whatever the recording state, even when
+  no reply came at all): "Not saved yet — retrying. Recording stops as
+  soon as this is saved." (`noticeRetryingWithdrawal`). For a "no" from
+  someone with no yes in force (notice `retrying`): "Not saved yet —
+  retrying. Recording stays off." (`noticeRetrying`), or the withdrawal
+  sentence while the call is or may be recording. The answers are
+  disabled, reads go on. Hosts that render the notice themselves pass the
+  state's `recording` to `consentNoticeText(notice, labels, recording)`.
   It stops once stored or replayed, once a view shows it in force (a series
   no or withdrawal: `no_series` / `withdrawn`; a call one: `no_call`,
   `series_except_call` or `withdrawn`), or after a 400.
@@ -781,7 +995,7 @@ the tab is hidden. It exposes `state()` (the component's `state`),
 userID}`, a pending "no" or withdrawal is kept in `storage` (default
   `localStorage`, every call in try/catch) as exactly `{endpoint:
 'room_consent_answer', body, createdAt}`. `start()` resumes retrying the
-  same body with the same "Not saved yet — retrying" notice; an entry older
+  same body with the same notice as above; an entry older
   than 24 h (or broken, or dated in the future) is dropped. It is removed
   when the retries end as above; `destroy()` leaves it for the next client.
   A yes is never kept or resumed (a kept yes is dropped unsent). As the
@@ -789,7 +1003,13 @@ userID}`, a pending "no" or withdrawal is kept in `storage` (default
   pending reduction is sent once more through the optional
   `sendBeaconLike(endpoint, body)` hook (the host's `fetch(…, {keepalive:
 true})` with its auth); its errors are ignored.
-- One press at a time: a second one while `pending` is `busy`.
+- One press at a time: a second one while `pending` is `busy`, except a
+  reduction that covers more (every call, after a "no" to one call), which
+  replaces the one being retried.
+- A refused ask: `request_open` and `request_limit` have their own words;
+  `not_allowed` says the viewer cannot ask now (`askNotAllowed`, no "try
+  again": it would not help); anything else "Your request was not sent.
+  Please try again." (a new press is a new request id).
 
 **What the host injects:** `read`, `ask` and `answer` (its transport for
 the three endpoints, with the location `{product, spaceID, meetingID}`;
@@ -915,4 +1135,4 @@ This library was generated with [Nx](https://nx.dev).
 
 ## Running unit tests
 
-Run `nx test meeting` to execute the unit tests.
+Run `pnpm exec nx test ext-meeting` (from the repository root) to execute the unit tests.

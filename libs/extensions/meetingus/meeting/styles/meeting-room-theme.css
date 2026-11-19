@@ -5,7 +5,7 @@
  * room they take the room's tokens, the dark stage's included. Include this file once in the host
  * app's global styles, for example in angular.json:
  *   "styles": ["node_modules/@sneat/ext-meeting/styles/meeting-room-theme.css"]
- * (inside this monorepo: libs/meeting/styles/meeting-room-theme.css).
+ * (inside this monorepo: libs/extensions/meetingus/meeting/styles/meeting-room-theme.css).
  *
  * Each token reads --sneat-meeting-room-<name> first, then Ionic's variable,
  * then a default. Without this file the room still works: it takes the
@@ -82,6 +82,16 @@ sneat-meeting-room,
   --smr-gap: var(--sneat-meeting-room-gap, 16px);
   --smr-stage: var(--sneat-meeting-room-stage, #0e0f12);
   --smr-stage-text: var(--sneat-meeting-room-stage-color, #e9eaee);
+  /* Daily's tile grid on the stage: the gutters and an empty cell, each
+     tile and its initials. */
+  --smr-tiles-bg: var(--sneat-meeting-room-tiles, #000);
+  --smr-tile-bg: var(--sneat-meeting-room-tile, #202124);
+  --smr-tile-text: var(--sneat-meeting-room-tile-color, #e8eaed);
+  /* The in-call consent prompt and "can't be shown" line where they lie
+     over the stage (rooms over 600 px wide) read
+     --sneat-meeting-room-stage-panel (default #14151a) and
+     --sneat-meeting-room-stage-panel-color (default #e9eaee) themselves:
+     a light stage's dark words never land on the dark panel. */
 }
 /* Custom properties are not checked when declared, so light-dark() is used
    only where the browser knows it; elsewhere the light values above hold. */

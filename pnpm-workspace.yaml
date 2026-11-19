@@ -1,0 +1,61 @@
+overrides:
+  # zone.js is already fully dropped here (no devDependency, no resolution
+  # anywhere in the lockfile). This override is defense-in-depth for the
+  # canonical extension template: @angular/core, @ionic/angular, and
+  # @analogjs/vitest-angular all still declare it as an OPTIONAL peer, and
+  # pnpm's default peer-resolution eagerly satisfies optional peers whenever
+  # a compatible version is resolvable. `-` tells pnpm to never resolve it,
+  # so a future extension built from this template inherits the ban.
+  'zone.js': '-'
+  # Dependabot CVE fixes forced onto transitive deps (firebase@12 / dev tooling).
+  # `>=` floors so pnpm resolves the highest compatible patched version rather
+  # than pinning. Prune an entry once the direct dep that pulls the vulnerable
+  # range is itself bumped past it. NOTE: esbuild + piscina are deliberately NOT
+  # overridden — they are pinned by @angular/build and forcing them regresses the
+  # Angular compiler build; they clear when Angular itself is bumped (blocked on a
+  # coordinated @angular/* + @ionic/angular upgrade — 21.2.17 breaks Ionic 8.8.6's
+  # proxy re-exports with NG3004).
+  '@babel/core': '>=7.29.6'
+  form-data: '>=4.0.6'
+  vite: '>=7.3.5'
+  http-proxy-middleware: '>=3.0.7'
+  js-yaml: '>=4.2.0'
+  postcss: '>=8.5.10'
+  qs: '>=6.15.2'
+  tmp: '>=0.2.7'
+  undici: '>=7.28.0'
+  uuid: '>=11.1.1'
+  webpack-dev-server: '>=5.2.5'
+# Bound workspace-member discovery to the real source packages (root + libs).
+# Without this, pnpm globs every package.json — including dist/ build copies —
+# so `pnpm install` after a build fails with ERR_PNPM_OUTDATED_LOCKFILE.
+# landings/ is its own separate workspace and is intentionally excluded.
+packages:
+  - 'apps/*'
+  - 'libs/**'
+allowBuilds:
+  '@firebase/util': true
+  '@parcel/watcher': true
+  '@swc/core': true
+  core-js: true
+  esbuild: true
+  less: true
+  lmdb: true
+  msgpackr-extract: true
+  nx: true
+  protobufjs: true
+  unrs-resolver: true
+minimumReleaseAgeExclude:
+  - '@sneat/*'
+onlyBuiltDependencies:
+  - '@firebase/util'
+  - '@parcel/watcher'
+  - '@swc/core'
+  - core-js
+  - esbuild
+  - less
+  - lmdb
+  - msgpackr-extract
+  - nx
+  - protobufjs
+  - unrs-resolver
