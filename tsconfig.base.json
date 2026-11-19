@@ -1,0 +1,23 @@
+{
+  "compileOnSave": false,
+  "compilerOptions": {
+    "rootDir": ".",
+    "sourceMap": true,
+    "declaration": false,
+    "moduleResolution": "node",
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "importHelpers": true,
+    "target": "es2015",
+    "module": "esnext",
+    "lib": ["es2020", "dom"],
+    "skipLibCheck": true,
+    "skipDefaultLibCheck": true,
+    "paths": {
+      "@sneat/ext-meeting": ["./libs/extensions/meetingus/meeting/src/index.ts"],
+      "@sneat/ext-meeting/daily": ["./libs/extensions/meetingus/meeting/daily/src/index.ts"],
+      "@sneat/ext-meeting/testing": ["./libs/extensions/meetingus/meeting/testing/src/index.ts"]
+    }
+  },
+  "exclude": ["node_modules", "tmp"]
+}
