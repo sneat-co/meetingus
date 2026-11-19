@@ -115,7 +115,7 @@ func TestStartStreamBody(t *testing.T) {
 	}
 	want := `{"instanceId":"` + instanceID + `","width":1920,"height":1080,"layout":{"composition_id":"daily:baseline","composition_params":{` +
 		`"mode":"split","showImageOverlay":false,"showTextOverlay":true,"text.align_vertical":"bottom","text.content":"` + mark + `",` +
-		`"videoSettings.grid.highlightDominant":false,"videoSettings.preferredParticipantIds":"sess-a,sess-b","videoSettings.split.direction":"auto-by-viewport"},` +
+		`"videoSettings.grid.highlightDominant":false,"videoSettings.margin.bottom_gu":0,"videoSettings.preferredParticipantIds":"sess-a,sess-b","videoSettings.split.direction":"auto-by-viewport"},` +
 		`"participants":{"audio":["sess-a","sess-b"],"video":["sess-a","sess-b"]},"preset":"custom"},` +
 		`"rtmpUrl":["` + rtmpURL + "/" + rtmpKey + `","rtmp://b.example.test/app/` + rtmpKey2 + `"],"maxDuration":10800}`
 	if g := normalise(t, []byte(s.reqs[0].body)); g != normalise(t, []byte(want)) {
@@ -190,7 +190,7 @@ func TestUpdateStreamBodyCarriesNoDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"instanceId":"` + instanceID + `","layout":{"composition_params":{"mode":"single","showImageOverlay":false,"showTextOverlay":true,"text.align_vertical":"bottom","text.content":"` + mark + `",` +
-		`"videoSettings.grid.highlightDominant":false,"videoSettings.preferredParticipantIds":"sess-c"},"participants":{"audio":["sess-c"],"video":["sess-c"]},"preset":"custom"}}`
+		`"videoSettings.grid.highlightDominant":false,"videoSettings.margin.bottom_gu":0,"videoSettings.preferredParticipantIds":"sess-c"},"participants":{"audio":["sess-c"],"video":["sess-c"]},"preset":"custom"}}`
 	if s.reqs[0].path != "/v1/rooms/"+room+"/live-streaming/update" || normalise(t, []byte(s.reqs[0].body)) != normalise(t, []byte(want)) {
 		t.Fatalf("%+v", s.reqs)
 	}

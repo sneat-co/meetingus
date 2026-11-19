@@ -85,18 +85,41 @@ func (o StreamOrientation) Valid() bool {
 
 // StreamBackground is a full-picture image behind the participants' video.
 // The provider fetches URL itself when the stream starts, so it must be a
-// public https image (PNG, JPEG or WebP; it need not have a file extension).
-// An image the provider cannot fetch or decode shows no background; the
-// stream still runs (daily4meetingus/testdata/README.md, background image).
+// public https image (PNG, JPEG or WebP; it need not have a file extension)
+// that is already served: send only URLs known to answer 200.
+//
+// Color is the fallback canvas: a solid "#RRGGBB" colour the provider
+// paints, without any fetch, wherever neither video nor image covers the
+// picture. Empty means DefaultStreamBackgroundColor. Measured with Daily
+// (daily4meetingus/testdata/README.md item 46): with no image the canvas is
+// this colour; an image Daily cannot load (a 404) is NOT replaced by it, the
+// background is then a flat grey-green, and the stream still runs.
 type StreamBackground struct {
-	URL string
+	URL   string
+	Color string
+}
+
+// DefaultStreamBackgroundColor is the fallback canvas colour: Sunrise warm
+// cream (CommittedMe/AskStage brand direction).
+const DefaultStreamBackgroundColor = "#F6E3D3"
+
+var streamColorPattern = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+
+// FallbackColor is Color, or DefaultStreamBackgroundColor when empty.
+func (b StreamBackground) FallbackColor() string {
+	if b.Color == "" {
+		return DefaultStreamBackgroundColor
+	}
+	return b.Color
 }
 
 // Validate checks an absolute https URL with a host, no user info and no
-// fragment, of visible ASCII and at most MaxStreamBackgroundURLLen bytes.
+// fragment, of visible ASCII and at most MaxStreamBackgroundURLLen bytes,
+// and an empty or "#RRGGBB" colour.
 func (b StreamBackground) Validate() error {
 	bad := NewError(KindInvalidRequest, "validate_stream_background", 0)
-	if !printableASCII(b.URL, MaxStreamBackgroundURLLen) || strings.Contains(b.URL, "#") {
+	if !printableASCII(b.URL, MaxStreamBackgroundURLLen) || strings.Contains(b.URL, "#") ||
+		(b.Color != "" && !streamColorPattern.MatchString(b.Color)) {
 		return bad
 	}
 	u, err := url.Parse(b.URL)
@@ -187,12 +210,12 @@ func (d StreamDestination) Target() Secret {
 // face. Orientation picks the provider instance (and shape) the layout is
 // for. Background is the image behind the video; nil means none.
 //
-// PROVISIONAL, PRIVACY: that ONLY the OnAir sessions are broadcast is not yet
-// verified against the provider. For Daily it rests on layout.participants,
-// which Daily's REST schema does not list; if Daily ignored it, EVERY camera
-// in the room would be broadcast. No host wiring may use this port until the
-// real-account probe (daily4meetingus/testdata/README.md question 34, script
-// live-stream-probe.sh) shows unselected sessions stay off the stream.
+// PRIVACY: only the OnAir sessions are broadcast. For Daily this rests on
+// layout.participants, which Daily's REST schema does not list; the
+// 2026-11-19 rehearsal measured it on a real account
+// (daily4meetingus/testdata/README.md item 44): a session added by an update
+// appeared and one removed by an update left the received stream, and a
+// person never selected was never broadcast.
 type StreamLayout struct {
 	OnAir       []string
 	Overlay     string // deprecated: use Mark
@@ -361,7 +384,13 @@ type LiveStreamer interface {
 	// idempotent in effect: callers may always retry it, and should on
 	// KindUnknownOutcome. It tries both even when one fails.
 	StopStream(ctx context.Context, room string) error
-	// StopOrientation stops only the room's stream of one orientation, with
-	// the same success rules as StopStream.
+}
+
+// OrientationStopper is an OPTIONAL LiveStreamer extension, found by type
+// assertion: it stops only the room's stream of one orientation, with the
+// same success rules as StopStream. A LiveStreamer without it can still run
+// a portrait stream, but a portrait that must be stopped on its own can then
+// only be stopped with StopStream, which stops landscape too.
+type OrientationStopper interface {
 	StopOrientation(ctx context.Context, room string, o StreamOrientation) error
 }

@@ -47,7 +47,10 @@ import (
 	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
-var _ p.LiveStreamer = (*Client)(nil)
+var (
+	_ p.LiveStreamer       = (*Client)(nil)
+	_ p.OrientationStopper = (*Client)(nil)
+)
 
 const streamComposition = "daily:baseline"
 
@@ -127,17 +130,21 @@ const (
 	backgroundAssetPath = "images/" + backgroundAsset
 )
 
-// Footer band height and mark size, in Daily grid units (gu; 1 gu = 30 px
-// on a 1080-pixel short side). The probe frames: a 3 gu band (landscape)
-// and a 4 gu band (portrait) kept every video tile above it; a 1.6 gu line
-// of ~42 characters overflowed the 1080-pixel portrait width, and at
-// offset_y -0.6 gu its descenders were clipped by the bottom edge.
+// Footer band height and mark placement, in Daily grid units (gu; 1 gu =
+// 30 px on a 1080-pixel short side). Measured on the RTMP receiver
+// (testdata/README.md item 45): a 3 gu band (landscape) and a 4 gu band
+// (portrait) keep every tile above it; with the text bottom-aligned, a
+// POSITIVE text.offset_y_gu moves it up and a negative one down (-1 clipped
+// the descenders, -3 pushed it out of the picture), and offset 0 centres a
+// 1.6 gu line in a 3 gu band. Portrait uses a 1.2 gu font (a ~42-character
+// line at 1.6 gu overflowed 1080 px) lifted 1 gu into its 4 gu band.
 const (
 	footerBandLandscapeGu = 3.0
 	footerBandPortraitGu  = 4.0
 	markFontLandscapeGu   = 1.6
 	markFontPortraitGu    = 1.2
-	markOffsetYGu         = -1.0
+	markOffsetLandscapeGu = 0.0
+	markOffsetPortraitGu  = 1.0
 )
 
 // layoutOf renders the port layout for its orientation:
@@ -178,6 +185,8 @@ func layoutOf(l p.StreamLayout) streamLayout {
 	default:
 		params["mode"] = "grid"
 	}
+	// Sent in full, off included: Daily resets params an update omits.
+	params["videoSettings.margin.bottom_gu"] = 0.0
 	if l.FooterBand {
 		params["videoSettings.margin.bottom_gu"] = footerBandLandscapeGu
 		if portrait {
@@ -190,9 +199,10 @@ func layoutOf(l p.StreamLayout) streamLayout {
 		params["text.content"] = l.Mark
 		params["text.align_vertical"] = "bottom"
 		params["text.align_horizontal"] = "center"
-		params["text.offset_y_gu"] = markOffsetYGu
+		params["text.offset_y_gu"] = markOffsetLandscapeGu
 		params["text.fontSize_gu"] = markFontLandscapeGu
 		if portrait {
+			params["text.offset_y_gu"] = markOffsetPortraitGu
 			params["text.fontSize_gu"] = markFontPortraitGu
 		}
 	case l.Overlay != "":
@@ -300,7 +310,12 @@ func orientationOf(o p.StreamOrientation) string {
 
 // StartStream starts the room's stream instance of the layout's orientation
 // to every destination ("{url}/{key}"), at StreamStart.Size. A background
-// image is declared as a session asset here, and only here. After
+// image is declared as a session asset here, and only here, together with
+// its fallback canvas colour (`backgroundColor`, start only): the colour
+// shows wherever no video or image covers the picture. Measured
+// (testdata/README.md item 45): with no image the canvas is the colour; an
+// image Daily cannot load (a 404) did NOT show the colour but a flat
+// grey-green, and the stream kept running. After
 // KindUnknownOutcome, stop before retrying (see
 // provider4meetingus.LiveStreamer).
 func (c *Client) StartStream(ctx context.Context, req p.StreamStart) (err error) {
@@ -327,16 +342,21 @@ func (c *Client) StartStream(ctx context.Context, req p.StreamStart) (err error)
 	if req.Layout.Background != nil {
 		layout.SessionAssets = map[string]string{backgroundAssetPath: req.Layout.Background.URL}
 	}
+	var color string
+	if req.Layout.Background != nil {
+		color = req.Layout.Background.FallbackColor()
+	}
 	w, h := req.Size()
 	return c.streamCall(ctx, op, req.Room, "start", struct {
-		InstanceID   string       `json:"instanceId"`
-		RTMPURL      rtmpURLs     `json:"rtmpUrl"`
-		Width        int          `json:"width"`
-		Height       int          `json:"height"`
-		VideoBitrate int          `json:"videoBitrate,omitempty"` // kbps; PROVISIONAL, not probed
-		Layout       streamLayout `json:"layout"`
-		MaxDuration  int64        `json:"maxDuration"` // seconds
-	}{instanceFor(req.Room, req.Layout.Orientation), urls, w, h, req.VideoBitrate, layout,
+		InstanceID      string       `json:"instanceId"`
+		RTMPURL         rtmpURLs     `json:"rtmpUrl"`
+		Width           int          `json:"width"`
+		Height          int          `json:"height"`
+		VideoBitrate    int          `json:"videoBitrate,omitempty"`    // kbps; accepted (200), effect not measurable on the probe
+		BackgroundColor string       `json:"backgroundColor,omitempty"` // "#RRGGBB"
+		Layout          streamLayout `json:"layout"`
+		MaxDuration     int64        `json:"maxDuration"` // seconds
+	}{instanceFor(req.Room, req.Layout.Orientation), urls, w, h, req.VideoBitrate, color, layout,
 		int64(req.EffectiveMaxDuration() / time.Second)}, nil)
 }
 
@@ -367,7 +387,11 @@ func (c *Client) UpdateStream(ctx context.Context, req p.StreamUpdate) (err erro
 
 // StopStream stops the room's landscape AND portrait streams. It tries both
 // even when the first fails, and returns the failures joined (nil when both
-// stopped or had nothing to stop). Per instance it is idempotent: 404 (no
+// stopped or had nothing to stop); when one is KindUnknownOutcome it comes
+// first, so KindOf and DefinitelyNotApplied read the riskier answer. A stop
+// of a portrait instance that never started, with landscape live, answers
+// the same 400 "does not have an active live stream with instance id <id>"
+// (probe 2026-11-19, item 45), and the landscape stream kept running. Per instance it is idempotent: 404 (no
 // room or no call, hence no stream) is success, and so is Daily's 400
 // invalid-request-error saying no stream is running (stoppedAlready; the
 // 2026-11-19 rehearsal, testdata/README.md question 40). Any other 400 stays
@@ -388,6 +412,10 @@ func (c *Client) StopStream(ctx context.Context, room string) (err error) {
 		return portrait
 	case portrait == nil:
 		return landscape
+	case p.KindOf(portrait) == p.KindUnknownOutcome:
+		// KindOf reads the first *Error: put an unknown outcome first, so a
+		// caller never reads "definitely not applied" while one may have.
+		return errors.Join(portrait, landscape)
 	}
 	return errors.Join(landscape, portrait)
 }

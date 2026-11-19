@@ -122,3 +122,22 @@ func TestStreamStartLogValueSummary(t *testing.T) {
 	}
 	assertNoStreamSecret(t, "log", buf.String())
 }
+
+func TestStreamBackgroundColor(t *testing.T) {
+	b := StreamBackground{URL: "https://h.test/x.png"}
+	if b.FallbackColor() != DefaultStreamBackgroundColor || DefaultStreamBackgroundColor != "#F6E3D3" {
+		t.Fatal(b.FallbackColor())
+	}
+	for _, c := range []string{"#000000", "#a1B2c3"} {
+		b.Color = c
+		if err := b.Validate(); err != nil || b.FallbackColor() != c {
+			t.Fatalf("%s: %v", c, err)
+		}
+	}
+	for _, c := range []string{"F6E3D3", "#F6E3D", "#F6E3D3FF", "#GGGGGG", "red", " #F6E3D3"} {
+		b.Color = c
+		if err := b.Validate(); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("%q accepted", c)
+		}
+	}
+}

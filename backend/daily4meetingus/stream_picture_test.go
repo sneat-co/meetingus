@@ -93,7 +93,7 @@ func TestLayoutOfEveryCountAndOrientation(t *testing.T) {
 			} else if _, ok := m["videoSettings.dominant.position"]; ok {
 				t.Fatalf("dominant params on %s", want)
 			}
-			if _, ok := m["videoSettings.margin.bottom_gu"]; ok || m["showTextOverlay"] != false || m["showImageOverlay"] != false {
+			if m["videoSettings.margin.bottom_gu"] != 0.0 || m["showTextOverlay"] != false || m["showImageOverlay"] != false {
 				t.Fatalf("defaults %v", m)
 			}
 			if l.SessionAssets != nil || l.CompositionID != "" {
@@ -113,12 +113,12 @@ func TestLayoutOfEveryCountAndOrientation(t *testing.T) {
 func TestLayoutOfFooterMarkAndBackground(t *testing.T) {
 	bg := &p.StreamBackground{URL: bgURL}
 	for _, tc := range []struct {
-		o          p.StreamOrientation
-		band, font float64
-	}{{p.StreamLandscape, footerBandLandscapeGu, markFontLandscapeGu}, {p.StreamPortrait, footerBandPortraitGu, markFontPortraitGu}} {
+		o               p.StreamOrientation
+		band, font, off float64
+	}{{p.StreamLandscape, 3, 1.6, 0}, {p.StreamPortrait, 4, 1.2, 1}} {
 		m := layoutOf(p.StreamLayout{OnAir: sessions(3), Orientation: tc.o, FooterBand: true, Mark: "AskStage.tv @chan", Overlay: "ignored", Background: bg}).Params
 		if m["videoSettings.margin.bottom_gu"] != tc.band || m["text.fontSize_gu"] != tc.font || m["text.content"] != "AskStage.tv @chan" ||
-			m["text.align_horizontal"] != "center" || m["text.align_vertical"] != "bottom" || m["text.offset_y_gu"] != markOffsetYGu || m["showTextOverlay"] != true {
+			m["text.align_horizontal"] != "center" || m["text.align_vertical"] != "bottom" || m["text.offset_y_gu"] != tc.off || m["showTextOverlay"] != true {
 			t.Fatalf("%q: %v", tc.o, m)
 		}
 		if m["showImageOverlay"] != true || m["image.assetName"] != "bg.png" || m["image.zPosition"] != "background" ||
@@ -154,7 +154,8 @@ func TestPortraitStartBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	params, assets, raw := paramsOf(t, s.reqs[0].body)
-	if raw["instanceId"] != portraitID || raw["width"] != 1080.0 || raw["height"] != 1920.0 || raw["videoBitrate"] != 7000.0 {
+	if raw["instanceId"] != portraitID || raw["width"] != 1080.0 || raw["height"] != 1920.0 || raw["videoBitrate"] != 7000.0 ||
+		raw["backgroundColor"] != p.DefaultStreamBackgroundColor {
 		t.Fatal(s.reqs[0].body)
 	}
 	if len(assets) != 1 || assets["images/bg.png"] != bgURL || params["mode"] != "dominant" || params["image.assetName"] != "bg.png" {
@@ -178,9 +179,20 @@ func TestPortraitStartBody(t *testing.T) {
 	}
 	_, assets, raw = paramsOf(t, s.reqs[2].body)
 	if raw["instanceId"] != instanceID || raw["width"] != 1920.0 || raw["height"] != 1080.0 || assets != nil ||
-		strings.Contains(s.reqs[2].body, "videoBitrate") || strings.Contains(s.reqs[2].body, "session_assets") {
+		strings.Contains(s.reqs[2].body, "videoBitrate") || strings.Contains(s.reqs[2].body, "session_assets") ||
+		strings.Contains(s.reqs[2].body, "backgroundColor") {
 		t.Fatal(s.reqs[2].body)
 	}
+	// an explicit fallback colour goes as given; updates never send one
+	r.Layout.Background = &p.StreamBackground{URL: bgURL, Color: "#102030"}
+	if err := c.StartStream(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, raw = paramsOf(t, s.reqs[3].body); raw["backgroundColor"] != "#102030" || strings.Contains(s.reqs[1].body, "backgroundColor") {
+		t.Fatal(s.reqs[3].body)
+	}
+	s.reqs = s.reqs[:3]
+	r.Layout.Background = nil
 	// an explicit size goes as given
 	r.Width, r.Height = 1280, 720
 	if err := c.StartStream(context.Background(), r); err != nil {
@@ -234,13 +246,30 @@ func TestStopStreamStopsBothInstances(t *testing.T) {
 		if len(srv.ids) != 2 {
 			t.Fatalf("%s: %v", tc.name, srv.ids)
 		}
-		if tc.land != 0 && tc.port != 0 && tc.land != 404 {
+		if tc.land == 500 && tc.port == 503 {
 			var e1, e2 *p.Error
 			joined, ok := err.(interface{ Unwrap() []error })
 			if !ok || len(joined.Unwrap()) != 2 || !errors.As(joined.Unwrap()[0], &e1) || !errors.As(joined.Unwrap()[1], &e2) {
 				t.Fatalf("%s: %v", tc.name, err)
 			}
 		}
+	}
+}
+
+// TestStopStreamUnknownOutcomeComesFirst: KindOf reads the first joined
+// *Error, so an unknown outcome is never hidden behind a definite refusal.
+func TestStopStreamUnknownOutcomeComesFirst(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ land, port int }{{400, 500}, {500, 400}, {401, 503}} {
+		srv := &instanceServer{status: map[string]int{instanceID: tc.land, portraitID: tc.port}}
+		err := mk(t, cfg(srv)).StopStream(ctx, room)
+		if p.KindOf(err) != p.KindUnknownOutcome || p.DefinitelyNotApplied(err) {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+	}
+	srv := &instanceServer{status: map[string]int{instanceID: 401, portraitID: 400}}
+	if err := mk(t, cfg(srv)).StopStream(ctx, room); p.KindOf(err) != p.KindUnauthorised {
+		t.Fatal(err)
 	}
 }
 
