@@ -1,7 +1,7 @@
 // Manual Daily qualification page (dev only, never shipped): the REAL room
 // component with the REAL `DailyRoomAdapter` and the real daily-js, fed by a
 // room URL and a meeting token pasted here. See ../../docs/daily-qualification.md.
-//   node node_modules/vite/bin/vite.js --config libs/meeting/e2e/harness/vite.config.mts
+//   node node_modules/vite/bin/vite.js --config libs/extensions/meetingus/meeting/e2e/harness/vite.config.mts
 //   then open http://127.0.0.1:4291/qualify.html in two browsers.
 // The token stays in this page's memory: never in the URL, storage or the log.
 import '../../styles/meeting-room-theme.css';

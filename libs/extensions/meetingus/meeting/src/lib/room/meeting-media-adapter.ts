@@ -168,6 +168,12 @@ export interface IMeetingJoinRequest {
    * a name the host gave that is only this word is no name.
    */
   readonly selfLabel?: string;
+  /**
+   * The person only watches (their credential cannot send): the adapter
+   * joins with camera and microphone off, never captures or asks for them,
+   * and does not list devices. Absent or false: the usual call.
+   */
+  readonly viewOnly?: boolean;
   /** The element to draw into. The surface never re-creates it. */
   readonly container: HTMLElement;
 }

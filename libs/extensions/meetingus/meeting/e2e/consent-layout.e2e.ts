@@ -718,6 +718,130 @@ for (const cs of ['mismatch', 'unverified'] as const) {
   }
 }
 
+// A light stage (CommittedMe's "Sunrise"): the host paints the stage light
+// and its words dark. The in-call prompt and the "can't be shown" line keep
+// readable text: on a wide call, where they sit in a panel over the stage,
+// and on a phone, where they flow under the controls. Both with the panel's
+// default (dark) look and with a host's light panel. WCAG AA: 4.5:1.
+const LIGHT_STAGE = `
+:root sneat-meeting-room {
+  --sneat-meeting-room-stage: linear-gradient(130deg, #ffe1b5, #ffc1a6 32%, #f7a9c9 66%, #cfc0ff);
+  --sneat-meeting-room-stage-color: #2a1240;
+}`;
+const LIGHT_PANEL = `
+:root sneat-meeting-room {
+  --sneat-meeting-room-stage-panel: rgb(255 255 251 / 0.9);
+  --sneat-meeting-room-stage-panel-color: #2a1240;
+}`;
+
+/** The lowest text-to-background contrast in the consent element, and where. */
+function lowestContrast(): { ratio: number; what: string } {
+  const parse = (c: string): number[] | null => {
+    const n = (c.match(/-?[\d.]+/g) ?? []).map(Number);
+    if (c.startsWith('color(srgb')) {
+      return [n[0] * 255, n[1] * 255, n[2] * 255, n[3] ?? 1];
+    }
+    if (c.startsWith('rgb')) return [n[0], n[1], n[2], n[3] ?? 1];
+    return null;
+  };
+  const lum = (c: number[]) => {
+    const a = c.slice(0, 3).map((v) => {
+      v /= 255;
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
+  };
+  const ratio = (a: number[], b: number[]) => {
+    const x = lum(a),
+      y = lum(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  const over = (top: number[], under: number[]) =>
+    [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
+  /** Every colour the text may stand on: translucent layers composed down to an opaque one, or each stop of a gradient under them. */
+  const grounds = (el: Element): number[][] => {
+    const layers: number[][] = [];
+    for (let a: Element | null = el; a; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      const bg = parse(cs.backgroundColor);
+      if (bg && bg[3] > 0) layers.push(bg);
+      if (bg && bg[3] >= 1) break;
+      if (cs.backgroundImage !== 'none') {
+        const stops = (cs.backgroundImage.match(/rgba?\([^)]*\)/g) ?? [])
+          .map(parse)
+          .filter((x): x is number[] => !!x);
+        return stops.map((s) =>
+          layers.reduceRight((under, top) => over(top, under), s.slice(0, 3)),
+        );
+      }
+    }
+    const base = [255, 255, 255];
+    return [layers.reduceRight((under, top) => over(top, under), base)];
+  };
+  let worst = { ratio: Infinity, what: 'no text' };
+  const host = document.querySelector('sneat-meeting-consent');
+  for (const el of host ? [...host.querySelectorAll('*')] : []) {
+    const own = [...el.childNodes].some(
+      (n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim(),
+    );
+    const b = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    if (!own || b.width <= 0 || b.height <= 0 || cs.visibility === 'hidden')
+      continue;
+    const ink = parse(cs.color);
+    if (!ink) continue;
+    // Faded text (opacity on it or an ancestor) is seen blended into its ground.
+    let alpha = ink[3];
+    for (let a: Element | null = el; a; a = a.parentElement)
+      alpha *= Number(getComputedStyle(a).opacity);
+    for (const g of grounds(el)) {
+      const r = ratio(over([...ink.slice(0, 3), alpha], g), g);
+      if (r < worst.ratio)
+        worst = {
+          ratio: r,
+          what: `"${el.textContent?.trim().slice(0, 30)}" ${cs.color} on rgb(${g.map(Math.round).join(' ')})`,
+        };
+    }
+  }
+  return worst;
+}
+
+for (const [panel, css] of [
+  ['default panel', LIGHT_STAGE],
+  ['light panel', LIGHT_STAGE + LIGHT_PANEL],
+] as const) {
+  for (const [name, query] of [
+    ['prompt', 'present=3&cs=series&ag=turn'],
+    ['problem', 'present=3&cs=unverified'],
+    ['problem while recording', 'present=3&cs=mismatch&rec=recording'],
+  ] as const) {
+    test(`consent ${name} on a light stage, ${panel}: text >= 4.5:1 at 390x844 and 1280x800`, async ({
+      browser,
+    }) => {
+      const failures: string[] = [];
+      for (const [w, h] of [
+        [390, 844],
+        [1280, 800],
+      ] as const) {
+        const ctx = await browser.newContext({
+          viewport: { width: w, height: h },
+        });
+        const page = await ctx.newPage();
+        await page.goto(`./?${query}&lang=en`);
+        await page.addStyleTag({ content: css });
+        await page.waitForSelector('sneat-meeting-room .room');
+        await join()(page);
+        await page.waitForTimeout(400);
+        const { ratio, what } = await page.evaluate(lowestContrast);
+        if (!(ratio >= 4.5))
+          failures.push(`${w}x${h} ${ratio.toFixed(2)}:1 ${what}`);
+        await ctx.close();
+      }
+      expect(failures).toEqual([]);
+    });
+  }
+}
+
 // Review of #3573 (round 4): words that say recording is or stays off only
 // when it is known to be off; unknown always shows the pill, and whoever
 // controls recording is offered Stop. MEETING_CONSENT_SHOTS=<dir> saves a

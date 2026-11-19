@@ -48,8 +48,3 @@ select:focus-visible {
   outline: 3px solid currentColor;
   outline-offset: 2px;
 }
-@container (max-width: 600px) {
-  :host {
-    box-shadow: none;
-  }
-}

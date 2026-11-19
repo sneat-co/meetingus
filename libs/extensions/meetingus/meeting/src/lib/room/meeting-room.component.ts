@@ -54,6 +54,7 @@ import { MeetingRoomPeopleComponent } from './meeting-room-people.component';
 import { MeetingRoomRosterComponent } from './meeting-room-roster.component';
 import { MeetingSpinnerComponent } from './meeting-spinner.component';
 import { MeetingRoomConsentSlotComponent } from './meeting-room-consent-slot.component';
+import { watchRoomMotion } from './meeting-room-motion';
 import { MeetingRoomCameraNoticeComponent } from './meeting-room-camera-notice.component';
 
 let nextId = 0;
@@ -279,6 +280,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
     '[style.--smr-auto-offset]': "autoOffset() + 'px'",
     '[attr.data-cut-off]': "cutOffShown() ? '' : null",
     '[attr.data-fill]': "fillScreen() ? '' : null",
+    '[attr.data-motion]': "effects().layoutTransition ? '' : null",
   },
   template: `
     <svg class="sprite" aria-hidden="true" focusable="false">
@@ -502,6 +504,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
             [devices]="devices()"
             [ownControls]="!!adapter().drawsOwnControls"
             [cutOff]="cutOffControls()"
+            [viewOnly]="viewOnly()"
             [exiting]="exiting()"
             (micToggle)="toggleMic()"
             (cameraToggle)="toggleCamera()"
@@ -586,6 +589,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
   styleUrls: [
     './meeting-room.component.scss',
     './meeting-room-viewport.component.scss',
+    './meeting-room-motion.component.scss',
   ],
 })
 export class MeetingRoomComponent {
@@ -659,6 +663,14 @@ export class MeetingRoomComponent {
   readonly showBack = input(true);
   readonly startCameraOn = input(true);
   readonly startMicOn = input(true);
+  /**
+   * A viewer: watches the call, sends nothing. No camera check, no camera or
+   * microphone request or control (and no Settings); joins with both off and
+   * says so to the adapter (`IMeetingJoinRequest.viewOnly`). Exit and the
+   * people stay. For a credential that cannot send (e.g. Daily
+   * `canSend: false`).
+   */
+  readonly viewOnly = input(false);
   /** How long "Check camera" may wait for the picture before it gives up. */
   readonly previewTimeoutMs = input(20000);
   /** The small touches, each on unless set to `false` here (see `IMeetingRoomDelight`). */
@@ -948,7 +960,7 @@ export class MeetingRoomComponent {
   );
   /** The adapter can show the camera before joining. */
   private readonly canPreview = computed(
-    () => !!this.adapter().preview && !this.requesting(),
+    () => !!this.adapter().preview && !this.requesting() && !this.viewOnly(),
   );
   /** The buttons of the invitation or the ended notice, primary first. */
   protected readonly buttons = computed<IMeetingRoomButton[]>(() => {
@@ -1285,6 +1297,9 @@ export class MeetingRoomComponent {
     afterNextRender(() => {
       this.inBrowser.set(true);
       if (this.factory && !this.destroyed) this.adapterRef.set(this.factory());
+      destroyRef.onDestroy(
+        watchRoomMotion(host, () => this.effects().layoutTransition),
+      );
       this.watchOffset(host, destroyRef);
       this.watchOnline(host, destroyRef);
     });
@@ -2140,6 +2155,7 @@ export class MeetingRoomComponent {
             startCameraOn: cameraOn,
             startMicOn: micOn,
             selfLabel: this.labels().you,
+            ...(this.viewOnly() ? { viewOnly: true } : {}),
             container: this.media().nativeElement,
           });
         } catch {
@@ -2288,6 +2304,8 @@ export class MeetingRoomComponent {
     readonly mic: boolean;
     readonly camera: boolean;
   }): { mic: boolean; camera: boolean } {
+    // A viewer sends nothing, whatever was chosen or defaulted.
+    if (this.viewOnly()) return { mic: false, camera: false };
     const mic =
       this.chosenMic() ??
       (rejoin ? (this.heldMic() ?? rejoin.mic) : this.startMicOn());
@@ -2417,6 +2435,7 @@ export class MeetingRoomComponent {
   }
 
   protected toggleMic(): void {
+    if (this.viewOnly()) return;
     const on = !this.micOn();
     if (this.cutOffControls()) return;
     if (on) this.backInCall.set(false);
@@ -2425,6 +2444,7 @@ export class MeetingRoomComponent {
   }
 
   protected toggleCamera(): void {
+    if (this.viewOnly()) return;
     const on = !this.cameraOn();
     if (this.cutOffControls()) return;
     this.choose({ camera: on });
