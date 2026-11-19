@@ -602,3 +602,22 @@ func TestPlanLabelsAndBanner(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// SetBanner keeps the overlay the stream already shows.
+func TestSetBannerKeepsOverlay(t *testing.T) {
+	e := connectedEnv(t)
+	x, f, _ := started(t, e)
+	if _, err := x.SetBanner(e.ctx, stageSubject, &p.StreamBanner{Title: "Bo"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Sync(e.ctx, stageSubject, "other overlay"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.SetBanner(e.ctx, stageSubject, nil); err != nil {
+		t.Fatal(err)
+	}
+	u := f.sent()
+	if len(u) != 3 || u[0].Layout.Overlay != mark || u[1].Layout.Overlay != "other overlay" || u[2].Layout.Overlay != "other overlay" {
+		t.Fatalf("%+v", u)
+	}
+}

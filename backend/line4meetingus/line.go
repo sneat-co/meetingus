@@ -12,27 +12,36 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-const zwj = '\u200d'
+const (
+	zwnj = '\u200c'
+	zwj  = '\u200d'
+)
 
 // Valid reports a line that is:
 //   - valid UTF-8 in NFC form (Normalize it first);
-//   - free of control (Cc) and format (Cf) characters, line and paragraph
-//     separators, and any other whitespace than the plain space; a zero-width
-//     joiner is allowed only inside an emoji sequence (between two
-//     pictographic symbols, as in a family or profession emoji);
+//   - free of control (Cc) and format (Cf) characters (bidi controls,
+//     zero-width space, word joiner, BOM, LRM/RLM included), line and
+//     paragraph separators, and any other whitespace than the plain space.
+//     Two joiners that real names need are allowed in context: a zero-width
+//     non-joiner (U+200C) or joiner (U+200D) between two letters (a combining
+//     mark, such as a virama, counts as part of the letter before it;
+//     Persian, Indic and Malayalam names), and a joiner inside an emoji
+//     sequence (between two pictographic symbols);
 //   - without a leading or trailing space;
 //   - with at least one letter or digit;
-//   - at most max grapheme clusters (user-perceived characters) long.
+//   - at most max grapheme clusters (user-perceived characters) and at most
+//     4 x max bytes long (so a "Zalgo" pile of combining marks on a few
+//     characters is refused).
 func Valid(s string, max int) bool {
-	if s == "" || !utf8.ValidString(s) || !norm.NFC.IsNormalString(s) || strings.TrimSpace(s) != s {
+	if s == "" || len(s) > 4*max || !utf8.ValidString(s) || !norm.NFC.IsNormalString(s) || strings.TrimSpace(s) != s {
 		return false
 	}
 	rs := []rune(s)
 	letter := false
 	for i, r := range rs {
 		switch {
-		case r == zwj:
-			if !emojiJoin(rs, i) {
+		case r == zwj || r == zwnj:
+			if !joinerOK(rs, i) {
 				return false
 			}
 		case r == ' ':
@@ -45,12 +54,23 @@ func Valid(s string, max int) bool {
 	return letter && uniseg.GraphemeClusterCount(s) <= max
 }
 
-// emojiJoin: the zero-width joiner at i sits between two pictographic
-// symbols (an emoji modifier or variation selector may precede it).
-func emojiJoin(rs []rune, i int) bool {
+// joinerOK: the joiner at i is in a context Valid allows.
+func joinerOK(rs []rune, i int) bool {
 	if i == 0 || i == len(rs)-1 {
 		return false
 	}
+	if letterSide(rs[i-1]) && unicode.IsLetter(rs[i+1]) {
+		return true
+	}
+	return rs[i] == zwj && emojiJoin(rs, i)
+}
+
+// letterSide: a letter, or a combining mark (it belongs to the letter before it).
+func letterSide(r rune) bool { return unicode.IsLetter(r) || unicode.IsMark(r) }
+
+// emojiJoin: the zero-width joiner at i sits between two pictographic
+// symbols (an emoji modifier or variation selector may precede it).
+func emojiJoin(rs []rune, i int) bool {
 	prev := rs[i-1]
 	if prev == '\ufe0f' && i >= 2 {
 		prev = rs[i-2]
@@ -77,9 +97,9 @@ func Sanitize(s string, max int) string {
 	var b strings.Builder
 	for i, r := range rs {
 		switch {
-		case r == zwj && emojiJoin(rs, i):
+		case (r == zwj || r == zwnj) && joinerOK(rs, i):
 			b.WriteRune(r)
-		case r == zwj, unicode.IsSpace(r), unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp):
+		case r == zwj, r == zwnj, unicode.IsSpace(r), unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp):
 			b.WriteRune(' ')
 		default:
 			b.WriteRune(r)
@@ -92,12 +112,17 @@ func Sanitize(s string, max int) string {
 	return s
 }
 
-// Cut is s cut to at most max grapheme clusters, trimmed of trailing space.
+// Cut is s cut on a grapheme cluster boundary to at most max clusters and
+// 4 x max bytes (Valid's limits), trimmed of trailing space.
 func Cut(s string, max int) string {
 	g := uniseg.NewGraphemes(s)
 	n, end := 0, 0
 	for n < max && g.Next() {
-		_, end = g.Positions()
+		_, to := g.Positions()
+		if to > 4*max {
+			break
+		}
+		end = to
 		n++
 	}
 	return strings.TrimRight(s[:end], " ")

@@ -60,10 +60,10 @@ func TestCaptionTransitions(t *testing.T) {
 		{"self reject, agreed", capt(CaptionAgreed, uLine, "", uLine), act(CaptionSelf, CaptionReject), nil, ErrCaptionTransition, false},
 		{"self reject, none", nil, act(CaptionSelf, CaptionReject), nil, ErrCaptionTransition, false},
 		// moderator accept
-		{"mod accept, awaiting-moderator", capt(CaptionAwaitingModerator, uLine, mLine, ""), act(CaptionModerator, CaptionAccept), capt(CaptionAgreed, uLine, mLine, uLine), nil, true},
-		{"mod accept, rejected", capt(CaptionRejectedByUser, uLine, mLine, ""), act(CaptionModerator, CaptionAccept), capt(CaptionAgreed, uLine, mLine, uLine), nil, true},
-		{"mod accept, awaiting-user (withdraws own)", capt(CaptionAwaitingUser, uLine, mLine, ""), act(CaptionModerator, CaptionAccept), capt(CaptionAgreed, uLine, mLine, uLine), nil, true},
-		{"mod accept again", capt(CaptionAgreed, uLine, mLine, uLine), act(CaptionModerator, CaptionAccept), capt(CaptionAgreed, uLine, mLine, uLine), nil, false},
+		{"mod accept, awaiting-moderator", capt(CaptionAwaitingModerator, uLine, mLine, ""), act(CaptionModerator, CaptionAccept), capt(CaptionAgreed, uLine, uLine, uLine), nil, true},
+		{"mod accept, rejected", capt(CaptionRejectedByUser, uLine, mLine, ""), act(CaptionModerator, CaptionAccept), capt(CaptionAgreed, uLine, uLine, uLine), nil, true},
+		{"mod accept, awaiting-user (withdraws own)", capt(CaptionAwaitingUser, uLine, mLine, ""), act(CaptionModerator, CaptionAccept), capt(CaptionAgreed, uLine, uLine, uLine), nil, true},
+		{"mod accept again", capt(CaptionAgreed, uLine, uLine, uLine), act(CaptionModerator, CaptionAccept), capt(CaptionAgreed, uLine, uLine, uLine), nil, false},
 		{"mod accept, no user line", capt(CaptionAwaitingUser, "", mLine, ""), act(CaptionModerator, CaptionAccept), nil, ErrCaptionTransition, false},
 		{"mod accept, agreed other", capt(CaptionAgreed, uLine, mLine, mLine), act(CaptionModerator, CaptionAccept), nil, ErrCaptionTransition, false},
 		{"mod accept, none", nil, act(CaptionModerator, CaptionAccept), nil, ErrCaptionTransition, false},
@@ -113,6 +113,30 @@ func TestCaptionLineRules(t *testing.T) {
 		if got := SanitizeCaptionLine(in); got != want || (got != "" && !ValidCaptionLine(got)) {
 			t.Errorf("%q -> %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A rejected moderator line can never come back: moderator sets M, the
+// person rejects and proposes U, the moderator accepts U, the person edits
+// U to U2: the effective line stays U (U2 awaits the moderator), never M.
+func TestRejectedModeratorLineNeverReturns(t *testing.T) {
+	steps := []CaptionChange{
+		{Actor: CaptionModerator, Action: CaptionSetLine, Line: "M line"},
+		{Actor: CaptionSelf, Action: CaptionReject},
+		{Actor: CaptionSelf, Action: CaptionSetLine, Line: "U line"},
+		{Actor: CaptionModerator, Action: CaptionAccept},
+		{Actor: CaptionSelf, Action: CaptionSetLine, Line: "U2 line"},
+	}
+	var cur *Caption
+	for i, ch := range steps {
+		next, _, err := ch.Apply(cur)
+		if err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		cur = &next
+	}
+	if line, ok := cur.Effective(); line != "U line" || !ok || cur.State != CaptionAwaitingModerator || cur.UserLine != "U2 line" {
+		t.Fatalf("%+v", *cur)
 	}
 }
 

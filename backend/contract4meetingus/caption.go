@@ -160,7 +160,8 @@ var ErrCaptionTransition = errors.New("meetingus: caption change does not follow
 //   - self accept (awaiting-user, awaiting-moderator, rejected-by-user):
 //     agreed, Agreed = ModeratorLine.
 //   - self reject (awaiting-user, awaiting-moderator): rejected-by-user.
-//   - moderator accept (a UserLine, not agreed): agreed, Agreed = UserLine.
+//   - moderator accept (a UserLine, not agreed): agreed, Agreed =
+//     ModeratorLine = UserLine (the rejected moderator line is gone).
 //   - moderator reject: never (ErrCaptionTransition).
 type CaptionChange struct {
 	Subject
@@ -223,7 +224,9 @@ func (ch CaptionChange) Apply(cur *Caption) (next Caption, changed bool, err err
 		if c.UserLine == "" || c.State == CaptionAgreed {
 			return c, false, ErrCaptionTransition
 		}
-		c.State, c.Agreed = CaptionAgreed, c.UserLine
+		// The accepted line replaces the moderator's, so a later edit by the
+		// person can never bring back a moderator line they rejected.
+		c.State, c.Agreed, c.ModeratorLine = CaptionAgreed, c.UserLine, c.UserLine
 	case ch.Actor == CaptionModerator && ch.Action == CaptionReject:
 		return c, false, ErrCaptionTransition
 	default:

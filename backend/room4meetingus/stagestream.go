@@ -371,6 +371,7 @@ const (
 type streamLook struct {
 	mark                string
 	footerBand          bool
+	overlay             string // the legacy overlay last sent (kept by SetBanner)
 	labels              p.StreamLabels
 	banner              *p.StreamBanner
 	landscape, portrait *p.StreamBackground
@@ -502,6 +503,7 @@ func (x *StageStream) start(ctx context.Context, sub c.Subject, overlay string, 
 	loc := subjectLocation(sub)
 	return x.run(ctx, sub, overlay, stopEarlierFirst, func(ctx context.Context, oa *OnAir) error {
 		lk := newLook(plan)
+		lk.overlay = oa.Layout.Overlay
 		land := plan.Landscape.start(*oa, lk.layout(oa.Layout, p.StreamLandscape))
 		var port p.StreamStart
 		if plan.Portrait != nil {
@@ -675,6 +677,9 @@ func (x *StageStream) sync(ctx context.Context, sub c.Subject, overlay string, c
 		}
 		if change != nil {
 			change(lk)
+			oa.Layout.Overlay = lk.overlay // the overlay the stream already shows
+		} else {
+			lk.overlay = oa.Layout.Overlay
 		}
 		_, canStop := x.out.(p.OrientationStopper)
 		switch lk.resume {
