@@ -135,7 +135,7 @@ var notStreaming = regexp.MustCompile(`(?i)\b(not|isn't|no longer)( currently)? 
 	`|\binstance(id)?\b[^."]{0,60}\bnot (found|running|active|started|live)\b` +
 	// Daily's real answer (captured 2026-11-19): "room X does not have an
 	// active live stream[ with instance id Y]".
-	`|\bdoes not have an? (active |running )?(live[- ]?)?stream\b`)
+	`|\bdoes not have an? (active|running) (live[- ]?)?stream\b`)
 
 // stoppedAlready: a 400 whose provider body is exactly an
 // invalid-request-error saying nothing is streaming. Any other 400 (a

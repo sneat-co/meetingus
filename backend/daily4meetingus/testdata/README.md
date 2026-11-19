@@ -246,15 +246,19 @@ until the exit trap stops it.
     cleanup stop failed and go-live answered 503 in a loop. `StopStream`
     treats a 400 `invalid-request-error` whose `info` says nothing is
     streaming (`notStreaming` in `stream.go`, which now names this exact
-    wording) as success; any other 400 stays `KindInvalidRequest`.
+    wording) as success; any other 400 stays `KindInvalidRequest`. The same
+    answer comes back while a stream runs under a DIFFERENT instance id (one
+    started outside meetingus, e.g. from the Daily dashboard); meetingus never
+    starts one, and stop never names one, so such a stream is outside this
+    driver either way.
     Callers SHOULD retry `StopStream` on `KindUnknownOutcome` so a lost answer
     does not leave a stream running and billing.
 41. Instance id: every call names one fixed instance per room,
     `instanceId` = UUIDv5(URL namespace, "meetingus-live-stream:" + room), so a
     start retried after an unknown outcome cannot open a second stream (the
-    domain default allows 2). The stop page documents no body: does stop accept
-    `{"instanceId"}` and stop exactly that instance (a 400 here would surface as
-    `KindInvalidRequest`, never as silent success)? Does a second start on the
+    domain default allows 2). Stop accepts `{"instanceId"}`: 200 for a running
+    instance (item 42) and a 400 naming the instance when it is not running
+    (item 40). Does a second start on the
     same instance answer 400 ("already streaming") or restart it? Rule for
     callers until answered: after `KindUnknownOutcome` on start, call
     `StopStream` (or wait for `streaming.started`) before retrying.

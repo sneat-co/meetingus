@@ -243,6 +243,7 @@ func TestStopStreamIdempotent(t *testing.T) {
 		"not json":          `not streaming`,
 		"empty":             `{}`,
 		"streaming refused": `{"error":"invalid-request-error","info":"streaming is not allowed for this domain"}`,
+		"no stream key":     `{"error":"invalid-request-error","info":"room r does not have a stream key configured"}`,
 	} {
 		s := &streamServer{status: map[string]int{"stop": 400}, errBody: map[string]string{"stop": body}}
 		if err := streamClient(t, s, nil).StopStream(ctx, room); p.KindOf(err) != p.KindInvalidRequest {
