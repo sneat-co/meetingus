@@ -82,13 +82,20 @@ corners.
 "styles": ["node_modules/@sneat/ext-meeting/styles/meeting-room-theme.css"]
 ```
 
-(inside this monorepo: `libs/meeting/styles/meeting-room-theme.css`). Tokens:
+(inside this monorepo: `libs/extensions/meetingus/meeting/styles/meeting-room-theme.css`). Tokens:
 `--sneat-meeting-room-color`, `-muted`, `-surface`, `-line`, `-accent`,
 `-accent-contrast`, `-danger`, `-danger-contrast` (text on the solid danger
 of Exit and the recording pill; must reach 4.5:1 on `-danger`), `-danger-text`,
-`-stage`, `-stage-color`, `-off` and `-off-contrast` (the filled "off" state of
-Mute and Stop video), `-panel` (the opaque Settings panel and list of people),
-`-radius`, `-gap`; each falls back to Ionic's variable. Ionic's dark palette
+`-stage`, `-stage-color`, `-stage-panel` and `-stage-panel-color` (the
+surface and words of the in-call consent prompt and "can't be shown" line
+where they lie over the stage, on screens over 600 px wide; default
+`#14151a` / `#e9eaee`, so a light `-stage` with dark `-stage-color` keeps
+them readable; set both for a light panel, at 4.5:1 or more), `-tiles`,
+`-tile` and `-tile-color` (Daily's tile grid: the gutters and an empty cell,
+each tile, and its initials; default `#000`, `#202124`, `#e8eaed`), `-off`
+and `-off-contrast` (the filled "off" state of Mute and Stop video), `-panel`
+(the opaque Settings panel and list of people), `-radius`, `-gap`; each falls
+back to Ionic's variable. Ionic's dark palette
 is used as it is; the room's own dark defaults follow `color-scheme` where the
 browser has `light-dark()` (Safari 17.5+), and `data-theme="dark"` /
 `class="dark"` / `class="ion-palette-dark"` in every browser (Safari 16 too).
@@ -279,7 +286,14 @@ there, under "Joining…"), `connectionHint` ("Your connection is unstable" in
 the status line, only while the adapter reports `connectionQuality` as
 `poor`) and `recordingPulse` (the recording pill pulses once when recording
 starts). All motion stops under `prefers-reduced-motion`, and none of them
-moves the layout.
+moves the layout. `layoutTransition` also turns on the room's own motion
+(220-240 ms, `cubic-bezier(0.2, 0.8, 0.2, 1)`): what a state brings fades in
+as the room joins, ends or comes back; the column slides to its place by a
+transform, so the change is not a layout shift; the consent prompt rises in
+and fades out; the stage glides to its new height when the prompt opens or
+is answered (the one motion of a layout property); and Settings rises from
+the row over the lower part of the video, at every width, so opening it
+moves nothing.
 
 Labels: the words added in this version (`checkCamera`, `hidePreview`,
 `poorConnection`, `showEveryone`, `close`, `waitingForCamera`,
@@ -662,8 +676,7 @@ whatever shows, so it returns to the column when the window grows.
 
 The layout guarantee is a Playwright test, `e2e/consent-layout.e2e.ts`,
 over a harness that serves this library's sources through Vite (no
-backend). CI runs it in the `e2e-smoke` job (`build-nx.yml`; it runs
-even when the login smoke step before it failed, and uploads
+backend). CI runs it in the `meeting-e2e` job (`frontend-ci.yml`; it uploads
 `test-results/meeting-layout` on failure): every consent state in English
 at 1280×720, 1024×576, 960×540, 800×450 and 640×360, German and Russian
 at 1024×576 and 800×450, English dark at two sizes, each page resized
@@ -673,7 +686,7 @@ line, or a notice alone), so a prompt that stops showing fails. `MEETING_LAYOUT_
 state at 1280×720, 1280×800, 1366×768, 1440×900, 1920×1080, 1280×600,
 1152×648, 1024×576, 960×540, 800×450, 640×360, 390×600 and 390×844 in
 English, German and Russian, light, dark and under a toolbar. From the
-repo root: `pnpm exec playwright test --config=libs/meeting/e2e/playwright.config.ts`.
+repo root: `pnpm exec playwright test --config=libs/extensions/meetingus/meeting/e2e/playwright.config.ts`.
 CI runs these tests in Chromium only. WebKit runs locally only: add
 `--browser=webkit` after `pnpm exec playwright install webkit`. Playwright's
 WebKit is desktop Safari's engine, not iOS Safari: it does not exercise the
@@ -1133,4 +1146,4 @@ This library was generated with [Nx](https://nx.dev).
 
 ## Running unit tests
 
-Run `nx test meeting` to execute the unit tests.
+Run `pnpm exec nx test ext-meeting` (from the repository root) to execute the unit tests.

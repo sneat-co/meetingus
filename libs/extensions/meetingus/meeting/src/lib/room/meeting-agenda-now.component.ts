@@ -81,5 +81,7 @@ export class MeetingAgendaNowComponent {
   readonly paused = input('');
   /** The id of the list the summary opens. */
   readonly controls = input('');
+  // Kept as published (0.2.0); renaming it would break hosts binding (toggle).
+  // eslint-disable-next-line @angular-eslint/no-output-native
   readonly toggle = output<void>();
 }

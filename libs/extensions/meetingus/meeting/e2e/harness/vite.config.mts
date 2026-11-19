@@ -11,7 +11,7 @@ const lib = resolve(import.meta.dirname, '../..');
 
 export default defineConfig({
   root: import.meta.dirname,
-  cacheDir: resolve(lib, '../../node_modules/.vite/meeting-layout-harness'),
+  cacheDir: resolve(lib, '../../../../node_modules/.vite/meeting-layout-harness'),
   resolve: {
     alias: [
       {
