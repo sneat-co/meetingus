@@ -3,8 +3,8 @@ package room4meetingus
 import (
 	"time"
 
-	"github.com/sneat-co/sneat-go-core/coretypes"
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/sneat-go-core/coretypes"
 )
 
 // AdmissionState is the state of one admission (one entry request in one epoch).

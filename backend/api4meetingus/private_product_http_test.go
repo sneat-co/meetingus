@@ -7,11 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sneat-co/sneat-go-core/apicore"
-	"github.com/sneat-co/sneat-go-core/apicore/verify"
-	"github.com/sneat-co/sneat-go-core/coretypes"
-	"github.com/sneat-co/sneat-go-core/facade"
-	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 	"github.com/sneat-co/meetingus/backend/contract4meetingus/roomtest"
 	"github.com/sneat-co/meetingus/backend/dbo4meetingus"
@@ -20,6 +15,11 @@ import (
 	"github.com/sneat-co/meetingus/backend/room4meetingus"
 	"github.com/sneat-co/meetingus/backend/roomagenda4meetingus"
 	"github.com/sneat-co/meetingus/backend/roomconsent4meetingus"
+	"github.com/sneat-co/sneat-go-core/apicore"
+	"github.com/sneat-co/sneat-go-core/apicore/verify"
+	"github.com/sneat-co/sneat-go-core/coretypes"
+	"github.com/sneat-co/sneat-go-core/facade"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
 type httpMeetingFactory coretypes.ExtID

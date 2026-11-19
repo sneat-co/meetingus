@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"github.com/dal-go/record"
-	"github.com/sneat-co/sneat-go-core/coretypes"
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 	"github.com/sneat-co/meetingus/backend/facade4meetingus"
 	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
+	"github.com/sneat-co/sneat-go-core/coretypes"
 )
 
 // Defaults and bounds.

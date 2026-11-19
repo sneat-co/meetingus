@@ -6,8 +6,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/sneat-co/sneat-go-core/extension"
 	"github.com/sneat-co/meetingus/backend/feed4meetingus"
+	"github.com/sneat-co/sneat-go-core/extension"
 )
 
 // RoomProviderEventsPath is the provider webhook receiver of the group room.

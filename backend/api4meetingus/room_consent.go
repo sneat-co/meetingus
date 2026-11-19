@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/sneat-co/sneat-go-core/extension"
 	"github.com/sneat-co/meetingus/backend/roomconsent4meetingus"
+	"github.com/sneat-co/sneat-go-core/extension"
 	"github.com/strongo/validation"
 )
 
