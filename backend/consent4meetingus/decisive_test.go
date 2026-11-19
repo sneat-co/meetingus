@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
+	c "github.com/sneat-co/meetingus/backend/consent4meetingus"
 )
 
 // The summary decides exactly as the whole stream does (PR 81 round 2 M2).

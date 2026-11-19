@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
+	c "github.com/sneat-co/meetingus/backend/consent4meetingus"
 )
 
 // PR 76 review r2 minors, closed with F24.
