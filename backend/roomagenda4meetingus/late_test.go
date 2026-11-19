@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	agenda "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/agenda4meetingus"
+	agenda "github.com/sneat-co/meetingus/backend/agenda4meetingus"
 )
 
 func hasSlot(v View, id string) bool {

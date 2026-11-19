@@ -1,12 +1,12 @@
-package meetingus
+package meetingusext
 
 import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/sneat-co/meetingus/backend/const4meetingus"
 	"github.com/sneat-co/sneat-go-core/extension"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/const4meetingus"
 )
 
 func TestModule(t *testing.T) {

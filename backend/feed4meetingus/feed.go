@@ -25,8 +25,8 @@ import (
 
 	"github.com/strongo/logus"
 
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 // MaxBody is the largest webhook body accepted (64 KiB).

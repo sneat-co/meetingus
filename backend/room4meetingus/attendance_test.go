@@ -11,8 +11,8 @@ import (
 
 	"github.com/dal-go/dalgo/dal"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 var attendanceSubject = c.Subject{Product: product, SpaceID: space, MeetingID: meetingID}

@@ -21,8 +21,8 @@ import (
 	"github.com/dal-go/record"
 	"github.com/sneat-co/sneat-go-core/facade"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/internal/dailyfake"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	"github.com/sneat-co/meetingus/backend/internal/dailyfake"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 // Enter -> provider join -> Connections -> leave -> retirement, all through
