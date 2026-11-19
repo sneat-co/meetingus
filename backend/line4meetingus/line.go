@@ -17,6 +17,17 @@ const (
 	zwj  = '\u200d'
 )
 
+// MaxClusterBytes bounds one grapheme cluster, in bytes. The largest
+// recommended emoji ZWJ sequences (a kiss or couple with two skin tones,
+// e.g. U+1F469 U+1F3FB ZWJ U+2764 U+FE0F ZWJ U+1F48B ZWJ U+1F468 U+1F3FC)
+// are 35 bytes; flags are 8, Indic conjuncts well under 20. A "Zalgo" pile
+// of combining marks on one character is far above it.
+const MaxClusterBytes = 48
+
+// bytesPerCluster is the total byte backstop per allowed cluster (a token
+// size bound, generous for every real script).
+const bytesPerCluster = 32
+
 // Valid reports a line that is:
 //   - valid UTF-8 in NFC form (Normalize it first);
 //   - free of control (Cc) and format (Cf) characters (bidi controls,
@@ -29,11 +40,11 @@ const (
 //     sequence (between two pictographic symbols);
 //   - without a leading or trailing space;
 //   - with at least one letter or digit;
-//   - at most max grapheme clusters (user-perceived characters) and at most
-//     4 x max bytes long (so a "Zalgo" pile of combining marks on a few
-//     characters is refused).
+//   - at most max grapheme clusters (user-perceived characters), each at
+//     most MaxClusterBytes (so a "Zalgo" pile of combining marks is
+//     refused), and at most 32 x max bytes in all.
 func Valid(s string, max int) bool {
-	if s == "" || len(s) > 4*max || !utf8.ValidString(s) || !norm.NFC.IsNormalString(s) || strings.TrimSpace(s) != s {
+	if s == "" || len(s) > bytesPerCluster*max || !utf8.ValidString(s) || !norm.NFC.IsNormalString(s) || strings.TrimSpace(s) != s {
 		return false
 	}
 	rs := []rune(s)
@@ -51,7 +62,16 @@ func Valid(s string, max int) bool {
 			letter = true
 		}
 	}
-	return letter && uniseg.GraphemeClusterCount(s) <= max
+	if !letter {
+		return false
+	}
+	n := 0
+	for g := uniseg.NewGraphemes(s); g.Next(); n++ {
+		if from, to := g.Positions(); to-from > MaxClusterBytes {
+			return false
+		}
+	}
+	return n <= max
 }
 
 // joinerOK: the joiner at i is in a context Valid allows.
@@ -112,14 +132,16 @@ func Sanitize(s string, max int) string {
 	return s
 }
 
-// Cut is s cut on a grapheme cluster boundary to at most max clusters and
-// 4 x max bytes (Valid's limits), trimmed of trailing space.
+// Cut is s cut on a grapheme cluster boundary to at most max clusters
+// within Valid's byte limits: it stops before a cluster over
+// MaxClusterBytes or one that would pass 32 x max bytes. The result is
+// trimmed of trailing space.
 func Cut(s string, max int) string {
 	g := uniseg.NewGraphemes(s)
 	n, end := 0, 0
 	for n < max && g.Next() {
-		_, to := g.Positions()
-		if to > 4*max {
+		from, to := g.Positions()
+		if to-from > MaxClusterBytes || to > bytesPerCluster*max {
 			break
 		}
 		end = to
