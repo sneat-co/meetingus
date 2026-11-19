@@ -1,0 +1,137 @@
+/* Picks its form from the agenda's --sma-sheet / --sma-panel. */
+:host {
+  display: block;
+}
+p {
+  margin: 0;
+  line-height: 1.4;
+}
+.now {
+  display: var(--sma-panel, flex);
+  flex-direction: column;
+  gap: 6px;
+}
+.head,
+.summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.who {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+/* "Your turn": an accent fill, not only a colour. */
+.mine {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--smr-accent, Highlight);
+  color: var(--smr-accent-text, HighlightText);
+}
+.soon {
+  color: var(--smr-accent, LinkText);
+}
+.clock {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sub {
+  font-size: 0.875rem;
+  opacity: 0.8;
+}
+.sub.soon {
+  font-weight: 700;
+  opacity: 1;
+}
+.bar {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.bar > span {
+  display: block;
+  height: 100%;
+  background: var(--smr-accent, Highlight);
+  transition: inline-size 1s linear;
+}
+/* The whole sheet head is the button: it reaches the agenda's edges. */
+.summary {
+  position: relative;
+  display: var(--sma-sheet, none);
+  align-items: center;
+  box-sizing: content-box;
+  width: 100%;
+  min-height: 48px;
+  margin: calc(-1 * var(--sma-pad-b, 0px)) calc(-1 * var(--sma-pad-i, 0px));
+  padding: 12px var(--sma-pad-i, 0px);
+  border: 0;
+  border-radius: var(--smr-radius, 12px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+}
+:host([data-open]) .summary {
+  margin-bottom: 0;
+}
+.txt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.line {
+  font-variant-numeric: tabular-nums;
+}
+.subl {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  opacity: 0.8;
+}
+.subl.soon {
+  opacity: 1;
+}
+.chev {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  transition: rotate 0.2s;
+}
+:host([data-open]) .chev {
+  rotate: 180deg;
+}
+.summary .bar {
+  position: absolute;
+  inset: auto var(--sma-pad-i, 0px) 6px;
+  height: 3px;
+}
+.chip {
+  display: var(--sma-panel);
+  width: fit-content;
+  margin-top: 12px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+.summary:focus-visible {
+  outline: 3px solid var(--smr-accent, Highlight);
+  outline-offset: -3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bar > span,
+  .chev {
+    transition: none;
+  }
+}
