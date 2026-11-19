@@ -165,6 +165,7 @@ type verdict struct {
 	// extension: now is in the informal extension of the schedule (from
 	// EndsAt, before EndsAt + extension): only a reconnect may enter.
 	extension bool
+	turn      c.StageTurn // only set for a speaker with an accepted turn
 }
 
 // authorize runs the product authority and then the schedule through the
@@ -185,7 +186,7 @@ func (s *Service) authorize(ctx context.Context, tx dal.ReadTransaction, b Produ
 		return verdict{}, fmt.Errorf("%w: %w", errAuthority, err)
 	}
 	subject := c.Subject{Product: loc.Product, SpaceID: loc.SpaceID, MeetingID: loc.MeetingID}
-	if r := checkDecision(dec, loc, now, 0); r != "" {
+	if r := checkDecision(dec, b.Kinds, loc, now, 0); r != "" {
 		v := verdict{dec: dec, reason: r, byAuthority: !dec.Allowed && r.Class() == c.ClassPolicy}
 		if r == c.ReasonOpensLater { // a member before the window: the opening instant is shown
 			if sched, err := b.Schedule.Schedule(ctx, ro, subject); err == nil && validSchedule(sched, loc) {
@@ -217,7 +218,19 @@ func (s *Service) authorize(ctx context.Context, tx dal.ReadTransaction, b Produ
 		// the informal extension: reconnects only (joinEpoch, F11)
 		v.extension = true
 	}
-	if v.reason == "" {
+	if v.reason == "" && dec.Kind == c.KindSpeaker {
+		v.turn, v.reason, err = speakerGate(ctx, tx, loc, userID, now)
+		if err != nil {
+			return verdict{}, err
+		}
+		if v.reason == "" {
+			v.dec.ValidUntil = earlier(v.dec.ValidUntil, v.turn.EndsAt)
+		}
+	}
+	// A decision explicitly ending with the verified speaker turn has a
+	// known cutoff. For every other expiry, validate the product's original
+	// decision, before the room's token cap shortened its lifetime.
+	if v.reason == "" && !dec.ValidUntil.Equal(v.turn.EndsAt) {
 		v.reason = shortHorizon(dec, sched, now, horizon, v.extension)
 	}
 	return v, nil
@@ -252,6 +265,9 @@ func edgeOf(sched c.Schedule, extension bool) time.Time {
 // failure, and nothing is allocated. State does not apply it: as before, it
 // keeps showing the room open to the people in it.
 func tooLate(v verdict, now time.Time) c.Reason {
+	if !v.turn.EndsAt.IsZero() && wholeSecond(v.turn.EndsAt).Sub(now) < MinTokenRemaining {
+		return c.ReasonTurnRequired
+	}
 	if !v.dec.ValidUntil.Before(edgeOf(v.sched, v.extension)) &&
 		wholeSecond(earlier(v.dec.ValidUntil, closesAt(v.sched))).Sub(now) < MinTokenRemaining {
 		return c.ReasonEnded
@@ -289,7 +305,7 @@ func liveSchedule(ctx context.Context, tx dal.ReadTransaction, loc Location, sch
 
 // checkDecision returns "" for an admissible decision, else the refusal
 // reason. A malformed decision is authority_unavailable (it grants nothing).
-func checkDecision(d c.EntryDecision, loc Location, now time.Time, horizon time.Duration) c.Reason {
+func checkDecision(d c.EntryDecision, kinds c.KindSet, loc Location, now time.Time, horizon time.Duration) c.Reason {
 	if !d.Allowed {
 		if d.Reason.FromProduct() {
 			return d.Reason
@@ -297,7 +313,7 @@ func checkDecision(d c.EntryDecision, loc Location, now time.Time, horizon time.
 		return c.ReasonAuthorityUnavailable
 	}
 	if d.Reason != "" || !decisionIDPattern.MatchString(d.DecisionID) || d.ValidUntil.Sub(now) < max(horizon, time.Nanosecond) ||
-		!idPattern.MatchString(d.ContactID) || (d.Kind != c.KindMember && d.Kind != c.KindMentor) ||
+		!idPattern.MatchString(d.ContactID) || !kinds.Admits(d.Kind) ||
 		d.MaxDevices < 1 || d.MaxDevices > p.MaxDeviceSlot {
 		return c.ReasonAuthorityUnavailable
 	}

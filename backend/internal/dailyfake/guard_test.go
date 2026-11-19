@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const fakeImportSuffix = "/meetingus/internal/dailyfake"
+const fakeImportSuffix = "/meetingus/backend/internal/dailyfake"
 
 // offenders lists non-test .go files outside the dailyfake directory that
 // import dailyfake.
@@ -39,7 +39,7 @@ func offenders(t *testing.T, root string) []string {
 			return err
 		}
 		for _, imp := range file.Imports {
-			if strings.HasSuffix(strings.Trim(imp.Path.Value, `"`), fakeImportSuffix) {
+			if strings.HasSuffix(strings.Trim(imp.Path.Value, "\"`"), fakeImportSuffix) {
 				bad = append(bad, path)
 			}
 		}
@@ -72,15 +72,23 @@ func TestGuardDetectsViolation(t *testing.T) {
 		}
 	}
 	imp := `package x
-import _ "example.com/m/meetingus/internal/dailyfake"
+import _ "example.com/m/meetingus/backend/internal/dailyfake"
 `
 	write("prod/prod.go", imp)
-	write("prod/prod_test.go", imp)       // tests may import it
-	write("dailyfake/inside.go", imp)     // the fake itself
+	write("prod/prod_test.go", imp)             // tests may import it
+	write("internal/dailyfake/inside.go", imp)  // the fake itself
+	write("lookalike/dailyfake/inside.go", imp) // not under internal/: an offender
+	write("raw/raw.go", "package x\nimport _ `example.com/m/meetingus/backend/internal/dailyfake`\n")
 	write("node_modules/bad/bad.go", imp) // skipped dir
 	write("other/ok.go", "package x\nimport _ \"fmt\"\n")
 	bad := offenders(t, dir)
-	if len(bad) != 2 {
+	want := []string{filepath.Join("lookalike", "dailyfake", "inside.go"), filepath.Join("prod", "prod.go"), filepath.Join("raw", "raw.go")}
+	if len(bad) != len(want) {
 		t.Fatal(bad)
+	}
+	for i, w := range want {
+		if !strings.HasSuffix(bad[i], w) {
+			t.Fatal(bad)
+		}
 	}
 }

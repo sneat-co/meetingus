@@ -91,7 +91,7 @@ func TestFakes(t *testing.T) {
 	var _ c.AgendaPlanSource = (*AgendaPlan)(nil)
 }
 
-const importSuffix = "/meetingus/contract4meetingus/roomtest"
+const importSuffix = "/meetingus/backend/contract4meetingus/roomtest"
 
 // offenders lists non-test .go files outside roomtest that import roomtest.
 func offenders(t *testing.T, root string) []string {
@@ -115,7 +115,7 @@ func offenders(t *testing.T, root string) []string {
 			return err
 		}
 		for _, imp := range file.Imports {
-			if strings.HasSuffix(strings.Trim(imp.Path.Value, `"`), importSuffix) {
+			if strings.HasSuffix(strings.Trim(imp.Path.Value, "\"`"), importSuffix) {
 				bad = append(bad, path)
 			}
 		}
@@ -147,14 +147,15 @@ func TestGuardDetectsViolation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	imp := "package x\nimport _ \"example.com/m/meetingus/contract4meetingus/roomtest\"\n"
+	imp := "package x\nimport _ \"example.com/m/meetingus/backend/contract4meetingus/roomtest\"\n"
 	write("prod/prod.go", imp)
 	write("prod/prod_test.go", imp)
 	write("roomtest/inside.go", imp)
 	write("node_modules/bad/bad.go", imp)
 	write(".git/bad.go", imp)
 	write("other/ok.go", "package x\nimport _ \"fmt\"\n")
-	if bad := offenders(t, dir); len(bad) != 1 || !strings.HasSuffix(bad[0], filepath.Join("prod", "prod.go")) {
+	write("raw/raw.go", "package x\nimport _ `example.com/m/meetingus/backend/contract4meetingus/roomtest`\n")
+	if bad := offenders(t, dir); len(bad) != 2 || !strings.HasSuffix(bad[0], filepath.Join("prod", "prod.go")) || !strings.HasSuffix(bad[1], filepath.Join("raw", "raw.go")) {
 		t.Fatal(bad)
 	}
 }
