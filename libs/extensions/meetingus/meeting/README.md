@@ -1,8 +1,8 @@
 # meeting (`@sneat/extension-meetingus-ui`)
 
 Formerly published as `@sneat/ext-meeting` (to 0.3.0) and briefly as
-`@sneat/extension-meetingus` (0.4.0); both are deprecated. From 0.4.1 it is
-`@sneat/extension-meetingus-ui`: other extensions may import an extension's
+`@sneat/extension-meetingus` (0.4.0 and 0.4.1); both are deprecated. It is now
+`@sneat/extension-meetingus-ui` (from its 0.4.1): other extensions may import an extension's
 `-contract`, `-ui` or `-shared` package, never its bare runtime package.
 
 Generic building blocks for meetings, shared by every ritual surface
