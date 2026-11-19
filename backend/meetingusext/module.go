@@ -1,15 +1,15 @@
-package meetingus
+package meetingusext
 
 import (
 	"net/http"
 
+	"github.com/sneat-co/meetingus/backend/api4meetingus"
+	"github.com/sneat-co/meetingus/backend/const4meetingus"
+	"github.com/sneat-co/meetingus/backend/feed4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
+	"github.com/sneat-co/meetingus/backend/roomagenda4meetingus"
+	"github.com/sneat-co/meetingus/backend/roomconsent4meetingus"
 	"github.com/sneat-co/sneat-go-core/extension"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/api4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/const4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/feed4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/roomagenda4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/roomconsent4meetingus"
 )
 
 func registerAbout(handle extension.HTTPHandleFunc) {

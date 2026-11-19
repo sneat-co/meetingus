@@ -11,7 +11,7 @@ import (
 
 	"github.com/sneat-co/sneat-go-core/coretypes"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 var stageSubject = c.Subject{Product: product, SpaceID: space, MeetingID: meetingID}

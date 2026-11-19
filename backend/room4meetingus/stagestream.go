@@ -24,8 +24,8 @@ import (
 	"github.com/dal-go/record"
 	"github.com/strongo/logus"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 // ErrNothingOnAir: the stage lists nobody, or nobody it lists is connected

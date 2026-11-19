@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus/consenttest"
+	c "github.com/sneat-co/meetingus/backend/consent4meetingus"
+	"github.com/sneat-co/meetingus/backend/consent4meetingus/consenttest"
 )
 
 // world is one random scenario: a disclosure that changes (with a strictly
