@@ -1,0 +1,70 @@
+/* Plain lines (no card): it sits on the page next to the agenda. */
+:host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  color: var(--smr-text, inherit);
+}
+:host([hidden]) {
+  display: none;
+}
+p {
+  margin: 0;
+  line-height: 1.45;
+}
+.status {
+  flex: 1 1 100%;
+  font-weight: 600;
+}
+/* The answer and its change in one row: withdrawing is a button as large
+   as the answer was. */
+.mine {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.note {
+  flex: 1 1 100%;
+  font-size: 0.875rem;
+  opacity: 0.85;
+}
+a {
+  color: var(--smr-accent, LinkText);
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid
+    var(--smr-line, color-mix(in srgb, currentColor 35%, transparent));
+  border-radius: var(--smr-radius, 12px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  /* "Change my answer" and Start / Stop read as one set. */
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.stop {
+  border-color: var(--smr-danger-fg, #c5221f);
+  color: var(--smr-danger-fg, #c5221f);
+}
+.btn:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+button:focus-visible {
+  outline: 3px solid var(--smr-accent, Highlight);
+  outline-offset: 2px;
+}
+sneat-meeting-spinner {
+  --sms-size: 14px;
+}

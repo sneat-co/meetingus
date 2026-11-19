@@ -32,8 +32,9 @@ type fakeStreamer struct {
 	maxIn    int              // the most seen at once
 	entered  chan struct{}    // when set, gets one value per Start/UpdateStream entry
 	hold     chan struct{}    // when set, Start/UpdateStream wait on it
-	onStart  func()           // runs inside StartStream
-	onUpdate func()           // runs inside UpdateStream
+	onStop   func()
+	onStart  func() // runs inside StartStream
+	onUpdate func() // runs inside UpdateStream
 }
 
 func (f *fakeStreamer) enter() {
@@ -83,6 +84,9 @@ func (f *fakeStreamer) UpdateStream(_ context.Context, u p.StreamUpdate) error {
 }
 
 func (f *fakeStreamer) StopStream(ctx context.Context, room string) error {
+	if f.onStop != nil {
+		f.onStop()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stops = append(f.stops, room)
@@ -387,11 +391,14 @@ func TestSyncStopsEarlierRoom(t *testing.T) {
 		t.Fatal(x.live)
 	}
 	f.stopErr = nil
-	if _, err := x.Sync(e.ctx, stageSubject, mark); err != nil {
+	// Failed cleanup anywhere in the location now gates the next send.
+	// Sync clears tracked streams and requires an explicit Start.
+	updates := len(f.sent())
+	if _, err := x.Sync(e.ctx, stageSubject, mark); !errors.Is(err, ErrStreamStopped) {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.stopped(), []string{"earlier-room", "earlier-room"}) || !slices.Equal(x.live[loc], []string{room}) {
-		t.Fatal(f.stopped(), x.live)
+	if !slices.Equal(f.stopped(), []string{"earlier-room", room, "earlier-room"}) || len(x.live[loc]) != 0 || len(f.sent()) != updates {
+		t.Fatal(f.stopped(), x.live, f.sent())
 	}
 }
 
@@ -1010,4 +1017,99 @@ func TestOnAirLayoutRefusesUnbound(t *testing.T) {
 	if _, err := e.svc.OnAirLayout(e.ctx, other, mark); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatal(err)
 	}
+}
+
+func TestShowStreamUsesCurrentBroadcastConsentWithStaleStage(t *testing.T) {
+	e, sessions, _ := twoConnected(t, withRoomKind(RoomShow))
+	x, f := newStageStream(t, e)
+	e.setStage(stageChange(0, "u1", "u2"))
+	e.consent("u1", c.ConsentYes, "wording")
+	picture, err := x.Start(e.ctx, stageSubject, mark, target)
+	if err != nil || !slices.Equal(picture.Layout.OnAir, []string{sessions[0]}) {
+		t.Fatalf("initially only the first person consented: %+v %v", picture, err)
+	}
+	e.consent("u2", c.ConsentYes, "wording")
+	e.consent("u1", c.ConsentWithdrawn, "wording")
+	picture, err = x.Sync(e.ctx, stageSubject, mark)
+	if err != nil || !slices.Equal(picture.Layout.OnAir, []string{sessions[1]}) || !slices.Equal(f.sent()[0].Layout.OnAir, []string{sessions[1]}) {
+		t.Fatalf("withdrawn person still selected by stage: %+v %v", picture, err)
+	}
+	e.consent("u2", c.ConsentWithdrawn, "wording")
+	_, err = x.Sync(e.ctx, stageSubject, mark)
+	if !stoppedClosed(err, ErrNothingOnAir) || len(f.stopped()) != 1 {
+		t.Fatalf("last consent withdrawn: %v, stops %v", err, f.stopped())
+	}
+}
+
+func TestShowStreamOmitsExpiredTurnWhileStageCleanupIsPending(t *testing.T) {
+	e, sessions, _ := twoConnected(t, withRoomKind(RoomShow))
+	e.consent("u1", c.ConsentYes, "wording")
+	e.consent("u2", c.ConsentYes, "wording")
+	end := e.clk.Now().Add(time.Minute)
+	e.promptAndTurn(end)
+	x, _ := newStageStream(t, e)
+	picture, err := x.Start(e.ctx, stageSubject, mark, target)
+	if err != nil || !slices.Equal(picture.Layout.OnAir, sessions[:]) {
+		t.Fatalf("active turn: %+v %v", picture, err)
+	}
+	e.clk.Set(end)
+	picture, err = x.Sync(e.ctx, stageSubject, mark)
+	if err != nil || !slices.Equal(picture.Layout.OnAir, sessions[:1]) {
+		t.Fatalf("ended turn: %+v %v", picture, err)
+	}
+}
+
+func TestShowStreamStopsWhenConsentCannotBeRead(t *testing.T) {
+	e, _, _ := twoConnected(t, withRoomKind(RoomShow))
+	e.consent("u1", c.ConsentYes, "wording")
+	x, f, room := started(t, e)
+	e.db.mu.Lock()
+	e.db.fault = failNth("read", "/attendees/u1", 1)
+	e.db.mu.Unlock()
+	_, err := x.Sync(e.ctx, stageSubject, mark)
+	if !errors.Is(err, ErrStreamStopped) || !slices.Equal(f.stopped(), []string{room}) || len(f.sent()) != 0 {
+		t.Fatalf("unreadable consent: %v stops %v", err, f.stopped())
+	}
+}
+
+func TestShowStreamRechecksEvidenceAfterProviderIO(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(*env)
+		want   error
+	}{
+		{"consent withdrawn", func(e *env) { e.consent("u1", c.ConsentWithdrawn, "words") }, ErrNothingOnAir},
+		{"room closing", func(e *env) { e.editGate(func(g *GateRecord) { g.State = GateClosing }) }, ErrRoomClosing},
+		{"room replaced", func(e *env) { e.editGate(func(g *GateRecord) { g.RoomName = "replacement-room" }) }, ErrRoomClosing},
+		{"gate missing", func(e *env) {
+			epoch := e.currentEpoch()
+			if err := e.db.RunReadwriteTransaction(e.ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+				return tx.Delete(ctx, EpochKey(loc, epoch))
+			}); err != nil {
+				e.t.Fatal(err)
+			}
+		}, c.ErrNoRoom},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			e, _, _ := twoConnected(t, withRoomKind(RoomShow))
+			e.setStage(stageChange(0, "u1"))
+			e.consent("u1", c.ConsentYes, "words")
+			x, f := newStageStream(t, e)
+			e.tr.presenceHook = func() { test.change(e) }
+			if _, err := x.Start(e.ctx, stageSubject, mark, target); !errors.Is(err, test.want) || len(f.started()) != 0 {
+				t.Fatal(err, f.started())
+			}
+		})
+	}
+	t.Run("withdrawal while stopping an earlier stream", func(t *testing.T) {
+		e, _, _ := twoConnected(t, withRoomKind(RoomShow))
+		e.setStage(stageChange(0, "u1"))
+		e.consent("u1", c.ConsentYes, "words")
+		x, f := newStageStream(t, e)
+		x.track(loc, "old-room")
+		f.onStop = func() { e.consent("u1", c.ConsentWithdrawn, "words") }
+		if _, err := x.Start(e.ctx, stageSubject, mark, target); !errors.Is(err, ErrNothingOnAir) || len(f.started()) != 0 || !slices.Equal(f.stopped(), []string{"old-room"}) {
+			t.Fatal(err, f.started(), f.stopped())
+		}
+	})
 }

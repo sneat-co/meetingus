@@ -53,6 +53,8 @@ type StagePrompt struct {
 	UserID     string    `json:"userID" firestore:"userID"`
 	QuestionID string    `json:"questionID" firestore:"questionID"`
 	ExpiresAt  time.Time `json:"expiresAt" firestore:"expiresAt"`
+	// ExtendedAt is the server time of the one approved 30-second extension.
+	ExtendedAt *time.Time `json:"extendedAt,omitempty" firestore:"extendedAt,omitempty"`
 }
 
 // StageTurn is the caller's turn on air, ending at EndsAt.
@@ -83,10 +85,8 @@ type StageTurn struct {
 //   - A new prompt may replace an unexpired prompt for someone else at room
 //     level; AskStage step T8 enforces no-unexpired-prompt before calling.
 //
-// Removal is not atomic with the stage: SetStageInTx and the room's
-// RevokeInTx both read the room record, so they cannot share one
-// transaction. The product takes the person off air first, then revokes, and
-// the room does not refuse a revoked person in OnAir, Prompt or Turn.
+// A product combining this change with attendee removal can prepare both
+// plans before either write and apply them in the same transaction.
 type StageChange struct {
 	Subject
 	Rev    int
@@ -107,4 +107,18 @@ type RoomStage interface {
 	SetStage(ctx context.Context, ch StageChange) (Stage, error)
 	// Stage reads the room's stage: nil before the first change.
 	Stage(ctx context.Context, s Subject) (*Stage, error)
+}
+
+// RoomStageTransactions supports stage reads and a single prepared stage change
+// within the product's own transaction. Rebuild the plan on every retry.
+type RoomStageTransactions interface {
+	ReadStageInTx(context.Context, dal.ReadSession, Subject) (*Stage, error)
+	PrepareStageInTx(context.Context, dal.ReadwriteTransaction, StageChange) (StageWrite, error)
+}
+
+// StageWrite contains the detached result and a write-only operation bound
+// to the transaction that prepared it. Apply after all reads of that attempt.
+type StageWrite struct {
+	Stage Stage
+	Apply func(context.Context) error
 }
