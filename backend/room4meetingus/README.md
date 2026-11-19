@@ -166,6 +166,13 @@ Admission states: `pending`, `minting`, `held` (reserved), `minted`, `joined`
    on air each require their own authorization. Meetingus records the
    admitted kind in `AdmissionRecord.kind` and the epoch gate’s participant
    `kind`. Other products choose the kinds their rooms admit.
+   **Guests** (`c.KindGuest`, in `c.ShowKinds`; owner approved storage S4,
+   2026-11-19): a show guest invited ahead of time. Like a host or
+   moderator, a guest is admitted in the schedule's normal window (from
+   `OpensAt`, the backstage check-in), gets a sending token and is not
+   turn-gated (the speaker gate below is for `speaker` only). A guest is on
+   air only when the host lists them on the stage, and `OnAirLayout` still
+   removes them without an affirmative broadcast consent.
    **Viewers** (`c.KindViewer`, askstage video-without-stream): a show
    binding (`Room: RoomShow`, config refuses it elsewhere) admits view-only
    viewers by listing the kind (`Kinds: append(c.ShowKinds(), c.KindViewer)`).
