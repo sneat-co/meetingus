@@ -7,7 +7,7 @@ import {
   consentDisclosure,
   consentRequest,
   consentState,
-} from '@sneat/ext-meeting/testing';
+} from '@sneat/extension-meetingus/testing';
 import {
   IMeetingConsentAnswer,
   IMeetingConsentState,

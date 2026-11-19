@@ -10,7 +10,7 @@ import {
   MeetingLeftCause,
   MeetingMediaAdapter,
   MeetingMediaFailureReason,
-} from '@sneat/ext-meeting';
+} from '@sneat/extension-meetingus';
 
 /** What the fake keeps of a join request: the credential is never kept. */
 export type RecordedJoinRequest = Omit<IMeetingJoinRequest, 'credential'> & {

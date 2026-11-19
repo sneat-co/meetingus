@@ -3,7 +3,7 @@ import angular from '@analogjs/vite-plugin-angular';
 import { join } from 'node:path';
 import { defineConfig } from 'vitest/config';
 
-// Self-contained test config for @sneat/ext-meeting (formerly sneat-apps'
+// Self-contained test config for @sneat/extension-meetingus (formerly sneat-apps'
 // shared vite.config.base.ts): Angular in JIT through the analog plugin,
 // happy-dom, the published @sneat/* packages inlined so they share one
 // Angular instance with the specs.
@@ -19,15 +19,15 @@ export default defineConfig({
     // name; tsconfig paths only apply to files the spec tsconfig includes.
     alias: [
       {
-        find: '@sneat/ext-meeting/daily',
+        find: '@sneat/extension-meetingus/daily',
         replacement: join(dirname, 'daily/src/index.ts'),
       },
       {
-        find: '@sneat/ext-meeting/testing',
+        find: '@sneat/extension-meetingus/testing',
         replacement: join(dirname, 'testing/src/index.ts'),
       },
       {
-        find: /^@sneat\/ext-meeting$/,
+        find: /^@sneat\/extension-meetingus$/,
         replacement: join(dirname, 'src/index.ts'),
       },
     ],
@@ -42,7 +42,7 @@ export default defineConfig({
   },
   plugins: [angular({ jit: true, tsconfig: './tsconfig.spec.json' })],
   test: {
-    name: 'ext-meeting',
+    name: 'extension-meetingus',
     watch: false,
     globals: true,
     pool: 'threads',

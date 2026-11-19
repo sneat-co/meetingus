@@ -1,6 +1,6 @@
 import { Provider, inject } from '@angular/core';
 import { ErrorLogger } from '@sneat/core';
-import { MEETING_MEDIA_ADAPTER_FACTORY } from '@sneat/ext-meeting';
+import { MEETING_MEDIA_ADAPTER_FACTORY } from '@sneat/extension-meetingus';
 import {
   DailyRoomAdapter,
   DailyRoomAdapterOptions,

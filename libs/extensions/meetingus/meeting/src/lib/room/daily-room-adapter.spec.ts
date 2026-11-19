@@ -2,7 +2,7 @@ import type { DailyParticipant } from '@daily-co/daily-js';
 import {
   DailyRoomAdapter,
   DailyRoomAdapterOptions,
-} from '@sneat/ext-meeting/daily';
+} from '@sneat/extension-meetingus/daily';
 // Internal to the daily entry (not exported): tested by path.
 import {
   cameraFailure,

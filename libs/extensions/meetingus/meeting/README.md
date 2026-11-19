@@ -1,4 +1,8 @@
-# meeting (`@sneat/ext-meeting`)
+# meeting (`@sneat/extension-meetingus`)
+
+Formerly published as `@sneat/ext-meeting` (to 0.3.0, now deprecated); renamed to
+`@sneat/extension-meetingus` from 0.4.0, the same library under the Sneat
+extension naming convention.
 
 Generic building blocks for meetings, shared by every ritual surface
 (stand-ups, retrospectives, scheduled calls).
@@ -79,7 +83,7 @@ plain text, and the stage over the consent card keeps all four rounded
 corners.
 
 ```json
-"styles": ["node_modules/@sneat/ext-meeting/styles/meeting-room-theme.css"]
+"styles": ["node_modules/@sneat/extension-meetingus/styles/meeting-room-theme.css"]
 ```
 
 (inside this monorepo: `libs/extensions/meetingus/meeting/styles/meeting-room-theme.css`). Tokens:
@@ -323,9 +327,9 @@ and aborts it on timeout. Optional: `connectionQuality`, a
 signal of `'good' | 'poor'`; report `poor` only once it has lasted a few
 seconds.
 `FakeMeetingMediaAdapter` for tests and demos is in
-`@sneat/ext-meeting/testing`; it never keeps a credential.
+`@sneat/extension-meetingus/testing`; it never keeps a credential.
 
-### Daily adapter (`@sneat/ext-meeting/daily`)
+### Daily adapter (`@sneat/extension-meetingus/daily`)
 
 `DailyRoomAdapter` puts the room on a Daily
 [call object](https://docs.daily.co/reference/daily-js/factory-methods/create-call-object)
@@ -340,7 +344,7 @@ live stream, and it never sets a name: a person's name on a tile is the
 Wiring, in the host that shows the room (one adapter per mounted room):
 
 ```ts
-import { provideDailyRoomAdapter } from '@sneat/ext-meeting/daily';
+import { provideDailyRoomAdapter } from '@sneat/extension-meetingus/daily';
 
 @Component({
   providers: [
@@ -358,7 +362,7 @@ import { provideDailyRoomAdapter } from '@sneat/ext-meeting/daily';
 `@daily-co/daily-js` is an optional peer dependency (pinned exactly in the
 workspace, `>=0.94.0 <1.0.0` for consumers: Daily retires old daily-js
 versions, so keep it current). Nothing of it is in the main entry or in
-`@sneat/ext-meeting/testing`; the daily entry imports its types only and loads
+`@sneat/extension-meetingus/testing`; the daily entry imports its types only and loads
 the code with `import()` on the first "Check camera" or join, so a page that
 never starts a call never downloads it (about 71 KB gzipped, plus the call
 machine bundle daily-js then fetches from Daily's CDN). An ESLint rule and a
@@ -809,4 +813,4 @@ This library was generated with [Nx](https://nx.dev).
 
 ## Running unit tests
 
-Run `pnpm exec nx test ext-meeting` (from the repository root) to execute the unit tests.
+Run `pnpm exec nx test extension-meetingus` (from the repository root) to execute the unit tests.
