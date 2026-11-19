@@ -268,8 +268,9 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
       this.connectionState.set({ status: 'failed', reason });
       return;
     }
-    this.camera.set(request.startCameraOn);
-    this.mic.set(request.startMicOn);
+    const viewOnly = request.viewOnly === true;
+    this.camera.set(!viewOnly && request.startCameraOn);
+    this.mic.set(!viewOnly && request.startMicOn);
     if (this.autoComplete) {
       this.completeJoin();
     }
