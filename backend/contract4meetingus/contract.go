@@ -130,6 +130,10 @@ const (
 	// ReasonConsentRequired (policy): a speaker enters only with a current
 	// broadcast consent ("yes") on their attendee record.
 	ReasonConsentRequired Reason = "consent_required"
+	// ReasonCaptionRejected (policy): the person rejected the moderator's
+	// caption line (Caption state rejected-by-user) and enters again once
+	// both agree on a line.
+	ReasonCaptionRejected Reason = "caption_rejected"
 )
 
 var productReasons = map[Reason]Class{
@@ -146,6 +150,7 @@ var roomReasons = map[Reason]Class{
 	ReasonAdmissionExpired: ClassService, ReasonDecisionExpired: ClassService, ReasonTokenTooShort: ClassService,
 	ReasonRoomBusy: ClassService, ReasonRateLimited: ClassRetry, ReasonPresenceUnavailable: ClassService,
 	ReasonCheckingDevices: ClassRetry, ReasonTurnRequired: ClassPolicy, ReasonConsentRequired: ClassPolicy,
+	ReasonCaptionRejected: ClassPolicy,
 }
 
 // Class returns the reason's classification, or "" for an unknown reason.

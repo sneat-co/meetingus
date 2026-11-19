@@ -232,7 +232,20 @@ type StreamLayout struct {
 	FooterBand  bool
 	Orientation StreamOrientation
 	Background  *StreamBackground
+	// Labels is how participants are named on the picture (StreamLabels).
+	Labels StreamLabels
 }
+
+// StreamLabels is how a stream names its participants on the picture.
+// StreamLabelsNone is the only style until the label spike (F-S1) settles
+// the provider parameters; other values are refused by Validate.
+type StreamLabels string
+
+// StreamLabelsNone: no participant labels on the picture.
+const StreamLabelsNone StreamLabels = ""
+
+// Valid reports a known label style.
+func (s StreamLabels) Valid() bool { return s == StreamLabelsNone }
 
 // Validate checks 1..MaxGroupConnections distinct session ids, a single-line
 // overlay of at most MaxStreamOverlayLen characters, a single-line mark of at
@@ -250,7 +263,8 @@ func (l StreamLayout) Validate() error {
 		}
 		seen[id] = true
 	}
-	if !singleLine(l.Overlay, MaxStreamOverlayLen) || !singleLine(l.Mark, MaxStreamMarkLen) || !l.Orientation.Valid() {
+	if !singleLine(l.Overlay, MaxStreamOverlayLen) || !singleLine(l.Mark, MaxStreamMarkLen) || !l.Orientation.Valid() ||
+		!l.Labels.Valid() {
 		return bad
 	}
 	if l.Background != nil {

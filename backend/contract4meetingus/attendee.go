@@ -49,6 +49,9 @@ type Attendee struct {
 	Removed    *AttendeeRemoval  `json:"removed,omitempty" firestore:"removed,omitempty"`
 	Consents   *AttendeeConsents `json:"consents,omitempty" firestore:"consents,omitempty"`
 	ConsentLog []ConsentLogEntry `json:"consentLog,omitempty" firestore:"consentLog,omitempty"`
+	// Caption is the person's on-screen line (see Caption); nil until the
+	// person or a moderator proposes one. Written only by RoomCaptions.
+	Caption *Caption `json:"caption,omitempty" firestore:"caption,omitempty"`
 }
 
 // AttendeeRemoval is Attendee.Removed.

@@ -261,7 +261,15 @@ type TokenRequest struct {
 	NotBefore time.Time
 	Expires   time.Time
 	ViewOnly  bool
+	// DisplayName is the on-screen name the token gives the participant
+	// (the agreed caption or the product's default label); empty sends none.
+	// At most MaxDisplayNameLen characters, one line, no control characters.
+	DisplayName string
 }
+
+// MaxDisplayNameLen bounds TokenRequest.DisplayName, in characters (the
+// room's caption limit).
+const MaxDisplayNameLen = 48
 
 // WithDefaults fills a zero NotBefore with now (whole seconds) and a zero
 // Expires with NotBefore + DefaultTokenLifetime.
@@ -283,7 +291,8 @@ func (r TokenRequest) Validate() error {
 	if !ValidRoomName(r.Room) || !aliasPattern.MatchString(r.Alias.v) || r.Slot < 1 || r.Slot > MaxDeviceSlot ||
 		len(r.UserID()) > MaxProviderUserIDLen ||
 		r.NotBefore.Unix() <= 0 || r.NotBefore.Nanosecond() != 0 || r.Expires.Nanosecond() != 0 ||
-		!r.Expires.After(r.NotBefore) || r.Expires.Sub(r.NotBefore) > MaxTokenLifetime {
+		!r.Expires.After(r.NotBefore) || r.Expires.Sub(r.NotBefore) > MaxTokenLifetime ||
+		!singleLine(r.DisplayName, MaxDisplayNameLen) {
 		return NewError(KindInvalidRequest, "validate_token", 0)
 	}
 	return nil
