@@ -455,6 +455,9 @@ type countingTransport struct {
 	banErr                     atomic.Value // error
 	banNoop                    atomic.Bool  // BanAlias reports success without banning (a provider that did not apply it)
 	presenceOverride           func() []p.PresentParticipant
+	receives                   atomic.Int32
+	receiveErr                 atomic.Value // error
+	receiveHook                func()
 	ejectMu                    sync.Mutex
 	ejectSizes                 []int // the number of session ids of every Eject call
 }
@@ -504,6 +507,19 @@ func (t *countingTransport) BanAlias(ctx context.Context, room string, a p.Alias
 		return p.BanResult{}, nil
 	}
 	return t.Transport.BanAlias(ctx, room, a)
+}
+
+// UpdateReceive makes countingTransport a p.ReceiveUpdater (viewer bindings
+// need one): counted, failing with receiveErr, the hook run before sending.
+func (t *countingTransport) UpdateReceive(ctx context.Context, room string, ids []string, from p.ReceiveFrom) error {
+	t.receives.Add(1)
+	if t.receiveHook != nil {
+		t.receiveHook()
+	}
+	if e := loadErr(&t.receiveErr); e != nil {
+		return e
+	}
+	return t.Transport.(p.ReceiveUpdater).UpdateReceive(ctx, room, ids, from)
 }
 
 // providerCalls counts every lifecycle-relevant provider call.

@@ -202,17 +202,25 @@ func (c *Client) once(ctx context.Context, op, method, path string, payload []by
 // retry-after. Every attempt decodes into a FRESH value, so a partially decoded
 // failed attempt can never leak fields into the next one.
 func doJSON[T any](c *Client, ctx context.Context, op, method, path string, body any, idempotent bool) (T, error) {
+	return send[T](c, ctx, op, method, path, body, !idempotent, idempotent)
+}
+
+// send performs the request. mutation picks the failure class of an
+// undetermined outcome (KindUnknownOutcome, else KindUnavailable); retry
+// repeats it after a failure of that class or a rate limit, which is safe only
+// for reads and for idempotent full-state sets (UpdateReceive).
+func send[T any](c *Client, ctx context.Context, op, method, path string, body any, mutation, retry bool) (T, error) {
 	var payload []byte
 	if body != nil {
 		payload, _ = json.Marshal(body) // fixed, always-encodable request types
 	}
 	for attempt := 0; ; attempt++ {
 		var out T
-		e := c.once(ctx, op, method, path, payload, &out, !idempotent, nil)
+		e := c.once(ctx, op, method, path, payload, &out, mutation, nil)
 		if e == nil {
 			return out, nil
 		}
-		if !idempotent || attempt >= c.retries || (e.Kind != p.KindUnavailable && e.Kind != p.KindRateLimited) {
+		if !retry || attempt >= c.retries || (e.Kind != p.KindUnavailable && e.Kind != p.KindUnknownOutcome && e.Kind != p.KindRateLimited) {
 			return *new(T), e
 		}
 		delay := baseBackoff << attempt
@@ -310,23 +318,31 @@ func (c *Client) GetRoom(ctx context.Context, name string) (p.Room, error) {
 }
 
 type tokenPermissions struct {
-	Presence bool            `json:"hasPresence"`
-	Send     bool            `json:"canSend"`
-	Receive  map[string]bool `json:"canReceive"`
-	Admin    bool            `json:"canAdmin"`
+	Presence bool `json:"hasPresence"`
+	Send     bool `json:"canSend"`
+	// Receive is map[string]bool{"base": true} for a participant (and the
+	// room), viewerReceive for a view-only token.
+	Receive any  `json:"canReceive"`
+	Admin   bool `json:"canAdmin"`
+}
+
+// viewerReceive is a view-only token's canReceive: nobody by default, and
+// exactly the listed provider user ids (Daily's byUserId override, which
+// cascades over base: docs daily-participant-permissions).
+type viewerReceive struct {
+	Base     bool            `json:"base"`
+	ByUserID map[string]bool `json:"byUserId"`
 }
 
 func participantPermissions() tokenPermissions {
 	return tokenPermissions{Presence: true, Send: true, Receive: map[string]bool{"base": true}}
 }
 
-// viewerPermissions is a view-only token's: present and receiving, never
-// sending (Daily accepts canSend as a bool or a list of media; false sends
-// nothing).
-func viewerPermissions() tokenPermissions {
-	p := participantPermissions()
-	p.Send = false
-	return p
+// viewerPermissions is a view-only token's: present, receiving only the
+// participants from allows, never sending (Daily accepts canSend as a bool or
+// a list of media; false sends nothing).
+func viewerPermissions(from p.ReceiveFrom) tokenPermissions {
+	return tokenPermissions{Presence: true, Receive: viewerReceive{ByUserID: from}}
 }
 
 type createProps struct {
@@ -492,12 +508,13 @@ type tokenProps struct {
 }
 
 // entryTokenProps is the token body of req: a participant token, or for
-// req.ViewOnly a viewer token (canSend false, camera and microphone off).
+// req.ViewOnly a viewer token (canSend false, camera and microphone off,
+// receiving only req.ReceiveFrom).
 func entryTokenProps(req p.TokenRequest) tokenProps {
 	props := tokenProps{Room: req.Room, UserID: req.UserID(), UserName: req.DisplayName, NotBefore: req.NotBefore.Unix(), Exp: req.Expires.Unix(),
 		Permissions: participantPermissions()}
 	if req.ViewOnly {
-		props.Permissions = viewerPermissions()
+		props.Permissions = viewerPermissions(req.ReceiveFrom)
 		props.StartAudioOff, props.StartVideoOff = true, true
 	}
 	return props

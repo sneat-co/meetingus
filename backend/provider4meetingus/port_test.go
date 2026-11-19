@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -170,7 +171,7 @@ func TestTokenWindowAndDefaults(t *testing.T) {
 	if r.NotBefore.Unix() != 1800000000 || r.NotBefore.Nanosecond() != 0 || r.Expires.Sub(r.NotBefore) != DefaultTokenLifetime {
 		t.Fatal(r)
 	}
-	if r.WithDefaults(now.Add(time.Hour)) != r { // explicit values are kept
+	if !reflect.DeepEqual(r.WithDefaults(now.Add(time.Hour)), r) { // explicit values are kept
 		t.Fatal("overwritten")
 	}
 	if r.UserID() != aliasText+"-2" || len(r.UserID()) > MaxProviderUserIDLen {

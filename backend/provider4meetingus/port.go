@@ -258,13 +258,18 @@ func SplitUserID(userID string) (alias Alias, slot int, ok bool) {
 // contract4meetingus.KindViewer): it may receive and is present, but may not
 // send, and joins with camera and microphone off. False is the participant
 // token, unchanged.
+//
+// ReceiveFrom is what a view-only token may receive (see ReceiveFrom): it is
+// REQUIRED (non-nil) for a ViewOnly request and must be nil for any other,
+// so a viewer token that receives everyone cannot be minted by mistake.
 type TokenRequest struct {
-	Room      string
-	Alias     Alias
-	Slot      int
-	NotBefore time.Time
-	Expires   time.Time
-	ViewOnly  bool
+	Room        string
+	Alias       Alias
+	Slot        int
+	NotBefore   time.Time
+	Expires     time.Time
+	ViewOnly    bool
+	ReceiveFrom ReceiveFrom
 	// DisplayName is the on-screen name the token gives a participant who
 	// can go on air (the caption's effective line or the product's default
 	// label); empty sends none. A line4meetingus.Valid line of at most
@@ -297,6 +302,7 @@ func (r TokenRequest) Validate() error {
 		len(r.UserID()) > MaxProviderUserIDLen ||
 		r.NotBefore.Unix() <= 0 || r.NotBefore.Nanosecond() != 0 || r.Expires.Nanosecond() != 0 ||
 		!r.Expires.After(r.NotBefore) || r.Expires.Sub(r.NotBefore) > MaxTokenLifetime ||
+		r.ViewOnly && r.ReceiveFrom.Validate() != nil || !r.ViewOnly && r.ReceiveFrom != nil ||
 		(r.DisplayName != "" && (r.ViewOnly || !line4meetingus.Valid(r.DisplayName, MaxDisplayNameLen))) {
 		return NewError(KindInvalidRequest, "validate_token", 0)
 	}

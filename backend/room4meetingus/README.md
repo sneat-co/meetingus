@@ -179,7 +179,8 @@ Admission states: `pending`, `minting`, `held` (reserved), `minted`, `joined`
    A viewer's token is view-only (`TokenRequest.ViewOnly`: Daily
    `permissions.canSend` false, `start_audio_off` and `start_video_off`
    true); a viewer never passes `BroadcastGateInTx` and is never put on air
-   (`OnAirLayout` lists them in `Removed`). Both judge a person by their
+   (`OnAirLayout` lists them in `Removed`). **A viewer receives only the
+   stage** (see "Viewers receive only the stage" below). Both judge a person by their
    latest minted admission's kind (`ParticipantEntry.CurrentKind`, written
    in tx3 when the credential is revealed, only when it differs from the
    first admission's `kind`; a failed mint or a tx3 refusal changes nothing).
@@ -365,6 +366,57 @@ Admission states: `pending`, `minting`, `held` (reserved), `minted`, `joined`
     least 32 bytes) over the room name and `{epoch}:{userID}`, so a person's
     alias differs per epoch. This deviates from plan b-1 (alias per room) and
     needs confirmation.
+
+## Viewers receive only the stage (founder ruling 2026-11-19, "Fix in MVP")
+
+A view-only viewer in a show room receives ONLY the people currently on
+stage and entitled to be broadcast; backstage (guests preparing, staff off
+stage) stays private from them, and this follows the stage live, without
+viewers reconnecting. No stored field or collection is added: everything is
+derived from the stage, the gate and the attendee records.
+
+- **One rule.** `readStageEntitlement` (extracted from `OnAirLayout`, whose
+  behaviour is unchanged) reads the room, the current gate and each on-air
+  person's revocation and attendee record; `stageView.split` leaves out the
+  revoked, the ejected, viewers and unrevealed people (`offAir`), anyone
+  without broadcast consent, and the caller whose turn has ended. The stream
+  picture and what viewers receive use the same answer.
+- **The list.** `receiveFrom` gives `p.ReceiveFrom`: `UserID(alias, 1)` true
+  for each entitled person (a viewer binding forces one device per person;
+  any other slot of an entitled person fails closed), and an explicit false
+  for every other sender known (present non-viewer sessions, the rest of the
+  stage, the gate's other non-viewer participants), at most 30 entries.
+  Absent means "not received" (`base: false`), and the explicit falses make
+  the list correct whether the provider replaces or merges an update.
+- **At entry.** A viewer admission reads the entitlement in tx2 and passes
+  the list in `TokenRequest.ReceiveFrom` (required for view-only, refused
+  otherwise). A failed read abandons the entry with `provider_unavailable`.
+- **Live.** `SyncViewerReceive(ctx, subject)` reads the entitlement, then
+  presence, then the entitlement again (starting over, at most 3 times, if
+  the epoch, revision or entitled people moved; `ErrStageMoving`); viewers
+  are present sessions whose latest active credential is view-only (an
+  unattributed session is never touched); one `UpdateReceive` for all of
+  them (none without viewers); then it verifies by reading again and resends
+  (at most 3 sends) if the list changed. `RecheckAt` is the running turn's
+  end. A room nobody entered, and a closing or closed gate, is `Idle`.
+- **Worker.** `NewViewerReceiveWorker(s, ViewerReceiveLimits{})`, `Hint`
+  (non-blocking, coalescing; call it on every stage, revocation, consent,
+  presence and video-invalidation change) and `Start(ctx)`. After a hint it
+  syncs every 3 s for `p.MaxTokenLifetime + p.TokenSkew` (a token minted from
+  the previous stage can still join until then), every 15 s while the gate
+  is open, at `RecheckAt`, and with backoff (1 s doubling to 5 s) after a
+  failure. **Fail closed:** when a NARROWING update (one that stops viewers
+  receiving someone, any failure within the settle window, or any failure
+  before this worker has confirmed a list, e.g. after a restart) keeps
+  failing for 10 s, the viewer sessions are ejected (`Transport.Eject`) and
+  an ERROR is logged; viewers re-enter with a token of the current stage.
+- **Many instances.** Cloud Run runs up to 100 instances; nothing assumes
+  one writer. Every update is a full-state idempotent set built from storage
+  and verified after sending; the worker's memory is an optimisation only.
+- **Config.** `New` refuses a binding admitting `c.KindViewer` unless the
+  transport implements `p.ReceiveUpdater`.
+- **Provider gate.** The Daily shapes are provisional until
+  `daily4meetingus/testdata/receive-probe.sh` answers README item 48.
 
 ## Connection facts
 

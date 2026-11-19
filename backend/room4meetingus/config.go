@@ -149,8 +149,9 @@ type ProductBinding struct {
 	// Optional: empty means c.GroupKinds (member and mentor), the behaviour
 	// before show kinds existed. A show product sets c.ShowKinds, plus
 	// c.KindViewer to admit view-only viewers (only a RoomShow binding may
-	// list it). A decision of any other kind is malformed
-	// (authority_unavailable).
+	// list it, and the transport must implement p.ReceiveUpdater: a viewer
+	// receives only who is on stage, updated live). A decision of any other
+	// kind is malformed (authority_unavailable).
 	Kinds c.KindSet
 	// Room is the provider room profile of the product's rooms. Optional:
 	// empty is RoomGroup (12 connections, the behaviour before show rooms);
@@ -452,9 +453,13 @@ func (cf *config) validate() error {
 		within(cf.readback, time.Second, time.Minute) &&
 		within(cf.confirm, max(5*time.Second, cf.readback), 5*time.Minute) && within(cf.settle, time.Second, time.Minute) && cf.limiter != nil &&
 		within(cf.sweep, 5*time.Second, 10*time.Minute)
+	// a binding that admits viewers needs live receive updates: without
+	// them a viewer would keep receiving whoever was on stage at entry
+	_, receives := cf.transport.(p.ReceiveUpdater)
 	for id, b := range cf.products {
 		ok = ok && productPattern.MatchString(string(id)) && id != UnservedProduct && b.Authority != nil && b.Schedule != nil && b.validSubject() && (!b.ConsentMemberStatusVisible || b.Disclosure != nil && b.Roster != nil) &&
-			b.Kinds.Validate() == nil && b.Room.Validate() == nil && (b.Room == RoomShow || !slices.Contains(b.Kinds, c.KindViewer))
+			b.Kinds.Validate() == nil && b.Room.Validate() == nil && (b.Room == RoomShow || !slices.Contains(b.Kinds, c.KindViewer)) &&
+			(!slices.Contains(b.Kinds, c.KindViewer) || receives)
 	}
 	if !ok {
 		return ErrInvalidConfig
