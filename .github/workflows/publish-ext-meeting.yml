@@ -1,0 +1,60 @@
+name: Publish @sneat/ext-meeting
+
+# The one publisher of the npm package @sneat/ext-meeting
+# (libs/extensions/meetingus/meeting). It used to be published from
+# sneat-co/sneat-apps (libs/meeting, last there: 0.2.0); that copy is deleted.
+#
+# Release = bump "version" in libs/extensions/meetingus/meeting/package.json
+# in the change that needs it. On the push of that change to main this
+# workflow builds the package and publishes it. A push whose version is
+# already on npm publishes nothing and passes, so ordinary changes to the
+# library never fail here.
+#
+# "Run workflow" publishes the same way by hand; dry_run (the default there)
+# builds and runs `npm publish --dry-run` only.
+#
+# Auth: the org secret NPM_TOKEN, passed into the reusable workflow by
+# `secrets: inherit` (without it npm answers a misleading E404).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - libs/extensions/meetingus/meeting/**
+      - .github/workflows/publish-ext-meeting.yml
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Dry run (build + npm publish --dry-run, nothing published)
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-ext-meeting
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    uses: sneat-co/cicd/.github/workflows/npm-publish.yml@main
+    with:
+      working-directory: '.'
+      build-command: pnpm exec nx build ext-meeting --skip-nx-cache
+      publish-command: |-
+        dist=dist/libs/extensions/meetingus/meeting
+        name="$(jq -r .name "$dist/package.json")"
+        version="$(jq -r .version "$dist/package.json")"
+        if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
+          echo "DRY RUN: $name@$version"
+          npm publish "$dist" --access public --dry-run
+          exit $?
+        fi
+        if npm view "$name@$version" version >/dev/null 2>&1; then
+          echo "$name@$version is already on npm: nothing to publish."
+          exit 0
+        fi
+        echo "Publishing $name@$version"
+        npm publish "$dist" --access public
+    secrets: inherit

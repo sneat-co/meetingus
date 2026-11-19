@@ -20,6 +20,7 @@ import {
   DAILY_METHODS_USED,
   DailyErrorName,
   FakeDaily,
+  FakeDailyCall,
   FakeTrack,
 } from './fake-daily.test';
 
@@ -486,6 +487,31 @@ describe('DailyRoomAdapter', () => {
   });
 
   describe('join', () => {
+    it('joins a viewer with camera and microphone off, never starting or listing devices', async () => {
+      const a = make();
+      a.selectDevice('camera', 'cam-2');
+      await flush();
+      const enumerate = vi.spyOn(FakeDailyCall.prototype, 'enumerateDevices');
+      const startCamera = vi.spyOn(FakeDailyCall.prototype, 'startCamera');
+      await joined(a, {
+        startCameraOn: true,
+        startMicOn: true,
+        viewOnly: true,
+      });
+      expect(daily.call.joinOptions).toEqual({
+        url: URL_OK,
+        token: TOKEN,
+        startVideoOff: true,
+        startAudioOff: true,
+      });
+      expect(a.cameraOn()).toBe(false);
+      expect(a.micOn()).toBe(false);
+      expect(enumerate).not.toHaveBeenCalled();
+      expect(startCamera).not.toHaveBeenCalled();
+      enumerate.mockRestore();
+      startCamera.mockRestore();
+    });
+
     it('loads daily-js only on join, then joins the room URL with the token and the start settings', async () => {
       const a = make();
       a.setCameraOn(true);

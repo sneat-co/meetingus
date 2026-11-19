@@ -233,7 +233,7 @@ export function agendaPlanUnavailableView(
  * `backend/pkg/extensions/meetingus/agenda4meetingus/testdata/timeline-wire.json`
  * as of backend commit 9d8faca (last changed in 4cdb8c5), verbatim: paused
  * in A's turn. The room's view and adjust goldens are in
- * `libs/meeting/src/lib/room/testdata`.
+ * `libs/extensions/meetingus/meeting/src/lib/room/testdata`.
  */
 export const AGENDA_WIRE_GOLDEN_JSON = `{
  "serverNow": "2026-11-12T19:01:40.000Z",

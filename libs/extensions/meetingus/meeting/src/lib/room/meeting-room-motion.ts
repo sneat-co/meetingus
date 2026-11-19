@@ -74,6 +74,10 @@ export function watchRoomMotion(
     };
     a.addEventListener('finish', done);
     a.addEventListener('cancel', done);
+    // cancel() rejects `finished` with an AbortError. Browsers mark that
+    // rejection handled (Web Animations, "cancel an animation"); happy-dom
+    // does not, and a test run then reports an unhandled rejection.
+    a.finished?.catch(() => undefined);
   };
   const moves = () => enabled() && !reducedMotion();
 
