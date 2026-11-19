@@ -10,19 +10,19 @@ import (
 	"strings"
 	"time"
 
+	consent "github.com/sneat-co/meetingus/backend/consent4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
+	"github.com/sneat-co/meetingus/backend/roomconsent4meetingus"
 	"github.com/sneat-co/sneat-go-core/apicore"
 	"github.com/sneat-co/sneat-go-core/apicore/verify"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/extension"
-	consent "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/roomconsent4meetingus"
 	"github.com/strongo/validation"
 )
 
-// Room endpoint paths. They are mounted only by meetingus.ModuleWithRoom.
+// Room endpoint paths. They are mounted only by meetingusext.ModuleWithRoom.
 const (
 	RoomEnterPath       = "/v0/meetingus/room_enter"
 	RoomEnterStatusPath = "/v0/meetingus/room_enter_status"

@@ -13,11 +13,11 @@ import (
 	"github.com/sneat-co/sneat-core-modules/spaceus/dbo4spaceus"
 	"github.com/sneat-co/sneat-go-core/facade"
 
-	consent "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consentstore4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/const4meetingus"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	consent "github.com/sneat-co/meetingus/backend/consent4meetingus"
+	"github.com/sneat-co/meetingus/backend/consentstore4meetingus"
+	"github.com/sneat-co/meetingus/backend/const4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 // A hold is the room's minimal record of the refusals and withdrawals it

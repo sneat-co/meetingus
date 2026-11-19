@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/daily4meetingus"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
+	"github.com/sneat-co/meetingus/backend/daily4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 type streamHTTPStep struct {

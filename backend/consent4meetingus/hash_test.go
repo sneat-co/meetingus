@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
+	c "github.com/sneat-co/meetingus/backend/consent4meetingus"
 )
 
 const retention = 30
