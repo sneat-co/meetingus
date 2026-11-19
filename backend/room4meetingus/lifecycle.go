@@ -13,8 +13,8 @@ import (
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/strongo/logus"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 // Lifecycle is the room's lifecycle as the UI shows it (room_state).

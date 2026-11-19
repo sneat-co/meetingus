@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	agenda "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/agenda4meetingus"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/roomagenda4meetingus"
+	agenda "github.com/sneat-co/meetingus/backend/agenda4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
+	"github.com/sneat-co/meetingus/backend/roomagenda4meetingus"
 )
 
 type fakeAgenda struct {

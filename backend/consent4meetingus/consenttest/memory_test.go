@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus/consenttest"
+	c "github.com/sneat-co/meetingus/backend/consent4meetingus"
+	"github.com/sneat-co/meetingus/backend/consent4meetingus/consenttest"
 )
 
 var k = c.StreamKey{Space: "s", Product: "p", Series: "g", User: "u"}

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	p "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/provider4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 var (

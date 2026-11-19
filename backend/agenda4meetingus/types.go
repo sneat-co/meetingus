@@ -15,7 +15,7 @@ package agenda4meetingus
 import (
 	"time"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/meetingtime4meetingus"
+	"github.com/sneat-co/meetingus/backend/meetingtime4meetingus"
 )
 
 // Interval is the shared connection-evidence type.
