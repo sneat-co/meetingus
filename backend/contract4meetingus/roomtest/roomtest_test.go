@@ -115,7 +115,7 @@ func offenders(t *testing.T, root string) []string {
 			return err
 		}
 		for _, imp := range file.Imports {
-			if strings.HasSuffix(strings.Trim(imp.Path.Value, `"`), importSuffix) {
+			if strings.HasSuffix(strings.Trim(imp.Path.Value, "\"`"), importSuffix) {
 				bad = append(bad, path)
 			}
 		}
@@ -154,7 +154,8 @@ func TestGuardDetectsViolation(t *testing.T) {
 	write("node_modules/bad/bad.go", imp)
 	write(".git/bad.go", imp)
 	write("other/ok.go", "package x\nimport _ \"fmt\"\n")
-	if bad := offenders(t, dir); len(bad) != 1 || !strings.HasSuffix(bad[0], filepath.Join("prod", "prod.go")) {
+	write("raw/raw.go", "package x\nimport _ `example.com/m/meetingus/backend/contract4meetingus/roomtest`\n")
+	if bad := offenders(t, dir); len(bad) != 2 || !strings.HasSuffix(bad[0], filepath.Join("prod", "prod.go")) || !strings.HasSuffix(bad[1], filepath.Join("raw", "raw.go")) {
 		t.Fatal(bad)
 	}
 }
