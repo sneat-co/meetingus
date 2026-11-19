@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"slices"
 
-	agenda "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/agenda4meetingus"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
+	agenda "github.com/sneat-co/meetingus/backend/agenda4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 // Allowed are the adjustments the viewer could make at the view's instant.
