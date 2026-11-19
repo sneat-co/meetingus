@@ -28,8 +28,8 @@ jobs:
     name: lint · test · build
     uses: sneat-co/cicd/.github/workflows/nx-ci.yml@main
     with:
-      working-directory: "."
-      targets: "lint test build"
+      working-directory: '.'
+      targets: 'lint test build'
 
   meeting-e2e:
     # Blocking, backend-free layout gate for the meeting room (consent prompt,
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: sneat-co/cicd/actions/setup-pnpm-node@main
         with:
-          working-directory: "."
+          working-directory: '.'
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm exec playwright test --config=libs/extensions/meetingus/meeting/e2e/playwright.config.ts
       - uses: actions/upload-artifact@v7

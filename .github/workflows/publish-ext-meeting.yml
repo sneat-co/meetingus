@@ -40,7 +40,7 @@ jobs:
   publish:
     uses: sneat-co/cicd/.github/workflows/npm-publish.yml@main
     with:
-      working-directory: "."
+      working-directory: '.'
       build-command: pnpm exec nx build ext-meeting --skip-nx-cache
       publish-command: |-
         dist=dist/libs/extensions/meetingus/meeting
