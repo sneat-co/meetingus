@@ -5,7 +5,7 @@
 // implementation module. The Contactus contract owns the brief types and the
 // extension ID; this package owns the minimal persistence projection Flow reads
 // from the stable spaces/{spaceID}/ext/contactus record.
-package flowcontactus
+package contactus4meetingus
 
 import (
 	"context"

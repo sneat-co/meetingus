@@ -14,8 +14,8 @@ import (
 	"github.com/sneat-co/sneat-core-modules/spaceus/dbo4spaceus"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/const4meetingus"
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
+	"github.com/sneat-co/meetingus/backend/const4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 // panics reports whether f panics.

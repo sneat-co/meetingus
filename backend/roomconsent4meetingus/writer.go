@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"time"
 
-	consent "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consentstore4meetingus"
+	consent "github.com/sneat-co/meetingus/backend/consent4meetingus"
+	"github.com/sneat-co/meetingus/backend/consentstore4meetingus"
 )
 
 // writer decides and appends one person's events from their stream summary

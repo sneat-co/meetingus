@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
+	c "github.com/sneat-co/meetingus/backend/consent4meetingus"
 )
 
 var base = time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)

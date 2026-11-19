@@ -5,8 +5,8 @@ import (
 
 	"github.com/dal-go/record"
 
-	agenda "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/agenda4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	agenda "github.com/sneat-co/meetingus/backend/agenda4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 const (
