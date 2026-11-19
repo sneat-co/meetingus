@@ -234,18 +234,48 @@ type StreamLayout struct {
 	Background  *StreamBackground
 	// Labels is how participants are named on the picture (StreamLabels).
 	Labels StreamLabels
+	// Banner is the lower-third name banner; nil shows none.
+	Banner *StreamBanner
 }
 
 // StreamLabels is how a stream names its participants on the picture.
-// StreamLabelsNone is the only style until the label spike (F-S1) settles
-// the provider parameters; other values are refused by Validate.
 type StreamLabels string
 
-// StreamLabelsNone: no participant labels on the picture.
-const StreamLabelsNone StreamLabels = ""
+const (
+	// StreamLabelsNone: no participant labels on the picture.
+	StreamLabelsNone StreamLabels = ""
+	// StreamLabelsName: each tile shows the participant's token display
+	// name (TokenRequest.DisplayName). The composed label keeps the name the
+	// participant joined with: it changes only with a new token (rejoin).
+	StreamLabelsName StreamLabels = "name"
+)
 
 // Valid reports a known label style.
-func (s StreamLabels) Valid() bool { return s == StreamLabelsNone }
+func (s StreamLabels) Valid() bool { return s == StreamLabelsNone || s == StreamLabelsName }
+
+// Banner bounds, in characters.
+const (
+	MaxStreamBannerTitleLen    = 48
+	MaxStreamBannerSubtitleLen = 64
+)
+
+// StreamBanner is a lower-third banner: a title (for example a guest's
+// name) and an optional subtitle, one line each. It is drawn over the
+// picture (tiles included), above the footer band.
+type StreamBanner struct {
+	Title    string
+	Subtitle string
+}
+
+// Validate checks a non-empty single-line title of at most
+// MaxStreamBannerTitleLen characters and a single-line subtitle of at most
+// MaxStreamBannerSubtitleLen.
+func (b StreamBanner) Validate() error {
+	if b.Title == "" || !singleLine(b.Title, MaxStreamBannerTitleLen) || !singleLine(b.Subtitle, MaxStreamBannerSubtitleLen) {
+		return NewError(KindInvalidRequest, "validate_stream_banner", 0)
+	}
+	return nil
+}
 
 // Validate checks 1..MaxGroupConnections distinct session ids, a single-line
 // overlay of at most MaxStreamOverlayLen characters, a single-line mark of at
@@ -266,6 +296,11 @@ func (l StreamLayout) Validate() error {
 	if !singleLine(l.Overlay, MaxStreamOverlayLen) || !singleLine(l.Mark, MaxStreamMarkLen) || !l.Orientation.Valid() ||
 		!l.Labels.Valid() {
 		return bad
+	}
+	if l.Banner != nil {
+		if err := l.Banner.Validate(); err != nil {
+			return err
+		}
 	}
 	if l.Background != nil {
 		return l.Background.Validate()

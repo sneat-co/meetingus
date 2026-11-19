@@ -25,10 +25,27 @@ func TestTokenRequestDisplayName(t *testing.T) {
 }
 
 func TestStreamLabels(t *testing.T) {
-	if !StreamLabelsNone.Valid() || StreamLabels("name").Valid() {
+	if !StreamLabelsNone.Valid() || StreamLabels("names").Valid() {
 		t.Fatal("labels")
 	}
-	if err := (StreamLayout{OnAir: []string{"a"}, Labels: "name"}).Validate(); !errors.Is(err, ErrInvalidRequest) {
+	if err := (StreamLayout{OnAir: []string{"a"}, Labels: "names"}).Validate(); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatal(err)
+	}
+}
+
+func TestStreamBanner(t *testing.T) {
+	if !StreamLabelsName.Valid() {
+		t.Fatal("name labels")
+	}
+	for _, b := range []StreamBanner{{Title: "A"}, {Title: strings.Repeat("ä", MaxStreamBannerTitleLen), Subtitle: strings.Repeat("ö", MaxStreamBannerSubtitleLen)}} {
+		if err := (StreamLayout{OnAir: []string{"a"}, Banner: &b}).Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, b := range []StreamBanner{{}, {Title: "a\nb"}, {Title: strings.Repeat("a", MaxStreamBannerTitleLen+1)},
+		{Title: "a", Subtitle: strings.Repeat("a", MaxStreamBannerSubtitleLen+1)}, {Title: "a", Subtitle: "x\ty"}} {
+		if err := (StreamLayout{OnAir: []string{"a"}, Banner: &b}).Validate(); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("%+v accepted", b)
+		}
 	}
 }

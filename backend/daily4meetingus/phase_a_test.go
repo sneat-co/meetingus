@@ -105,3 +105,32 @@ func TestParseStreamEvent(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestLayoutLabelsAndBanner(t *testing.T) {
+	b := &p.StreamBanner{Title: "Alex Smith", Subtitle: "Founder, AskStage"}
+	for _, tc := range []struct {
+		o       p.StreamOrientation
+		band    bool
+		pct     int
+		bannerY float64
+	}{
+		{p.StreamLandscape, true, 100, 3.5}, {p.StreamPortrait, true, 90, 4.5}, {p.StreamLandscape, false, 100, 1}, {p.StreamPortrait, false, 90, 1},
+	} {
+		m := layoutOf(p.StreamLayout{OnAir: sessions(2), Orientation: tc.o, FooterBand: tc.band, Labels: p.StreamLabelsName, Banner: b}).Params
+		if m["videoSettings.showParticipantLabels"] != true || m["videoSettings.labels.fontSize_pct"] != tc.pct ||
+			m["showBannerOverlay"] != true || m["banner.title"] != b.Title || m["banner.subtitle"] != b.Subtitle ||
+			m["banner.position"] != "bottom-left" || m["banner.showIcon"] != false || m["banner.margin_y_gu"] != tc.bannerY ||
+			m["banner.margin_x_gu"] != 1.0 || m["banner.title.fontSize_gu"] != 2.0 || m["banner.subtitle.fontSize_gu"] != 1.4 {
+			t.Fatalf("%+v: %v", tc, m)
+		}
+	}
+	m := layoutOf(p.StreamLayout{OnAir: sessions(1)}).Params
+	if m["videoSettings.showParticipantLabels"] != false || m["showBannerOverlay"] != false {
+		t.Fatal(m)
+	}
+	for _, k := range []string{"videoSettings.labels.fontSize_pct", "banner.title"} {
+		if _, ok := m[k]; ok {
+			t.Fatal(k)
+		}
+	}
+}
