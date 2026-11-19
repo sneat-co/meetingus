@@ -65,6 +65,10 @@ type RoomRecord struct {
 	MeetingKey   string    `json:"meetingKey" firestore:"meetingKey"`
 	CurrentEpoch int       `json:"currentEpoch" firestore:"currentEpoch"`
 	CreatedAt    time.Time `json:"createdAt" firestore:"createdAt"`
+	// Stage (AskStage sheet C, owner decision 7) is set only through
+	// c.RoomStage, which CommittedMe never calls; absent (left out) otherwise.
+	// A new epoch carries it over (enter.go).
+	Stage *c.Stage `json:"stage,omitempty" firestore:"stage,omitempty"`
 }
 
 // ProviderRecord is the gate's provider room state.
@@ -418,6 +422,12 @@ type RevocationRecord struct {
 	Reason    c.Reason  `json:"reason" firestore:"reason"`
 	RevokedAt time.Time `json:"revokedAt" firestore:"revokedAt"`
 }
+
+// AttendeeRecord is spaces/{s}/ext/meetingus/rooms/{id}/attendees/{userID}:
+// the person's removal and broadcast consent (AskStage sheet C). Created only
+// when there is something to record; written field by field afterwards. A
+// CommittedMe room never has one.
+type AttendeeRecord = c.Attendee
 
 // ShownSlot is one slot a presence readback showed connected (GateRecord.Shown).
 type ShownSlot struct {

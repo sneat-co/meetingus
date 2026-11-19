@@ -1,0 +1,178 @@
+/*
+ * Theme tokens for <sneat-meeting-room> and the session pieces that also
+ * stand on their own (<sneat-meeting-agenda>, <sneat-meeting-consent>,
+ * <sneat-meeting-recording-status>, <sneat-meeting-entry-wait>); inside a
+ * room they take the room's tokens, the dark stage's included. Include this file once in the host
+ * app's global styles, for example in angular.json:
+ *   "styles": ["node_modules/@sneat/ext-meeting/styles/meeting-room-theme.css"]
+ * (inside this monorepo: libs/extensions/meetingus/meeting/styles/meeting-room-theme.css).
+ *
+ * Each token reads --sneat-meeting-room-<name> first, then Ionic's variable,
+ * then a default. Without this file the room still works: it takes the
+ * page's own text colour and tints from it, so it stays readable on a dark
+ * host too.
+ *
+ * Dark mode: the room's own dark defaults (danger text, the filled "off"
+ * state of Mute and Stop video) follow the host's `color-scheme` where the
+ * browser has light-dark() (Safari 17.5+, Chrome 123+), or a host toggle that
+ * sets data-theme="dark", class="dark" or Ionic's class="ion-palette-dark" on
+ * <html> or <body> (every browser). Older browsers without a toggle get the
+ * light defaults. Ionic's own dark palette supplies its danger colours, which
+ * are used as they are.
+ *
+ * Layout: set --smr-viewport-offset (a length, default 0) on the room or an
+ * ancestor to say how much sits above the room (a toolbar, a header); the
+ * stage keeps the controls on screen below it. Left unset, the room measures
+ * its own distance from the top of the page.
+ */
+sneat-meeting-room,
+:is(
+  sneat-meeting-agenda,
+  sneat-meeting-consent,
+  sneat-meeting-recording-status,
+  sneat-meeting-entry-wait
+):not(sneat-meeting-room *) {
+  --smr-text: var(
+    --sneat-meeting-room-color,
+    var(--ion-text-color, currentColor)
+  );
+  --smr-muted: var(
+    --sneat-meeting-room-muted,
+    var(--ion-color-medium, GrayText)
+  );
+  --smr-surface: var(
+    --sneat-meeting-room-surface,
+    var(--ion-item-background, Canvas)
+  );
+  --smr-line: var(
+    --sneat-meeting-room-line,
+    var(--ion-border-color, color-mix(in srgb, currentColor 35%, transparent))
+  );
+  --smr-accent: var(
+    --sneat-meeting-room-accent,
+    var(--ion-color-primary, Highlight)
+  );
+  --smr-accent-text: var(
+    --sneat-meeting-room-accent-contrast,
+    var(--ion-color-primary-contrast, HighlightText)
+  );
+  /* Solid danger (Exit, the recording pill) with the text that sits on it. */
+  --smr-danger: var(
+    --sneat-meeting-room-danger,
+    var(--ion-color-danger-shade, #c5221f)
+  );
+  --smr-danger-contrast: var(
+    --sneat-meeting-room-danger-contrast,
+    var(--ion-color-danger-contrast, #fff)
+  );
+  /* Danger as an icon or text colour on the page itself. */
+  --smr-danger-fg: var(
+    --sneat-meeting-room-danger-text,
+    var(--ion-color-danger, #c5221f)
+  );
+  /* Mute and Stop video while off: a strong filled neutral, never "disabled". */
+  --smr-off: var(--sneat-meeting-room-off, #2b2f36);
+  --smr-off-text: var(--sneat-meeting-room-off-contrast, #fff);
+  /* Opaque surface of the Settings panel and the list of people. */
+  --smr-panel: var(
+    --sneat-meeting-room-panel,
+    var(--ion-item-background, var(--ion-background-color, Canvas))
+  );
+  --smr-radius: var(--sneat-meeting-room-radius, 12px);
+  --smr-gap: var(--sneat-meeting-room-gap, 16px);
+  --smr-stage: var(--sneat-meeting-room-stage, #0e0f12);
+  --smr-stage-text: var(--sneat-meeting-room-stage-color, #e9eaee);
+}
+/* Custom properties are not checked when declared, so light-dark() is used
+   only where the browser knows it; elsewhere the light values above hold. */
+@supports (color: light-dark(#000, #fff)) {
+  sneat-meeting-room,
+  :is(
+    sneat-meeting-agenda,
+    sneat-meeting-consent,
+    sneat-meeting-recording-status,
+    sneat-meeting-entry-wait
+  ):not(sneat-meeting-room *) {
+    --smr-danger-fg: var(
+      --sneat-meeting-room-danger-text,
+      var(--ion-color-danger, light-dark(#c5221f, #ff8a80))
+    );
+    --smr-off: var(--sneat-meeting-room-off, light-dark(#2b2f36, #e3e5e8));
+    --smr-off-text: var(
+      --sneat-meeting-room-off-contrast,
+      light-dark(#fff, #15171a)
+    );
+  }
+}
+:root[data-theme='dark']
+  :is(
+    sneat-meeting-room,
+    sneat-meeting-agenda,
+    sneat-meeting-consent,
+    sneat-meeting-recording-status,
+    sneat-meeting-entry-wait
+  ),
+.dark
+  :is(
+    sneat-meeting-room,
+    sneat-meeting-agenda,
+    sneat-meeting-consent,
+    sneat-meeting-recording-status,
+    sneat-meeting-entry-wait
+  ),
+.ion-palette-dark
+  :is(
+    sneat-meeting-room,
+    sneat-meeting-agenda,
+    sneat-meeting-consent,
+    sneat-meeting-recording-status,
+    sneat-meeting-entry-wait
+  ) {
+  --smr-danger-fg: var(
+    --sneat-meeting-room-danger-text,
+    var(--ion-color-danger, #ff8a80)
+  );
+  --smr-off: var(--sneat-meeting-room-off, #e3e5e8);
+  --smr-off-text: var(--sneat-meeting-room-off-contrast, #15171a);
+}
+
+/*
+ * The room's own look that is not layout, kept here so the room's
+ * component styles stay well under the apps' 4 kB budget. Without this
+ * file these parts are plainer, never broken: the notice after a call is a
+ * plain line (no card, its alert icon not red), the invitation's icon is
+ * small (22 px) and the names under it plain text, and the stage over the
+ * consent card keeps all four rounded corners.
+ */
+sneat-meeting-room .icon.big {
+  width: 44px;
+  height: 44px;
+  stroke-width: 1.4;
+  opacity: 0.7;
+}
+sneat-meeting-room .names {
+  max-width: 40ch;
+  font-size: 1.125rem;
+  font-weight: 600;
+  text-wrap: balance;
+}
+/* The notice after a call (why it ended, what failed). */
+sneat-meeting-room p.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--smr-radius, 12px);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  line-height: 1.5;
+}
+sneat-meeting-room p.notice .icon {
+  stroke: var(--smr-danger-fg, #c5221f);
+}
+/* Before joining, the stage is the top of the consent card under it. */
+sneat-meeting-room[data-view='invite']
+  .main:has(> .consent > :not([hidden]))
+  > .stage {
+  border-bottom: 0;
+  border-radius: var(--smr-radius, 12px) var(--smr-radius, 12px) 0 0;
+}

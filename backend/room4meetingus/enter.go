@@ -84,6 +84,8 @@ type entry struct {
 	// owner: this execution created the admission in tx1. Only the owner
 	// advances or settles it; any other execution of the same request reports.
 	owner bool
+	// The accepted invitation observed by the committed first transaction.
+	turnPromptID string
 	// budget is the per-room budget decision of this request: charged at most
 	// ONCE per request, on the first tx1 attempt that reaches it, and reused by
 	// every retry of tx1 (a transaction retry never spends a second unit).
@@ -117,12 +119,13 @@ func (e *entry) roomBudget(ctx context.Context) budgetDecision {
 
 // step is what one transaction decided. done means Enter returns res now.
 type step struct {
-	done       bool
-	res        EnterResult
-	epoch      int
-	adm        AdmissionRecord
-	gate       GateRecord
-	checkSlots bool // every slot looks busy: decide them against a presence snapshot (ruling R2-M2)
+	done         bool
+	res          EnterResult
+	epoch        int
+	turnPromptID string
+	adm          AdmissionRecord
+	gate         GateRecord
+	checkSlots   bool // every slot looks busy: decide them against a presence snapshot (ruling R2-M2)
 	// checkPeers: an entry during the extension: a snapshot must show
 	// another participant still in the room (alias is the requester's).
 	checkPeers bool
@@ -314,6 +317,7 @@ func (e *entry) run(ctx context.Context) EnterResult {
 		return s1.res
 	}
 	e.owner = true
+	e.turnPromptID = s1.turnPromptID
 	if _, err := e.ensureProvider(ctx, s1.epoch); err != nil {
 		var ce *closedError
 		if errors.As(err, &ce) {
@@ -407,6 +411,7 @@ func (e *entry) tx1(ctx context.Context) (st step, err error) {
 		if err != nil {
 			return err
 		}
+		st.turnPromptID = v.turn.PromptID
 		var wait time.Duration
 		var excluded bool
 		v.reason, excluded = pressVerdict(v, now)
@@ -430,12 +435,17 @@ func (e *entry) tx1(ctx context.Context) (st step, err error) {
 		}
 		room := &RoomRecord{}
 		roomRec := record.NewRecordWithData(RoomKey(e.loc), room)
-		meetingKey := dbo4meetingus.NewMeetingKey(e.loc.SpaceID, e.b.Meetings.ExtensionID(), e.loc.MeetingID)
-		meetingRec := record.NewRecordWithData(meetingKey, e.b.Meetings.NewRecordData())
+		meetingRec, err := e.canonicalRecord()
+		if err != nil {
+			return err
+		}
 		rev := &RevocationRecord{}
 		revRec := record.NewRecordWithData(RevocationKey(e.loc, e.req.UserID), rev)
 		if err := tx.GetMulti(ctx, []record.Record{roomRec, meetingRec, revRec}); err != nil {
 			return err
+		}
+		if e.b.Room == RoomPrivateConversation && !meetingRec.Exists() {
+			return errStorage
 		}
 		if revRec.Exists() { // revoked (C3): the revocation's reason on every path, nothing allocated
 			r := revokedReason(rev.Reason)
@@ -512,16 +522,23 @@ func (e *entry) createEpoch(ctx context.Context, tx dal.ReadwriteTransaction, st
 		SpaceID: string(e.loc.SpaceID), MeetingID: e.loc.MeetingID, Epoch: epoch, CreatedAt: now}
 	room := &RoomRecord{Product: string(e.loc.Product), SpaceID: string(e.loc.SpaceID), MeetingID: e.loc.MeetingID,
 		MeetingKey: meetingKey, CurrentEpoch: epoch, CreatedAt: created}
+	if prior != nil {
+		room.Stage = prior.room.Stage // a new epoch never erases the stage (sheet C)
+	}
 	var writes []record.Record
 	if prior != nil {
 		writes = prior.closes
+	}
+	nextDue := gate.dueAt(now, cf)
+	if cf.products[e.loc.Product].TurnExpiry != nil && room.Stage != nil && room.Stage.Turn != nil {
+		nextDue = earlierDue(nextDue, room.Stage.Turn.EndsAt)
 	}
 	writes = append(writes,
 		record.NewRecordWithData(RoomKey(e.loc), room),
 		record.NewRecordWithData(EpochKey(e.loc, epoch), gate),
 		locRec,
 		record.NewRecordWithData(AdmissionKey(e.loc, epoch, adm.ID), &adm),
-		sweepRecord(e.loc, epoch, gate.dueAt(now, cf)), // the lifecycle work queue (Tick)
+		sweepRecord(e.loc, epoch, nextDue), // the lifecycle work queue (Tick)
 	)
 	if !meetingRec.Exists() {
 		canonicalMeeting(meetingRec, string(e.loc.SpaceID), v.sched.RosterContactIDs)
@@ -558,12 +575,20 @@ func (e *entry) joinEpoch(ctx context.Context, tx dal.ReadwriteTransaction, st *
 	pe, _ := gate.participant(e.req.UserID)
 	var lazy []record.Record // a lifecycle transition this entry found due (F11)
 	r, roll, due := e.s.joinVerdict(gate, epoch, v, e.req.UserID, now)
+	var queued record.Record
+	if roll != "" || due {
+		var err error
+		queued, err = e.s.prepareSweepTrigger(ctx, tx, e.loc, epoch, now)
+		if err != nil {
+			return err
+		}
+	}
 	if roll != "" {
 		// the occurrence moved or the provider room failed: the old epoch
 		// closes and, outside the extension, this entry opens the next epoch
 		// under a new room name
 		if gate.beginClose(roll, now) {
-			lazy = append(w.records(e.loc, now), sweepRecord(e.loc, epoch, now))
+			lazy = append(w.records(e.loc, now), queued)
 		}
 		if r == "" {
 			return e.createEpoch(ctx, tx, st, v, meetingRec, att, attRec, now, &rollover{room: room, closes: lazy})
@@ -575,7 +600,7 @@ func (e *entry) joinEpoch(ctx context.Context, tx dal.ReadwriteTransaction, st *
 	}
 	if due {
 		gate.beginClose(CloseEnded, now)
-		lazy = append(w.records(e.loc, now), sweepRecord(e.loc, epoch, now))
+		lazy = append(w.records(e.loc, now), queued)
 	}
 	switch {
 	case r != "":
@@ -680,6 +705,9 @@ func (e *entry) recheck(v verdict, adm *AdmissionRecord, gate *GateRecord, now t
 	if r := recheck(v, adm, gate, now, e.reconnect); r != "" {
 		return r
 	}
+	if v.turn.PromptID != e.turnPromptID {
+		return c.ReasonTurnRequired
+	}
 	if gate.Account != e.s.cf.account || gate.Mode != string(e.s.cf.mode) {
 		// a token from this account cannot open a room of another (review 2
 		// minor 4); the sweep logs and counts the mismatch
@@ -709,11 +737,16 @@ func recheck(v verdict, adm *AdmissionRecord, gate *GateRecord, now time.Time, r
 }
 
 // tokenCap is the latest instant a token may expire at: the earliest decision
-// validity and the room's close. The reason names what binds: ended when the
+// validity (already capped at a verified speaker turn) and the room's close.
+// The original admission ceiling never grows for a replacement turn.
+// The reason names what binds: ended when the
 // cap reaches the edge (the scheduled end, during the extension the close;
 // see shortHorizon), else decision_expired.
 func tokenCap(adm *AdmissionRecord, v verdict, gate *GateRecord, now time.Time) (time.Time, c.Reason) {
 	at, _ := earliest(adm.DecisionValidUntil, v.dec.ValidUntil, gate.ClosesAt)
+	if at.Equal(v.turn.EndsAt) {
+		return at, c.ReasonTurnRequired
+	}
 	edge := gate.EndsAt
 	if !now.Before(edge) {
 		edge = gate.ClosesAt
@@ -1004,4 +1037,16 @@ func (e *entry) abandon(ctx context.Context, epoch int, r c.Reason, notIssued bo
 		logus.Errorf(ctx, "meetingus room: abandoned admission not recorded: session=%s attempt=%s reason=%s", e.loc.MeetingID, e.id, r)
 	}
 	return res
+}
+
+func (e *entry) canonicalRecord() (record.Record, error) {
+	if e.b.ExistingSubject != nil {
+		key, err := e.b.ExistingSubject(e.loc)
+		if err != nil || key == nil {
+			return nil, ErrInvalidRequest
+		}
+		return record.NewRecordWithData(key, &struct{}{}), nil
+	}
+	key := dbo4meetingus.NewMeetingKey(e.loc.SpaceID, e.b.Meetings.ExtensionID(), e.loc.MeetingID)
+	return record.NewRecordWithData(key, e.b.Meetings.NewRecordData()), nil
 }
