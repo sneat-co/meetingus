@@ -1,11 +1,11 @@
-package line4meetingus
+package contract4meetingus
 
 import (
 	"strings"
 	"testing"
 )
 
-func TestValid(t *testing.T) {
+func TestValidLine(t *testing.T) {
 	for _, s := range []string{
 		"a", "Alex, AskStage host", "Dr. O'Brien — host", "7", "Zoë Ångström", "👩\u200d💻 Alex", "👨🏽\u200d💻 dev", "❤\ufe0f\u200d🔥 fan",
 		strings.Repeat("ä", 48), strings.Repeat("🇺🇦", 24) + " Ana", "e\u0301x",
@@ -22,8 +22,8 @@ func TestValid(t *testing.T) {
 		"🧑🏽\u200d⚕\ufe0f Dr. Ana", // emoji profession sequence
 		"\u0915\u200d\u0937",      // Devanagari letters around a ZWJ
 	} {
-		s = Normalize(s)
-		if !Valid(s, 48) {
+		s = NormalizeLine(s)
+		if !ValidLine(s, 48) {
 			t.Errorf("%q refused", s)
 		}
 	}
@@ -35,13 +35,13 @@ func TestValid(t *testing.T) {
 		"Z" + strings.Repeat("\u0300\u0301\u0302", 30) + "algo", // Zalgo: over 30 marks is not even NFC
 		"Zq" + strings.Repeat("\u0300", 25) + "x",               // Zalgo: NFC, but one 51-byte cluster
 	} {
-		if Valid(s, 48) {
+		if ValidLine(s, 48) {
 			t.Errorf("%q accepted", s)
 		}
 	}
 }
 
-func TestSanitizeAndCut(t *testing.T) {
+func TestSanitizeAndCutLine(t *testing.T) {
 	for in, want := range map[string]string{
 		"  Alex \n Smith\t":             "Alex Smith",
 		"a\u2028b\u0007c\u202ed":        "a b c d",
@@ -58,14 +58,14 @@ func TestSanitizeAndCut(t *testing.T) {
 		"a\u200c1 b":   "a 1 b",
 		"Z" + strings.Repeat("\u0300", 300) + " Ana": "",
 	} {
-		if got := Sanitize(in, 48); got != want {
+		if got := SanitizeLine(in, 48); got != want {
 			t.Errorf("%q -> %q, want %q", in, got, want)
 		}
 	}
-	if Cut("abc", 0) != "" || Cut("ab", 5) != "ab" || Cut("a b", 2) != "a" {
+	if CutLine("abc", 0) != "" || CutLine("ab", 5) != "ab" || CutLine("a b", 2) != "a" {
 		t.Fatal("cut")
 	}
-	if Normalize("\xff") != "" {
+	if NormalizeLine("\xff") != "" {
 		t.Fatal("normalize")
 	}
 }

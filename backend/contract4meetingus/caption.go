@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
-
-	"github.com/sneat-co/meetingus/backend/line4meetingus"
 )
 
 // MaxCaptionLine bounds a caption line (and the display label the room puts
@@ -136,15 +134,15 @@ func (c Caption) Effective() (line string, mayEnter bool) {
 	return c.ModeratorLine, true
 }
 
-// ValidCaptionLine is line4meetingus.Valid with MaxCaptionLine: NFC, no
+// ValidCaptionLine is ValidLine with MaxCaptionLine: NFC, no
 // control, format or separator characters (a zero-width joiner only inside
 // an emoji), no leading or trailing space, at least one letter or digit, at
 // most MaxCaptionLine grapheme clusters.
-func ValidCaptionLine(s string) bool { return line4meetingus.Valid(s, MaxCaptionLine) }
+func ValidCaptionLine(s string) bool { return ValidLine(s, MaxCaptionLine) }
 
 // SanitizeCaptionLine makes a valid caption line from free text (a
-// product's default label), or "" (line4meetingus.Sanitize).
-func SanitizeCaptionLine(s string) string { return line4meetingus.Sanitize(s, MaxCaptionLine) }
+// product's default label), or "" (SanitizeLine).
+func SanitizeCaptionLine(s string) string { return SanitizeLine(s, MaxCaptionLine) }
 
 // CaptionActor is who changes a caption. Whether the caller may act as
 // CaptionModerator (a host or moderator of the meeting) or as CaptionSelf
@@ -229,7 +227,7 @@ func (ch CaptionChange) Apply(cur *Caption) (next Caption, changed bool, err err
 	if cur != nil {
 		c = *cur
 	}
-	line := line4meetingus.Normalize(ch.Line)
+	line := NormalizeLine(ch.Line)
 	pending := c.State == CaptionAwaitingUser || c.State == CaptionAwaitingModerator || c.State == CaptionRejectedByUser
 	switch {
 	case ch.Action == CaptionSetLine && !ValidCaptionLine(line), ch.Action != CaptionSetLine && ch.Line != "":

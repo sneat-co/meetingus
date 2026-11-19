@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/sneat-co/meetingus/backend/line4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 // Live streaming bounds.
@@ -29,10 +29,10 @@ const (
 	// included (the 2026-11-19 probe frames clip or wrap a ~42-character line
 	// at 1.6 gu on a 1080-pixel-wide picture).
 	StreamMarkPrefix = "AskStage.tv @"
-	// MaxStreamMarkLen bounds StreamLayout.Mark (a line4meetingus.Valid
+	// MaxStreamMarkLen bounds StreamLayout.Mark (a contract4meetingus.ValidLine
 	// line), in grapheme clusters: the prefix
 	// plus a YouTube handle (at most 30 characters) with room to spare.
-	MaxStreamMarkLen = 48
+	MaxStreamMarkLen = c.MaxStreamMarkLen
 	// MaxStreamBackgroundURLLen bounds StreamBackground.URL, in bytes.
 	MaxStreamBackgroundURLLen = 1024
 	// MinStreamVideoBitrate and MaxStreamVideoBitrate bound a non-zero
@@ -258,8 +258,8 @@ func (s StreamLabels) Valid() bool { return s == StreamLabelsNone || s == Stream
 
 // Banner bounds, in characters.
 const (
-	MaxStreamBannerTitleLen    = 48
-	MaxStreamBannerSubtitleLen = 64
+	MaxStreamBannerTitleLen    = c.MaxStreamBannerTitleLen
+	MaxStreamBannerSubtitleLen = c.MaxStreamBannerSubtitleLen
 )
 
 // StreamBanner is a lower-third banner: a title (for example a guest's
@@ -270,12 +270,12 @@ type StreamBanner struct {
 	Subtitle string
 }
 
-// Validate checks a line4meetingus.Valid title of at most
+// Validate checks a contract4meetingus.ValidLine title of at most
 // MaxStreamBannerTitleLen grapheme clusters and an empty or valid subtitle of
 // at most MaxStreamBannerSubtitleLen.
 func (b StreamBanner) Validate() error {
-	if !line4meetingus.Valid(b.Title, MaxStreamBannerTitleLen) ||
-		(b.Subtitle != "" && !line4meetingus.Valid(b.Subtitle, MaxStreamBannerSubtitleLen)) {
+	if !c.ValidLine(b.Title, MaxStreamBannerTitleLen) ||
+		(b.Subtitle != "" && !c.ValidLine(b.Subtitle, MaxStreamBannerSubtitleLen)) {
 		return NewError(KindInvalidRequest, "validate_stream_banner", 0)
 	}
 	return nil
@@ -297,7 +297,7 @@ func (l StreamLayout) Validate() error {
 		}
 		seen[id] = true
 	}
-	if !singleLine(l.Overlay, MaxStreamOverlayLen) || (l.Mark != "" && !line4meetingus.Valid(l.Mark, MaxStreamMarkLen)) || !l.Orientation.Valid() ||
+	if !singleLine(l.Overlay, MaxStreamOverlayLen) || (l.Mark != "" && !c.ValidLine(l.Mark, MaxStreamMarkLen)) || !l.Orientation.Valid() ||
 		!l.Labels.Valid() {
 		return bad
 	}
