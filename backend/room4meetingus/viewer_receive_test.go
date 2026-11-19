@@ -3,6 +3,7 @@ package room4meetingus
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -1222,5 +1223,76 @@ func TestViewerReceiveRunDueBeyondConcurrency(t *testing.T) {
 	w.RunDue(e.ctx)
 	if len(w.rooms) != 1 || w.roomOf(stageSubject).due.Equal(e.clk.Now()) {
 		t.Fatal("not every due room was synced", len(w.rooms))
+	}
+}
+
+// Review round 4 (meetingus#43): RunDue waits for a failing room's sync that
+// another goroutine (Start) holds, instead of returning and leaving the
+// eject to a goroutine that may get no CPU after the Tick.
+func TestViewerReceiveRunDueWaitsForSyncInFlight(t *testing.T) {
+	e := newViewerEnv(t)
+	w := newWorker(t, e, ViewerReceiveLimits{})
+	at := e.clk.Now()
+	w.rooms[stageSubject] = &receiveRoom{due: at.Add(time.Hour), failingSince: at, running: true}
+	if next := w.nextNarrowing(); !next.Equal(at.Add(w.l.MinBackoff / 4)) {
+		t.Fatal(next)
+	}
+	w.rooms[stageSubject].running = false
+	if next := w.nextNarrowing(); !next.Equal(at.Add(time.Hour)) {
+		t.Fatal(next)
+	}
+	// a sync in flight that has not failed yet is waited for too
+	w.rooms[stageSubject] = &receiveRoom{due: at, running: true}
+	if next := w.nextNarrowing(); !next.Equal(at.Add(w.l.MinBackoff / 4)) {
+		t.Fatal(next)
+	}
+	w.rooms[stageSubject].running = false
+	if next := w.nextNarrowing(); !next.IsZero() {
+		t.Fatal(next)
+	}
+}
+
+// Start beside RunDue, a narrowing that always fails: the viewers are
+// ejected before RunDue returns, whichever goroutine runs the failing sync.
+func TestViewerReceiveRunDueBesideStartFailsClosed(t *testing.T) {
+	for i := range 5 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			e := newViewerEnv(t)
+			e.admitAs(hostID, c.KindHost, 1)
+			e.admitAs(viewerID, c.KindViewer, 2)
+			e.yes(hostID)
+			st := e.setStage(stageChange(0, hostID))
+			w := newWorker(t, e, ViewerReceiveLimits{EjectAfter: 40 * time.Millisecond, SyncTimeout: 20 * time.Millisecond,
+				MinBackoff: 2 * time.Millisecond, MaxBackoff: 4 * time.Millisecond, Reconcile: time.Hour, Settle: time.Millisecond, SettleEvery: time.Hour})
+			w.sleep = func(ctx context.Context, d time.Duration) { e.clk.Add(d); sleepFor(ctx, d) }
+			w.Hint(e.ctx, stageSubject)
+			w.RunDue(e.ctx) // confirms the host
+			ctx, cancel := context.WithCancel(e.ctx)
+			done := make(chan error, 1)
+			go func() { done <- w.Start(ctx) }()
+			e.setStage(stageChange(st.Rev))
+			e.tr.receiveErr.Store(p.NewError(p.KindUnknownOutcome, "update_receive", 0))
+			w.Hint(e.ctx, stageSubject)
+			w.RunDue(e.ctx)
+			ejected := e.tr.ejects.Load()
+			cancel()
+			<-done
+			if ejected == 0 {
+				t.Fatal("RunDue returned before the failing narrowing was ejected", w.roomOf(stageSubject).failingSince, e.clk.Now(), logs.all())
+			}
+		})
+	}
+}
+
+// Rooms beyond MaxRooms in the room index are skipped with an error log.
+func TestViewerReceiveTrackRowsCap(t *testing.T) {
+	e := newViewerEnv(t)
+	w := newWorker(t, e, ViewerReceiveLimits{MaxRooms: 1})
+	row := func(id string) sweepRow {
+		return sweepRow{SweepRecord: SweepRecord{Product: string(product), SpaceID: string(space), MeetingID: id}}
+	}
+	w.trackRows(e.ctx, []sweepRow{row("m1"), row("m1"), row("m2")})
+	if len(w.rooms) != 1 || !strings.Contains(logs.all(), "beyond MaxRooms") {
+		t.Fatal(len(w.rooms), logs.all())
 	}
 }

@@ -47,7 +47,8 @@ type ViewerReceiveLimits struct {
 	// never has two syncs in flight.
 	Concurrency int
 	// MaxRooms bounds the rooms tracked; a hint for one more is dropped
-	// with an error log (default 1000).
+	// with an error log (default 1000). It also caps RunDue's room-index
+	// queries.
 	MaxRooms int
 	// SyncOnHint runs a hinted room's sync inside the hinting call (bounded
 	// by SyncTimeout per sync, and re-run at most twice for hints that
@@ -255,9 +256,14 @@ func (w *ViewerReceiveWorker) syncInline(ctx context.Context, sub c.Subject) {
 // finds rooms that a request on another instance changed), syncs every due
 // room (up to Concurrency at once), and while a NARROWING keeps failing,
 // retries it with backoff until it succeeds or the viewers are ejected after
-// EjectAfter, all within this call (bounded by EjectAfter + MaxBackoff +
-// SyncTimeout). It waits only for the syncs it started, needs no Start and
-// may run beside it. On hosts without CPU between requests, call it on
+// EjectAfter, all within this call: it also waits for a failing room's
+// sync that Start (or an inline hint) has in flight. A round that starts
+// near the deadline can still add a sync and an eject, so a call takes at
+// most about EjectAfter + MaxBackoff + 3×SyncTimeout (about 30 s by default)
+// plus the index queries. It waits only for the syncs it started, needs no
+// Start and may run beside it. Every call syncs every open viewer room of
+// the instance (one presence read each); with more rooms than fit before
+// the deadline, map order rotates which are synced. On hosts without CPU between requests, call it on
 // every Tick: a narrowing never waits for a timer that cannot fire.
 func (w *ViewerReceiveWorker) RunDue(ctx context.Context) {
 	w.trackOpenRooms(ctx)
@@ -297,32 +303,64 @@ func (w *ViewerReceiveWorker) trackOpenRooms(ctx context.Context) {
 		if !w.s.cf.products[coretypes.ExtID(pr)].Kinds.Admits(c.KindViewer) {
 			continue
 		}
-		rows, err := querySweeps(ctx, db, dueRange(pr, time.Time{}), w.l.MaxRooms)
-		if err != nil {
-			logus.Warningf(ctx, "meetingus viewer receive: open rooms not listed: product=%s kind=%s", pr, p.KindOf(err))
-			continue
-		}
-		now := w.s.now()
-		w.mu.Lock()
-		for _, row := range rows {
-			sub := c.Subject{Product: coretypes.ExtID(row.Product), SpaceID: coretypes.SpaceID(row.SpaceID), MeetingID: row.MeetingID}
-			if _, ok := w.rooms[sub]; !ok && len(w.rooms) < w.l.MaxRooms {
-				w.rooms[sub] = &receiveRoom{due: now}
+		// An open epoch's row is in the live index, or parked after repeated
+		// failed sweeps (lifecycle deferSweep); both are open rooms.
+		for _, collection := range []string{sweepsCollection, parkedSweepsCollection} {
+			rows, err := queryRows(ctx, db, collection, dueRange(pr, time.Time{}), w.l.MaxRooms)
+			if err != nil {
+				logus.Warningf(ctx, "meetingus viewer receive: open rooms not listed: product=%s index=%s kind=%s", pr, collection, p.KindOf(err))
+				continue
 			}
+			w.trackRows(ctx, rows)
 		}
-		w.mu.Unlock()
 	}
 }
 
-// nextNarrowing is the earliest due instant of a room, not in flight, whose
-// narrowing is failing (zero: none).
+// trackRows tracks the rooms of index rows, due now; past MaxRooms they are
+// skipped with an error log (fail closed needs every room tracked).
+func (w *ViewerReceiveWorker) trackRows(ctx context.Context, rows []sweepRow) {
+	now := w.s.now()
+	skipped := 0
+	w.mu.Lock()
+	for _, row := range rows {
+		sub := c.Subject{Product: coretypes.ExtID(row.Product), SpaceID: coretypes.SpaceID(row.SpaceID), MeetingID: row.MeetingID}
+		if _, ok := w.rooms[sub]; ok {
+			continue
+		}
+		if len(w.rooms) >= w.l.MaxRooms {
+			skipped++
+			continue
+		}
+		w.rooms[sub] = &receiveRoom{due: now}
+	}
+	w.mu.Unlock()
+	if skipped > 0 || len(rows) >= w.l.MaxRooms {
+		logus.Errorf(ctx, "meetingus viewer receive: open rooms beyond MaxRooms (%d) not tracked: skipped=%d listed=%d", w.l.MaxRooms, skipped, len(rows))
+	}
+}
+
+// nextNarrowing is when RunDue next looks at its rooms (zero: nothing to
+// wait for): a short poll while any sync is in flight elsewhere (Start's, or
+// an inline one), so RunDue judges its outcome instead of leaving a failing
+// narrowing's eject to a goroutine that may get no CPU after this request;
+// otherwise the due instant of a room whose narrowing is failing.
 func (w *ViewerReceiveWorker) nextNarrowing() time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	poll := w.s.now().Add(max(w.l.MinBackoff/4, time.Millisecond))
 	var next time.Time
 	for _, r := range w.rooms {
-		if !r.running && !r.failingSince.IsZero() && (next.IsZero() || r.due.Before(next)) {
-			next = r.due
+		var at time.Time
+		switch {
+		case r.running:
+			at = poll
+		case !r.failingSince.IsZero():
+			at = r.due
+		default:
+			continue
+		}
+		if next.IsZero() || at.Before(next) {
+			next = at
 		}
 	}
 	return next
