@@ -49,7 +49,16 @@ type Caption struct {
 	Rev           int          `json:"rev" firestore:"rev"`
 	UpdatedAt     time.Time    `json:"updatedAt" firestore:"updatedAt"`
 	UpdatedBy     string       `json:"updatedBy" firestore:"updatedBy"`
+	// RejoinRequestedAt is set by a moderator's CaptionRequestRejoin ("Apply
+	// now"): a signal to the person's own client to reconnect (about 15 s)
+	// so its next token carries the effective line. Nobody is disconnected
+	// by the server, and entry ignores it. Nil when never requested.
+	RejoinRequestedAt *time.Time `json:"rejoinRequestedAt,omitempty" firestore:"rejoinRequestedAt,omitempty"`
 }
+
+// CaptionClockSkew is how far in the future a stored RejoinRequestedAt may
+// be (ValidateAt).
+const CaptionClockSkew = 2 * time.Minute
 
 // ErrCaptionInvalid: a stored or proposed caption breaks its limits.
 var ErrCaptionInvalid = errors.New("meetingus: invalid caption")
@@ -76,6 +85,19 @@ func (c Caption) Validate() error {
 		return ErrCaptionInvalid
 	}
 	if c.Rev < 1 || c.UpdatedBy == "" || c.UpdatedAt.IsZero() {
+		return ErrCaptionInvalid
+	}
+	return nil
+}
+
+// ValidateAt is Validate plus RejoinRequestedAt: nil, zero, or not after
+// now + CaptionClockSkew. Entry uses Validate only: the rejoin request is a
+// client signal and never affects admission or the token.
+func (c Caption) ValidateAt(now time.Time) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if r := c.RejoinRequestedAt; r != nil && !r.IsZero() && r.After(now.Add(CaptionClockSkew)) {
 		return ErrCaptionInvalid
 	}
 	return nil
@@ -131,6 +153,13 @@ const (
 	// CaptionReject: the person rejects ModeratorLine (moderators propose
 	// another line instead).
 	CaptionReject CaptionAction = "reject"
+	// CaptionRequestRejoin (moderator only, "Apply now"): stamps
+	// RejoinRequestedAt so the person's client reconnects itself and picks
+	// up the effective line. It never changes the lines or the state, and
+	// needs an existing caption. Sent again with the rev it produced (Rev =
+	// current rev - 1, the last change being this moderator's request) it is
+	// a no-op.
+	CaptionRequestRejoin CaptionAction = "request-rejoin"
 )
 
 // ErrCaptionStale: Rev is not the caption's current rev (someone changed it
@@ -229,6 +258,13 @@ func (ch CaptionChange) Apply(cur *Caption) (next Caption, changed bool, err err
 		c.State, c.Agreed, c.ModeratorLine = CaptionAgreed, c.UserLine, c.UserLine
 	case ch.Actor == CaptionModerator && ch.Action == CaptionReject:
 		return c, false, ErrCaptionTransition
+	case ch.Action == CaptionRequestRejoin:
+		if ch.Actor != CaptionModerator || cur == nil {
+			return c, false, ErrCaptionTransition
+		}
+		r := c.RejoinRequestedAt
+		replay := r != nil && r.Equal(c.UpdatedAt) && c.UpdatedBy == ch.By && ch.Rev == c.Rev-1
+		return c, !replay, nil // the room stamps RejoinRequestedAt
 	default:
 		return c, false, ErrCaptionInvalid
 	}

@@ -211,3 +211,26 @@ func TestCaptionReadFailure(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 }
+
+// "Apply now": a moderator's rejoin request stamps the caption (rev bump,
+// lines and state unchanged), a replay is a no-op, and entry ignores it.
+func TestCaptionRequestRejoin(t *testing.T) {
+	e := newEnv(t)
+	reqs := tokenRequests(e)
+	e.caption(captionOf("u1", "mod1", c.CaptionModerator, c.CaptionSetLine, "Alex S.", 0))
+	at := e.caption(captionOf("u1", "mod1", c.CaptionModerator, c.CaptionRequestRejoin, "", 1))
+	cp := at.Caption
+	if cp.Rev != 2 || cp.RejoinRequestedAt == nil || !cp.RejoinRequestedAt.Equal(cp.UpdatedAt) || cp.State != c.CaptionAwaitingUser || cp.ModeratorLine != "Alex S." {
+		t.Fatalf("%+v", cp)
+	}
+	if at := e.caption(captionOf("u1", "mod1", c.CaptionModerator, c.CaptionRequestRejoin, "", 1)); at.Caption.Rev != 2 {
+		t.Fatalf("replay changed it: %+v", at.Caption)
+	}
+	if _, err := e.svc.SetCaption(e.ctx, captionOf("u1", "u1", c.CaptionSelf, c.CaptionRequestRejoin, "", 2)); !errors.Is(err, c.ErrCaptionTransition) {
+		t.Fatal(err)
+	}
+	e.mustAdmit("u1", 1)
+	if r := reqs(); len(r) != 1 || r[0].DisplayName != "Alex S." {
+		t.Fatalf("%+v", r)
+	}
+}

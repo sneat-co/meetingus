@@ -191,3 +191,47 @@ func TestCaptionRejectedIsRoomPolicy(t *testing.T) {
 		t.Fatal(ReasonCaptionRejected.Class())
 	}
 }
+
+func TestCaptionRequestRejoin(t *testing.T) {
+	at := time.Unix(1800000000, 0)
+	cur := &Caption{State: CaptionAgreed, UserLine: uLine, Agreed: uLine, Rev: 3, UpdatedAt: at, UpdatedBy: "mod1"}
+	rj := CaptionChange{Actor: CaptionModerator, Action: CaptionRequestRejoin, By: "mod1", Rev: 3}
+	next, changed, err := rj.Apply(cur)
+	if err != nil || !changed || next != *cur {
+		t.Fatal(next, changed, err)
+	}
+	// replay of the request that produced rev 3
+	cur.RejoinRequestedAt = &at
+	rj.Rev = 2
+	if _, changed, err := rj.Apply(cur); err != nil || changed {
+		t.Fatal(changed, err)
+	}
+	for _, ch := range []CaptionChange{
+		{Actor: CaptionSelf, Action: CaptionRequestRejoin},
+		{Actor: CaptionModerator, Action: CaptionRequestRejoin, Line: "x"},
+	} {
+		if _, _, err := ch.Apply(cur); err == nil {
+			t.Fatalf("%+v accepted", ch)
+		}
+	}
+	if _, _, err := rj.Apply(nil); !errors.Is(err, ErrCaptionTransition) {
+		t.Fatal(err)
+	}
+	// ValidateAt: nil, zero and near-now pass; far future fails
+	ok := *cur
+	for _, r := range []*time.Time{nil, {}, &at} {
+		ok.RejoinRequestedAt = r
+		if err := ok.ValidateAt(at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	future := at.Add(CaptionClockSkew + time.Second)
+	ok.RejoinRequestedAt = &future
+	if !errors.Is(ok.ValidateAt(at), ErrCaptionInvalid) || ok.Validate() != nil {
+		t.Fatal("future")
+	}
+	ok.State = "bad"
+	if !errors.Is(ok.ValidateAt(at), ErrCaptionInvalid) {
+		t.Fatal("invalid")
+	}
+}

@@ -46,7 +46,11 @@ func (s *Service) PrepareCaptionInTx(ctx context.Context, tx dal.ReadwriteTransa
 	if ch.Rev != rev {
 		return c.AttendeeWrite{}, c.ErrCaptionStale
 	}
-	next.Rev, next.UpdatedAt, next.UpdatedBy = rev+1, s.now(), ch.By
+	now := s.now()
+	next.Rev, next.UpdatedAt, next.UpdatedBy = rev+1, now, ch.By
+	if ch.Action == c.CaptionRequestRejoin {
+		next.RejoinRequestedAt = &now
+	}
 	after.Caption = &next
 	fields := []update.Update{update.ByFieldName("caption", after.Caption)}
 	return c.NewAttendeeWrite(stored.data, &after, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
