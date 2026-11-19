@@ -166,6 +166,41 @@ Admission states: `pending`, `minting`, `held` (reserved), `minted`, `joined`
    on air each require their own authorization. Meetingus records the
    admitted kind in `AdmissionRecord.kind` and the epoch gate’s participant
    `kind`. Other products choose the kinds their rooms admit.
+   **Viewers** (`c.KindViewer`, askstage video-without-stream): a show
+   binding (`Room: RoomShow`, config refuses it elsewhere) admits view-only
+   viewers by listing the kind (`Kinds: append(c.ShowKinds(), c.KindViewer)`).
+   A viewer's token is view-only (`TokenRequest.ViewOnly`: Daily
+   `permissions.canSend` false, `start_audio_off` and `start_video_off`
+   true); a viewer never passes `BroadcastGateInTx` and is never put on air
+   (`OnAirLayout` lists them in `Removed`). Both judge a person by their
+   latest minted admission's kind (`ParticipantEntry.CurrentKind`, written
+   in tx3 when the credential is revealed, only when it differs from the
+   first admission's `kind`; a failed mint or a tx3 refusal changes nothing).
+   **Kind switch:** a binding that admits viewers allows one device per
+   person (a decision with `maxDevices` other than 1 is
+   `authority_unavailable`), so a person only ever has slot 1. An admission
+   whose polarity (view-only or sending) differs from the person's latest
+   revealed admission, or from any active credential of theirs (an
+   unrevealed one included; `CredentialEntry.viewOnly`), takes slot 1 at
+   once, without waiting for presence. Only its reveal (tx3) supersedes the
+   other polarity's credentials on the gate; nothing is written to the
+   connections document (no readback proved those devices gone), and tx3
+   never reveals a credential superseded since tx2 (`checking_devices`).
+   The new token's provider user id is slot 1's, so the provider
+   (`enforce_unique_user_ids`) drops the old connection when the new one
+   joins; a join both credentials cover is attributed to the active one
+   (in any room: after a readback's slot reuse too). A switch's reveal
+   supersedes every other credential of the person (`replaces`), so a
+   refused switch never blocks the next one. Accepted (spec, no ejection):
+   a person may still join with an older, still valid sending token after
+   switching to viewer; the ledger attributes that join to the viewer
+   credential, while the gate keeps them off air and out of broadcast.
+   A first admission is `pending` on the participant entry until its
+   credential is revealed: a pending person is never on air, never past the
+   broadcast gate and not counted by `AdmittedPeople`. A show room holds 30
+   connections (`p.MaxShowConnections`: 10 staff and stage plus 20 viewers). `Service.AdmittedPeople(ctx, subject)`
+   counts the distinct people admitted across the room's epochs (AskStage's
+   demo participants count).
    **A speaker is checked by the room itself** (show kinds): their own
    accepted, unexpired stage turn (`turn_required` otherwise) and a broadcast
    "yes" on their attendee record (`consent_required` otherwise), at every
@@ -181,9 +216,13 @@ Admission states: `pending`, `minting`, `held` (reserved), `minted`, `joined`
    schedule leaves the refusal without an instant).
 8. **Schedule validity.** Other meeting id, empty revision, no opening,
    opening after start, end not after start, opening-to-end span over 23 h,
-   extension outside 0..60 min, unknown session kind, or a roster over 256
-   ids or with a malformed id:
-   `schedule_unavailable`. A cancelled occurrence is `cancelled`.
+   extension outside 0..60 min, unknown session kind, a roster over 256
+   ids or with a malformed id, or a per-room cap (`MaxConnections`) below
+   zero or above the binding's room kind cap:
+   `schedule_unavailable`. A nonzero `c.Schedule.MaxConnections` lowers the
+   provider room's `max_participants` (AskStage: a demo room of 6); the
+   epoch pins it (`GateRecord.MaxConnections`) and room creation and timing
+   readback compare against the pinned value. A cancelled occurrence is `cancelled`.
 9. **Window.** `now >= OpensAt` enters (T-5 exactly allocates); earlier is
    `opens_later` with zero provider calls and zero documents under the space
    (only the neutral intent; tested by scanning every committed write).
