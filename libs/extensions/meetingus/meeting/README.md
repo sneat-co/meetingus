@@ -82,7 +82,7 @@ corners.
 "styles": ["node_modules/@sneat/ext-meeting/styles/meeting-room-theme.css"]
 ```
 
-(inside this monorepo: `libs/meeting/styles/meeting-room-theme.css`). Tokens:
+(inside this monorepo: `libs/extensions/meetingus/meeting/styles/meeting-room-theme.css`). Tokens:
 `--sneat-meeting-room-color`, `-muted`, `-surface`, `-line`, `-accent`,
 `-accent-contrast`, `-danger`, `-danger-contrast` (text on the solid danger
 of Exit and the recording pill; must reach 4.5:1 on `-danger`), `-danger-text`,
@@ -513,14 +513,14 @@ whatever shows, so it returns to the column when the window grows.
 
 The layout guarantee is a Playwright test, `e2e/consent-layout.e2e.ts`,
 over a harness that serves this library's sources through Vite (no
-backend). CI runs it in the `e2e-smoke` job (`build-nx.yml`): every
+backend). CI runs it in the `meeting-e2e` job (`frontend-ci.yml`): every
 consent state in English at 1280×720, 1024×576 and 800×450, German and
 Russian at 1024×576 and 800×450, English dark at two sizes, each page
 resized through its sizes and back. `MEETING_LAYOUT_FULL=1` runs every
 state at 1280×720, 1280×800, 1366×768, 1440×900, 1920×1080, 1280×600,
 1152×648, 1024×576, 960×540, 800×450, 640×360, 390×600 and 390×844 in
 English, German and Russian, light, dark and under a toolbar. From the
-repo root: `pnpm exec playwright test --config=libs/meeting/e2e/playwright.config.ts`.
+repo root: `pnpm exec playwright test --config=libs/extensions/meetingus/meeting/e2e/playwright.config.ts`.
 Beside the video it checks that each choice, the reassurance and the link
 are inside the viewport and unclipped, exactly one hint while the text
 scrolls (none otherwise) with three lines above it, side-by-side answers of
@@ -809,4 +809,4 @@ This library was generated with [Nx](https://nx.dev).
 
 ## Running unit tests
 
-Run `nx test meeting` to execute the unit tests.
+Run `pnpm exec nx test ext-meeting` (from the repository root) to execute the unit tests.

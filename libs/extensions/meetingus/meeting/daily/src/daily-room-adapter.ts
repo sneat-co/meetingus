@@ -276,7 +276,11 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       return;
     }
     s.mode = 'call';
-    s.wanted = { video: request.startCameraOn, audio: request.startMicOn };
+    const viewOnly = request.viewOnly === true;
+    // A viewer never sends: whatever the request says, both stay off.
+    const wantCamera = !viewOnly && request.startCameraOn;
+    const wantMic = !viewOnly && request.startMicOn;
+    s.wanted = { video: wantCamera, audio: wantMic };
     s.credential = request.credential;
     s.issuedAt = request.credentialIssuedAt;
     this.session = s;
@@ -285,11 +289,13 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     const options: DailyCallOptions = {
       url,
       token: request.credential,
-      startVideoOff: !request.startCameraOn,
-      startAudioOff: !request.startMicOn,
+      startVideoOff: !wantCamera,
+      startAudioOff: !wantMic,
     };
-    if (!kept && this.chosen.camera) options.videoSource = this.chosen.camera;
-    if (this.chosen.microphone) options.audioSource = this.chosen.microphone;
+    if (!viewOnly) {
+      if (!kept && this.chosen.camera) options.videoSource = this.chosen.camera;
+      if (this.chosen.microphone) options.audioSource = this.chosen.microphone;
+    }
     try {
       await Promise.race([s.call.join(options), s.gone]);
     } catch (e) {
@@ -306,17 +312,14 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     }
     if (kept) {
       // The preview started the camera only; now the call's own choice.
-      this.safely('setLocalAudio', s, () =>
-        s.call.setLocalAudio(request.startMicOn),
-      );
-      this.safely('setLocalVideo', s, () =>
-        s.call.setLocalVideo(request.startCameraOn),
-      );
+      this.safely('setLocalAudio', s, () => s.call.setLocalAudio(wantMic));
+      this.safely('setLocalVideo', s, () => s.call.setLocalVideo(wantCamera));
     }
     this.markJoined(s);
     s.stage.resume();
     if (this.chosen.speaker) this.applySpeaker(s, this.chosen.speaker);
-    void this.refreshDevices(s);
+    // A viewer has no device choice to offer: no device listing.
+    if (!viewOnly) void this.refreshDevices(s);
   }
 
   async leave(): Promise<void> {
