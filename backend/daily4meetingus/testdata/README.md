@@ -237,13 +237,16 @@ until the exit trap stops it.
     keep the destinations? (Changing destinations needs stop + start; Daily's
     add/remove-endpoints work only on named room `streaming_endpoints`, which
     would store the key at the provider, so they are not used.)
-40. Stop with no stream running: PARTLY ANSWERED by the AskStage rehearsal of
-    2026-11-19: every stop with no stream running answered 400 (the worker
-    retried ~15 times). `StopStream` now treats a 400 `invalid-request-error`
-    whose `info` says nothing is streaming (`notStreaming` in `stream.go`) as
-    success; any other 400 stays `KindInvalidRequest`. STILL OPEN: the exact
-    `info` wording was not captured (the client discarded error bodies), so
-    the match is by meaning; record the real text here at the next run.
+40. Stop with no stream running: ANSWERED by the AskStage rehearsals of
+    2026-11-19. With a call in progress and no stream, stop answers 400
+    `{"error":"invalid-request-error","info":"room <name> does not have an
+    active live stream with instance id <id>"}`, or "... does not have an
+    active live stream" when no `instanceId` is sent (direct probe). An
+    earlier driver missed this wording, so after a refused start every
+    cleanup stop failed and go-live answered 503 in a loop. `StopStream`
+    treats a 400 `invalid-request-error` whose `info` says nothing is
+    streaming (`notStreaming` in `stream.go`, which now names this exact
+    wording) as success; any other 400 stays `KindInvalidRequest`.
     Callers SHOULD retry `StopStream` on `KindUnknownOutcome` so a lost answer
     does not leave a stream running and billing.
 41. Instance id: every call names one fixed instance per room,
