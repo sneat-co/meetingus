@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sneat-co/meetingus/backend/line4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 const (
@@ -272,14 +272,14 @@ type TokenRequest struct {
 	ReceiveFrom ReceiveFrom
 	// DisplayName is the on-screen name the token gives a participant who
 	// can go on air (the caption's effective line or the product's default
-	// label); empty sends none. A line4meetingus.Valid line of at most
+	// label); empty sends none. A contract4meetingus.ValidLine line of at most
 	// MaxDisplayNameLen grapheme clusters; refused on a ViewOnly request.
 	DisplayName string
 }
 
 // MaxDisplayNameLen bounds TokenRequest.DisplayName, in grapheme clusters
 // (the room's caption limit).
-const MaxDisplayNameLen = 48
+const MaxDisplayNameLen = c.MaxDisplayNameLen
 
 // WithDefaults fills a zero NotBefore with now (whole seconds) and a zero
 // Expires with NotBefore + DefaultTokenLifetime.
@@ -303,7 +303,7 @@ func (r TokenRequest) Validate() error {
 		r.NotBefore.Unix() <= 0 || r.NotBefore.Nanosecond() != 0 || r.Expires.Nanosecond() != 0 ||
 		!r.Expires.After(r.NotBefore) || r.Expires.Sub(r.NotBefore) > MaxTokenLifetime ||
 		r.ViewOnly && r.ReceiveFrom.Validate() != nil || !r.ViewOnly && r.ReceiveFrom != nil ||
-		(r.DisplayName != "" && (r.ViewOnly || !line4meetingus.Valid(r.DisplayName, MaxDisplayNameLen))) {
+		(r.DisplayName != "" && (r.ViewOnly || !c.ValidLine(r.DisplayName, MaxDisplayNameLen))) {
 		return NewError(KindInvalidRequest, "validate_token", 0)
 	}
 	return nil

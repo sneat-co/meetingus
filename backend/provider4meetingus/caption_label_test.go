@@ -50,7 +50,7 @@ func TestStreamBanner(t *testing.T) {
 	}
 }
 
-// One line rule (line4meetingus) for display names, marks and banners.
+// One line rule (contract4meetingus.ValidLine) for display names, marks and banners.
 func TestSharedLineRule(t *testing.T) {
 	nbf := time.Unix(1800000000, 0)
 	r := TokenRequest{Room: "opaque-room-00000001", Alias: testAlias(t), Slot: 1, NotBefore: nbf, Expires: nbf.Add(2 * time.Minute), DisplayName: "Alex"}
