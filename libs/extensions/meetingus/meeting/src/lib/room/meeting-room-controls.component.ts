@@ -97,6 +97,8 @@ export class MeetingRoomControlsComponent {
    * to pick a working camera.
    */
   readonly cutOff = input(false);
+  /** A viewer: only Exit (no mic, camera or device choice). */
+  readonly viewOnly = input(false);
   readonly exiting = input(false);
   readonly micToggle = output<void>();
   readonly cameraToggle = output<void>();
@@ -154,7 +156,7 @@ export class MeetingRoomControlsComponent {
             : `${short}, ${full}`,
     });
     const list = [];
-    if (!this.ownControls() && !this.cutOff()) {
+    if (!this.ownControls() && !this.cutOff() && !this.viewOnly()) {
       list.push(
         mic
           ? button(
@@ -194,7 +196,7 @@ export class MeetingRoomControlsComponent {
             ),
       );
     }
-    if (this.hasDeviceChoice() || this.cutOff()) {
+    if ((this.hasDeviceChoice() || this.cutOff()) && !this.viewOnly()) {
       list.push(
         button(
           'settings',
