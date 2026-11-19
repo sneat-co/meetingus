@@ -1,10 +1,12 @@
 package room4meetingus
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -140,6 +142,7 @@ type ViewerReceiveWorker struct {
 	started atomic.Bool
 	jitter  func(time.Duration) time.Duration
 	sleep   func(context.Context, time.Duration)
+	syncSeq uint64 // successful syncs so far (under mu): RunDue tells this call's from earlier ones
 }
 
 // receiveRoom is what the worker remembers of one room.
@@ -156,6 +159,7 @@ type receiveRoom struct {
 	// is skipped on; any failure clears it, so the next sync sends.
 	confirmed  *receiveKnown
 	blindSince time.Time // narrowing failing with no viewer known; zero: not
+	syncedSeq  uint64    // the worker's sync sequence of the last sync that succeeded
 }
 
 // NewViewerReceiveWorker builds a worker for s. s must have a transport that
@@ -252,32 +256,35 @@ func (w *ViewerReceiveWorker) syncInline(ctx context.Context, sub c.Subject) {
 	}
 }
 
-// RunDue is a Tick's pass: it tracks every open room of a product that
-// admits viewers from the room index in storage (so a Tick on any instance
-// finds rooms that a request on another instance changed), syncs every due
-// room (up to Concurrency at once), and while a NARROWING keeps failing,
-// retries it with backoff until it succeeds or the viewers are ejected after
-// EjectAfter, all within this call: it answers for every room due at its
-// start, waiting for a sync that Start (or an inline hint) has in flight or
-// for a free slot, until each room is settled or the deadline passes. A round that starts
-// near the deadline can still add a sync and an eject, so a call takes at
-// most about EjectAfter + MaxBackoff + 3×SyncTimeout (about 30 s by default)
-// plus the index queries. It waits only for the syncs it started, needs no
-// Start and may run beside it. Every call syncs every open viewer room of
-// the instance (one presence read each); with more rooms than fit before
-// the deadline, map order rotates which are synced. On hosts without CPU between requests, call it on
-// every Tick: a narrowing never waits for a timer that cannot fire.
+// RunDue is a Tick's pass. It tracks every open room of a product that
+// admits viewers from the room index in storage, so a Tick on any instance
+// finds rooms that a request on another instance changed; a newly tracked
+// room is due at once. Then it answers for every room due at its start:
+// each is synced (up to Concurrency at once, failing rooms first), and
+// while a NARROWING keeps failing it is retried with backoff until it
+// succeeds or the viewers are ejected after EjectAfter, all within this
+// call. It waits for a sync that Start (or an inline hint) has in flight,
+// or for a free slot, until each room is settled or the deadline passes; a
+// healthy room costs one sync. A round that starts near the deadline can
+// still add a sync and an eject, so a call takes at most about EjectAfter +
+// MaxBackoff + 3×SyncTimeout (about 30 s by default) plus the index
+// queries. It waits only for the syncs it started, needs no Start and may
+// run beside it. On hosts without CPU between requests, call it on every
+// Tick: a narrowing never waits for a timer that cannot fire.
 func (w *ViewerReceiveWorker) RunDue(ctx context.Context) {
 	w.trackOpenRooms(ctx)
 	now := w.s.now()
 	deadline := now.Add(w.l.EjectAfter + w.l.MaxBackoff + w.l.SyncTimeout)
+	w.mu.Lock()
+	callStart := w.syncSeq
+	w.mu.Unlock()
 	watch := w.dueRooms(now)
 	for ctx.Err() == nil {
 		var wg sync.WaitGroup
 		w.dispatch(ctx, &wg)
 		wg.Wait()
 		now = w.s.now()
-		next := w.watchNext(watch, now)
+		next := w.watchNext(watch, now, callStart)
 		if next.IsZero() || next.After(deadline) {
 			return
 		}
@@ -303,11 +310,12 @@ func (w *ViewerReceiveWorker) dueRooms(now time.Time) map[c.Subject]bool {
 
 // watchNext is when RunDue next looks at its watched rooms (zero: all
 // settled), dropping each room once it is settled for this call: synced
-// without a failing narrowing, dropped from tracking, or failing with no
-// viewer known to eject. A room whose sync is in flight elsewhere (Start's,
+// successfully in this call (after sync sequence callStart; a later hint syncs inline in its own
+// request), dropped from tracking, or failing with no viewer known to eject
+// for EjectAfter (blind). A room whose sync is in flight elsewhere (Start's,
 // or an inline hint's), or that is due but found no free slot, is polled
 // (never a zero wait); a failing room is looked at when it is due.
-func (w *ViewerReceiveWorker) watchNext(watch map[c.Subject]bool, now time.Time) time.Time {
+func (w *ViewerReceiveWorker) watchNext(watch map[c.Subject]bool, now time.Time, callStart uint64) time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	poll := now.Add(max(w.l.MinBackoff/4, time.Millisecond))
@@ -316,12 +324,12 @@ func (w *ViewerReceiveWorker) watchNext(watch map[c.Subject]bool, now time.Time)
 		r := w.rooms[sub]
 		var at time.Time
 		switch {
-		case r == nil:
+		case r == nil, !r.running && r.failingSince.IsZero() && r.syncedSeq > callStart:
 			delete(watch, sub)
 			continue
 		case r.running, !r.due.After(now):
 			at = poll
-		case !r.failingSince.IsZero() && len(r.viewers) > 0:
+		case !r.failingSince.IsZero() && (len(r.viewers) > 0 || r.blindSince.IsZero()):
 			at = r.due
 		default:
 			delete(watch, sub)
@@ -383,6 +391,15 @@ func (w *ViewerReceiveWorker) trackRows(ctx context.Context, rows []sweepRow) {
 	}
 }
 
+// failingRank orders dispatch: 0 for a room whose narrowing is failing, 1
+// for the rest.
+func failingRank(r *receiveRoom) int {
+	if r.failingSince.IsZero() {
+		return 1
+	}
+	return 0
+}
+
 // sleepFor waits d or until ctx is done.
 func sleepFor(ctx context.Context, d time.Duration) {
 	t := time.NewTimer(d)
@@ -437,10 +454,19 @@ func (w *ViewerReceiveWorker) dispatch(ctx context.Context, wg *sync.WaitGroup) 
 	now := w.s.now()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// rooms whose narrowing is failing first: under slot pressure their
+	// retries (and eject) must not wait behind healthy rooms
+	due := make([]c.Subject, 0, len(w.rooms))
 	for sub, r := range w.rooms {
-		if r.running || r.due.After(now) {
-			continue
+		if !r.running && !r.due.After(now) {
+			due = append(due, sub)
 		}
+	}
+	slices.SortStableFunc(due, func(a, b c.Subject) int {
+		return cmp.Compare(failingRank(w.rooms[a]), failingRank(w.rooms[b]))
+	})
+	for _, sub := range due {
+		r := w.rooms[sub]
 		select {
 		case w.slots <- struct{}{}:
 		default:
@@ -519,7 +545,8 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 		if res.Sent > 0 {
 			r.confirmed = &receiveKnown{room: res.Room, applied: res.From, viewers: res.Viewers, at: now}
 		}
-		r.applied, r.failingSince, r.blindSince, r.backoff = res.From, time.Time{}, time.Time{}, 0
+		w.syncSeq++
+		r.applied, r.failingSince, r.blindSince, r.backoff, r.syncedSeq = res.From, time.Time{}, time.Time{}, 0, w.syncSeq
 		next := now.Add(w.jitter(w.l.Reconcile))
 		if now.Before(r.settleUntil) {
 			next = earlier(next, now.Add(w.jitter(w.l.SettleEvery)))

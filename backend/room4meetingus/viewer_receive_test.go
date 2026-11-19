@@ -1237,20 +1237,47 @@ func TestViewerReceiveRunDueWatchNext(t *testing.T) {
 	poll := at.Add(w.l.MinBackoff / 4)
 	sub2 := c.Subject{Product: product, SpaceID: space, MeetingID: "sess2"}
 	gone := c.Subject{Product: product, SpaceID: space, MeetingID: "gone"}
+	callStart := uint64(7)
 	watch := map[c.Subject]bool{stageSubject: true, sub2: true, gone: true}
 	w.rooms[stageSubject] = &receiveRoom{due: at.Add(time.Hour), failingSince: at, running: true, viewers: []string{"v"}}
 	w.rooms[sub2] = &receiveRoom{due: at} // due, no slot
-	if next := w.watchNext(watch, at); !next.Equal(poll) || watch[gone] {
+	if next := w.watchNext(watch, at, callStart); !next.Equal(poll) || watch[gone] {
 		t.Fatal(next, watch)
 	}
 	w.rooms[stageSubject].running = false
-	w.rooms[sub2].due = at.Add(time.Minute) // synced, healthy
-	if next := w.watchNext(watch, at); !next.Equal(at.Add(time.Hour)) || watch[sub2] {
+	w.rooms[sub2].due, w.rooms[sub2].syncedSeq = at, callStart+1 // synced in this call; a hint left it due
+	if next := w.watchNext(watch, at, callStart); !next.Equal(at.Add(time.Hour)) || watch[sub2] {
 		t.Fatal(next, watch)
 	}
-	w.rooms[stageSubject].viewers = nil // failing, nobody to eject
-	if next := w.watchNext(watch, at); !next.IsZero() || len(watch) != 0 {
+	w.rooms[stageSubject].viewers = nil // failing, no viewer known yet: still watched
+	if next := w.watchNext(watch, at, callStart); !next.Equal(at.Add(time.Hour)) {
 		t.Fatal(next, watch)
+	}
+	w.rooms[stageSubject].blindSince = at // blind for EjectAfter: nobody to eject
+	if next := w.watchNext(watch, at, callStart); !next.IsZero() || len(watch) != 0 {
+		t.Fatal(next, watch)
+	}
+}
+
+// Under slot pressure a failing room is dispatched before healthy ones.
+func TestViewerReceiveDispatchFailingFirst(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(viewerID, c.KindViewer, 1)
+	w := newWorker(t, e, ViewerReceiveLimits{Concurrency: 1})
+	at := e.clk.Now()
+	for i := range 5 {
+		w.rooms[c.Subject{Product: product, SpaceID: space, MeetingID: fmt.Sprint("healthy", i)}] = &receiveRoom{due: at}
+	}
+	w.rooms[stageSubject] = &receiveRoom{due: at, failingSince: at}
+	presences := e.tr.presences.Load()
+	var wg sync.WaitGroup
+	if w.dispatch(e.ctx, &wg) != 1 {
+		t.Fatal("dispatched beyond Concurrency")
+	}
+	wg.Wait()
+	// only the real room reads presence (the healthy ones have no room: idle)
+	if e.tr.presences.Load() != presences+1 {
+		t.Fatal("the failing room was not dispatched first")
 	}
 }
 
