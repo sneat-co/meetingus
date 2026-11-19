@@ -1,6 +1,6 @@
-name: Publish @sneat/ext-meeting
+name: Publish @sneat/extension-meetingus
 
-# The one publisher of the npm package @sneat/ext-meeting
+# The one publisher of the npm package @sneat/extension-meetingus
 # (libs/extensions/meetingus/meeting). It used to be published from
 # sneat-co/sneat-apps (libs/meeting, last there: 0.2.0); that copy is deleted.
 #
@@ -21,7 +21,7 @@ on:
     branches: [main]
     paths:
       - libs/extensions/meetingus/meeting/**
-      - .github/workflows/publish-ext-meeting.yml
+      - .github/workflows/publish-extension-meetingus.yml
   workflow_dispatch:
     inputs:
       dry_run:
@@ -33,7 +33,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ext-meeting
+  group: publish-extension-meetingus
   cancel-in-progress: false
 
 jobs:
@@ -41,7 +41,7 @@ jobs:
     uses: sneat-co/cicd/.github/workflows/npm-publish.yml@main
     with:
       working-directory: '.'
-      build-command: pnpm exec nx build ext-meeting --skip-nx-cache
+      build-command: pnpm exec nx build extension-meetingus --skip-nx-cache
       publish-command: |-
         dist=dist/libs/extensions/meetingus/meeting
         name="$(jq -r .name "$dist/package.json")"
@@ -60,4 +60,11 @@ jobs:
         fi
         echo "Publishing $name@$version"
         npm publish "$dist" --access public
+        # The library was published as @sneat/ext-meeting up to 0.3.0;
+        # deprecate that name once (idempotent), pointing at this one.
+        old="@sneat/ext-meeting"
+        if [ -z "$(NPM_CONFIG_USERCONFIG=/dev/null npm view "$old" deprecated 2>/dev/null || true)" ]; then
+          npm deprecate "$old" "Renamed to $name; install $name instead." \
+            || echo "::warning::Could not deprecate $old; run npm deprecate by hand."
+        fi
     secrets: inherit

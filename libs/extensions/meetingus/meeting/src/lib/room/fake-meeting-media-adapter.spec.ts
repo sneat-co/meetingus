@@ -1,4 +1,4 @@
-import { FakeMeetingMediaAdapter } from '@sneat/ext-meeting/testing';
+import { FakeMeetingMediaAdapter } from '@sneat/extension-meetingus/testing';
 
 describe('FakeMeetingMediaAdapter', () => {
   const container = document.createElement('div');

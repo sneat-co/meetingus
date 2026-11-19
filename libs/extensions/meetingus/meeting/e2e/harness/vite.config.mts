@@ -15,15 +15,15 @@ export default defineConfig({
   resolve: {
     alias: [
       {
-        find: '@sneat/ext-meeting/daily',
+        find: '@sneat/extension-meetingus/daily',
         replacement: resolve(lib, 'daily/src/index.ts'),
       },
       {
-        find: '@sneat/ext-meeting/testing',
+        find: '@sneat/extension-meetingus/testing',
         replacement: resolve(lib, 'testing/src/index.ts'),
       },
       {
-        find: /^@sneat\/ext-meeting$/,
+        find: /^@sneat\/extension-meetingus$/,
         replacement: resolve(lib, 'src/lib/room/index.ts'),
       },
     ],

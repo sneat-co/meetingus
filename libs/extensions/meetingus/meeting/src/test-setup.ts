@@ -1,4 +1,4 @@
-// Zoneless Angular test environment for @sneat/ext-meeting, with the global
+// Zoneless Angular test environment for @sneat/extension-meetingus, with the global
 // providers sneat-apps' @sneat/core/testing gave every spec (that helper is
 // a sneat-apps workspace library, not a published package). Specs that
 // create a fixture await fixture.whenStable(); there is no zone.js.

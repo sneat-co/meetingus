@@ -40,7 +40,7 @@ describe('daily-js stays out of what does not need it', () => {
     expect(g.size).toBeGreaterThan(20);
     expect(
       all.filter(
-        (s) => s.includes('@daily-co') || s.includes('ext-meeting/daily'),
+        (s) => s.includes('@daily-co') || s.includes('extension-meetingus/daily'),
       ),
     ).toEqual([]);
   });
