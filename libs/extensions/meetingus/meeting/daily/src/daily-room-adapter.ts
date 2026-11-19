@@ -104,6 +104,8 @@ interface ISession {
   readonly gone: Promise<void>;
   endGone(): void;
   mode: 'preview' | 'call';
+  /** A viewer: never captures, lists devices or publishes. */
+  viewOnly: boolean;
   wanted: IDailyMediaWanted;
   /** Kept only to cut it out of logs; dropped when the session goes. */
   credential?: string;
@@ -240,7 +242,12 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
   async join(request: IMeetingJoinRequest): Promise<void> {
     if (this.destroyed) throw new Error('adapter destroyed');
     // Synchronously, before any await: the preview kept for this join.
-    const kept = this.takeHeld();
+    let kept = this.takeHeld();
+    // A viewer never inherits a preview's live camera: let it go.
+    if (kept && request.viewOnly === true) {
+      void this.release(kept);
+      kept = undefined;
+    }
     const stray = this.previewSession;
     this.previewSession = undefined;
     if (stray) void this.release(stray);
@@ -280,6 +287,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     // A viewer never sends: whatever the request says, both stay off.
     const wantCamera = !viewOnly && request.startCameraOn;
     const wantMic = !viewOnly && request.startMicOn;
+    s.viewOnly = viewOnly;
     s.wanted = { video: wantCamera, audio: wantMic };
     s.credential = request.credential;
     s.issuedAt = request.credentialIssuedAt;
@@ -292,7 +300,11 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       startVideoOff: !wantCamera,
       startAudioOff: !wantMic,
     };
-    if (!viewOnly) {
+    if (viewOnly) {
+      // No local input at all (not only off): nothing to capture or ask for.
+      options.videoSource = false;
+      options.audioSource = false;
+    } else {
       if (!kept && this.chosen.camera) options.videoSource = this.chosen.camera;
       if (this.chosen.microphone) options.audioSource = this.chosen.microphone;
     }
@@ -318,8 +330,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     this.markJoined(s);
     s.stage.resume();
     if (this.chosen.speaker) this.applySpeaker(s, this.chosen.speaker);
-    // A viewer has no device choice to offer: no device listing.
-    if (!viewOnly) void this.refreshDevices(s);
+    void this.refreshDevices(s);
   }
 
   async leave(): Promise<void> {
@@ -348,6 +359,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
 
   setCameraOn(on: boolean): void {
     const s = this.session;
+    if (s?.viewOnly) return;
     this.camera.set(on);
     if (!s || s.closed) return;
     this.people.update((l) =>
@@ -358,6 +370,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
 
   setMicOn(on: boolean): void {
     const s = this.session;
+    if (s?.viewOnly) return;
     this.mic.set(on);
     if (!s || s.closed) return;
     this.people.update((l) =>
@@ -379,6 +392,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     const s = this.session ?? this.previewSession;
     if (!s || s.closed) return;
     if (kind === 'speaker') return this.applySpeaker(s, id);
+    if (s.viewOnly) return;
     s.call
       .setInputDevicesAsync(
         kind === 'camera' ? { videoDeviceId: id } : { audioDeviceId: id },
@@ -553,6 +567,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       gone,
       endGone,
       mode: 'preview',
+      viewOnly: false,
       wanted: { video: false, audio: false },
       joinedOnce: false,
       closed: false,
@@ -854,6 +869,8 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
   }
 
   private async refreshDevices(s: ISession): Promise<void> {
+    // A viewer has no device choice to offer: never list devices.
+    if (s.viewOnly) return;
     const ask = ++s.deviceAsk;
     try {
       const [{ devices }, selected] = await Promise.all([

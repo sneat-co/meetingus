@@ -2390,6 +2390,15 @@ describe('MeetingRoomComponent', () => {
     });
 
     it('keeps only Exit in the call, however the host defaults are set', async () => {
+      adapter.setDevices({
+        cameras: [
+          { id: 'c1', label: 'One' },
+          { id: 'c2', label: 'Two' },
+        ],
+        microphones: [],
+        speakers: [],
+        selectedCameraId: 'c1',
+      });
       host.viewOnly.set(true);
       host.startCameraOn.set(true);
       await enter();
@@ -2400,6 +2409,33 @@ describe('MeetingRoomComponent', () => {
       expect(q('[data-testid="camera-toggle"]')).toBeNull();
       expect(q('[data-testid="settings"]')).toBeNull();
       expect(q('[data-testid="exit"]')).not.toBeNull();
+      // The same devices, not a viewer: Settings is there.
+      host.viewOnly.set(false);
+      await settle();
+      expect(q('[data-testid="settings"]')).not.toBeNull();
+    });
+
+    it('stops a camera check opened before the role was known', async () => {
+      await click('preview-toggle');
+      await settle();
+      expect(adapter.previewActive).toBe(true);
+      host.viewOnly.set(true);
+      await settle();
+      expect(adapter.previewActive).toBe(false);
+      expect(q('[data-testid="preview"]')).toBeNull();
+      expect(q('[data-testid="preview-toggle"]')).toBeNull();
+    });
+
+    it('stays a viewer when the flag flips while the join is in flight', async () => {
+      host.viewOnly.set(true);
+      await settle();
+      adapter.holdJoin();
+      await click('entry');
+      host.viewOnly.set(false);
+      adapter.completeJoin();
+      await settle();
+      expect(adapter.micOn()).toBe(false);
+      expect(adapter.cameraOn()).toBe(false);
     });
 
     it('is the usual room when off: camera check, controls, no viewOnly flag', async () => {

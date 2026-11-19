@@ -457,29 +457,64 @@ describe('DailyRoomAdapter', () => {
   });
 
   describe('join', () => {
-    it('joins a viewer with camera and microphone off, never starting or listing devices', async () => {
+    it('joins a viewer with no local input at all, never starting or listing devices', async () => {
       const a = make();
       a.selectDevice('camera', 'cam-2');
+      a.selectDevice('microphone', 'mic-1');
       await flush();
       const enumerate = vi.spyOn(FakeDailyCall.prototype, 'enumerateDevices');
+      const inputs = vi.spyOn(FakeDailyCall.prototype, 'getInputDevices');
       const startCamera = vi.spyOn(FakeDailyCall.prototype, 'startCamera');
-      await joined(a, {
-        startCameraOn: true,
-        startMicOn: true,
-        viewOnly: true,
-      });
-      expect(daily.call.joinOptions).toEqual({
-        url: URL_OK,
-        token: TOKEN,
-        startVideoOff: true,
-        startAudioOff: true,
-      });
-      expect(a.cameraOn()).toBe(false);
-      expect(a.micOn()).toBe(false);
-      expect(enumerate).not.toHaveBeenCalled();
-      expect(startCamera).not.toHaveBeenCalled();
-      enumerate.mockRestore();
-      startCamera.mockRestore();
+      try {
+        daily.camera = 'denied';
+        daily.mic = 'denied';
+        await joined(a, {
+          startCameraOn: true,
+          startMicOn: true,
+          viewOnly: true,
+        });
+        expect(daily.call.joinOptions).toEqual({
+          url: URL_OK,
+          token: TOKEN,
+          startVideoOff: true,
+          startAudioOff: true,
+          videoSource: false,
+          audioSource: false,
+        });
+        expect(a.cameraOn()).toBe(false);
+        expect(a.micOn()).toBe(false);
+        expect(daily.capturing()).toBe(false);
+        // Later device events, toggles and picks change nothing either.
+        daily.call.emit('available-devices-updated', {});
+        daily.call.emit('selected-devices-updated', {});
+        a.setCameraOn(true);
+        a.setMicOn(true);
+        a.selectDevice('camera', 'cam-2');
+        await flush();
+        expect(a.cameraOn()).toBe(false);
+        expect(a.micOn()).toBe(false);
+        expect(daily.capturing()).toBe(false);
+        expect(enumerate).not.toHaveBeenCalled();
+        expect(inputs).not.toHaveBeenCalled();
+        expect(startCamera).not.toHaveBeenCalled();
+      } finally {
+        enumerate.mockRestore();
+        inputs.mockRestore();
+        startCamera.mockRestore();
+      }
+    });
+
+    it('lets go of a preview camera instead of handing it to a viewer', async () => {
+      const a = make();
+      const ac = new AbortController();
+      await a.preview(container, ac.signal);
+      const camera = daily.call.local.video as FakeTrack;
+      ac.abort('join');
+      await a.join(request({ viewOnly: true }));
+      await flush();
+      expect(a.connection().status).toBe('joined');
+      expect(camera.readyState).not.toBe('live');
+      expect(daily.capturing()).toBe(false);
     });
 
     it('loads daily-js only on join, then joins the room URL with the token and the start settings', async () => {

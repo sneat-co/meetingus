@@ -814,6 +814,7 @@ export class MeetingRoomComponent {
     if (
       this.view() === 'invite' &&
       !this.requesting() &&
+      !this.viewOnly() &&
       this.allowAudioOnly() &&
       (missing ||
         blocked === 'timeout' ||
@@ -972,6 +973,15 @@ export class MeetingRoomComponent {
       this.stopPreview();
       // A join in flight finishes first; `enter()` then tears down.
       if (!this.joinStarted) this.teardown = this.release();
+    });
+
+    // Role resolved late: a viewer has no camera check, open or failed.
+    effect(() => {
+      if (!this.viewOnly()) return;
+      untracked(() => {
+        this.stopPreview();
+        this.previewError.set(undefined);
+      });
     });
 
     afterNextRender(() => {
@@ -1539,6 +1549,7 @@ export class MeetingRoomComponent {
 
   /** "Check camera": the adapter's own preview, only on this press. */
   protected togglePreview(): void {
+    if (this.viewOnly()) return;
     if (this.previewOn()) return this.stopPreview();
     this.previewError.set(undefined);
     this.previewOn.set(true);
@@ -1551,7 +1562,13 @@ export class MeetingRoomComponent {
   private async startPreview(): Promise<void> {
     const adapter = this.adapterRef();
     const box = this.previewBox()?.nativeElement;
-    if (!adapter?.preview || !box || !this.previewOn() || this.destroyed) {
+    if (
+      !adapter?.preview ||
+      !box ||
+      !this.previewOn() ||
+      this.destroyed ||
+      this.viewOnly()
+    ) {
       return;
     }
     // Check, Hide, Check in one frame: the first preview must still let go.
@@ -1710,6 +1727,7 @@ export class MeetingRoomComponent {
         this.joinStarted = true;
         let joinError = false;
         // Read now: a change made while this entry waited for it counts.
+        const viewOnly = this.viewOnly();
         const { mic: micOn, camera: cameraOn } = this.entryMedia(rejoin);
         // `'join'` only when `join` is called next, in this same task, with
         // the camera on: the adapter may hand its camera to the call.
@@ -1725,7 +1743,7 @@ export class MeetingRoomComponent {
             ...(issuedAt === undefined ? {} : { credentialIssuedAt: issuedAt }),
             startCameraOn: cameraOn,
             startMicOn: micOn,
-            ...(this.viewOnly() ? { viewOnly: true } : {}),
+            ...(viewOnly ? { viewOnly: true } : {}),
             container: this.media().nativeElement,
           });
         } catch {
@@ -1752,7 +1770,7 @@ export class MeetingRoomComponent {
           }
           return;
         }
-        if (!joinError) {
+        if (!joinError && !viewOnly) {
           // Mute or camera pressed while the adapter was joining: apply it.
           const now = this.entryMedia(rejoin);
           if (now.mic !== micOn) adapter.setMicOn(now.mic);
@@ -1923,6 +1941,7 @@ export class MeetingRoomComponent {
   }
 
   protected selectDevice(kind: MeetingDeviceKind, id: string): void {
+    if (this.viewOnly()) return;
     this.adapter().selectDevice(kind, id);
   }
 }
