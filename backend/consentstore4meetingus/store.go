@@ -39,11 +39,11 @@ import (
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
+	consent "github.com/sneat-co/meetingus/backend/consent4meetingus"
+	"github.com/sneat-co/meetingus/backend/const4meetingus"
 	"github.com/sneat-co/sneat-core-modules/spaceus/dbo4spaceus"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
-	consent "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/const4meetingus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )

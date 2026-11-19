@@ -16,8 +16,8 @@ import (
 
 	"github.com/sneat-co/sneat-go-core/facade"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/internal/dbcount"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	"github.com/sneat-co/meetingus/backend/internal/dbcount"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 // costEnv is newEnv with every service call going through a dbcount.DB.

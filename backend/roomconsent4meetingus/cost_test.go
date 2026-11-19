@@ -12,7 +12,7 @@ import (
 	"github.com/dal-go/dalgo/dal"
 	"github.com/sneat-co/sneat-go-core/facade"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/internal/dbcount"
+	"github.com/sneat-co/meetingus/backend/internal/dbcount"
 )
 
 func checkCost(t *testing.T, name string, got dbcount.Counts, want string) {

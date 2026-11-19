@@ -6,12 +6,12 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/sneat-co/meetingus/backend/feed4meetingus"
 	"github.com/sneat-co/sneat-go-core/extension"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/feed4meetingus"
 )
 
 // RoomProviderEventsPath is the provider webhook receiver of the group room.
-// It is mounted only by meetingus.ModuleWithRoom with a provider feed.
+// It is mounted only by meetingusext.ModuleWithRoom with a provider feed.
 const RoomProviderEventsPath = "/v0/meetingus/room_provider_events"
 
 // ProviderEvents is the feed used by the endpoint (*feed4meetingus.Feed).
