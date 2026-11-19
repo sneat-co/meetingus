@@ -61,6 +61,9 @@ type ViewerReceive struct {
 	// sessions whose latest active credential is view-only.
 	Viewers []string
 	Sent    int // UpdateReceive calls made (0: no viewers, or failed before)
+	// Attempted counts UpdateReceive calls begun, a failed one included: a
+	// failed call may still have been applied by the provider.
+	Attempted int
 	// RecheckAt is when the list changes by itself: the running turn's
 	// EndsAt, after which the caller is no longer entitled. Zero: never.
 	RecheckAt time.Time
@@ -144,6 +147,7 @@ type receiveKnown struct {
 	room    string
 	applied p.ReceiveFrom
 	viewers []string
+	at      time.Time // when it was confirmed by a send
 }
 
 // unchanged: the list built is the one confirmed, for viewers who all got
@@ -207,6 +211,7 @@ rounds:
 			return out, nil
 		}
 		for send := 0; ; send++ {
+			out.Attempted++
 			if err := ru.UpdateReceive(ctx, t2.room, out.Viewers, out.From); err != nil {
 				return out, err
 			}

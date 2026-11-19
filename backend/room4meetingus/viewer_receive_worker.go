@@ -3,6 +3,7 @@ package room4meetingus
 import (
 	"context"
 	"errors"
+	"maps"
 	"math/rand/v2"
 	"sync"
 	"sync/atomic"
@@ -95,7 +96,13 @@ func (l ViewerReceiveLimits) withDefaults() (ViewerReceiveLimits, error) {
 // "Reconnecting…" and re-enter with a token minted from the current stage.
 // A rate-limited failure counts only when the update is known to narrow:
 // otherwise every instance under provider pressure would eject every
-// viewer, whose re-entries would add to the pressure.
+// viewer, whose re-entries would add to the pressure. Known bound: an
+// instance with no confirmed memory of the room (a restart, a first hint,
+// or after a failed send that may have landed) retries a rate-limited
+// narrowing without counting it; an instance that confirmed the list
+// before counts it, and the eject it would make hits the same provider.
+// When narrowing keeps failing and no viewer session is known (presence
+// failing too), nothing can be ejected: an error is logged once.
 //
 // Known bound: a token minted just before a narrowing stage change can
 // join after it and receive the person taken off stage until the next
@@ -128,9 +135,12 @@ type receiveRoom struct {
 	backoff          time.Duration
 	failingSince     time.Time     // first failure of the current narrowing run; zero: none
 	room             string        // the provider room the memory below is of
-	applied          p.ReceiveFrom // the last list confirmed applied; nil: unknown
-	viewers          []string      // the last viewer sessions seen
-	sentAt           time.Time     // the last confirmed send
+	applied          p.ReceiveFrom // the widest list viewers may receive; nil: unknown
+	viewers          []string      // the last viewer sessions seen: whom to eject
+	// confirmed is what a successful sync confirmed, the only memory a send
+	// is skipped on; any failure clears it, so the next sync sends.
+	confirmed  *receiveKnown
+	blindSince time.Time // narrowing failing with no viewer known; zero: not
 }
 
 // NewViewerReceiveWorker builds a worker for s. s must have a transport that
@@ -273,21 +283,26 @@ func (w *ViewerReceiveWorker) next() time.Time {
 
 // sync runs one sync for sub and schedules its next one. A hint that
 // arrived while it ran makes the next one due at once, and keeps the room.
+// The room counts as in flight until sync returns, an eject included.
 func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 	w.mu.Lock()
 	r := w.rooms[sub]
 	seq := r.hints
 	var known *receiveKnown
-	if r.applied != nil && w.s.now().Sub(r.sentAt) < w.l.Refresh {
-		known = &receiveKnown{room: r.room, applied: r.applied, viewers: r.viewers}
+	if k := r.confirmed; k != nil && w.s.now().Sub(k.at) < w.l.Refresh {
+		known = k
 	}
 	w.mu.Unlock()
+	defer func() {
+		w.mu.Lock()
+		r.running = false
+		w.mu.Unlock()
+	}()
 	sctx, cancel := context.WithTimeout(ctx, w.l.SyncTimeout)
 	res, err := w.s.syncViewerReceive(sctx, sub, known)
 	cancel()
 	now := w.s.now()
 	w.mu.Lock()
-	r.running = false
 	hinted := r.hints != seq
 	switch {
 	case ctx.Err() != nil:
@@ -303,16 +318,17 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 		return
 	}
 	if res.Room != "" && res.Room != r.room {
-		r.room, r.applied, r.viewers = res.Room, nil, nil // a new epoch: nothing of the old one holds
+		// a new epoch: nothing of the old one holds
+		r.room, r.applied, r.viewers, r.confirmed = res.Room, nil, nil, nil
 	}
 	if len(res.Viewers) > 0 {
 		r.viewers = res.Viewers
 	}
 	if err == nil {
 		if res.Sent > 0 {
-			r.sentAt = now
+			r.confirmed = &receiveKnown{room: res.Room, applied: res.From, viewers: res.Viewers, at: now}
 		}
-		r.applied, r.failingSince, r.backoff = res.From, time.Time{}, 0
+		r.applied, r.failingSince, r.blindSince, r.backoff = res.From, time.Time{}, time.Time{}, 0
 		next := now.Add(w.jitter(w.l.Reconcile))
 		if now.Before(r.settleUntil) {
 			next = earlier(next, now.Add(w.jitter(w.l.SettleEvery)))
@@ -320,15 +336,21 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 		if !res.RecheckAt.IsZero() {
 			next = earlier(next, res.RecheckAt)
 		}
-		r.due = w.dueAfter(next, now, hinted)
+		r.due = dueAfter(next, now, hinted)
 		w.mu.Unlock()
 		return
 	}
+	r.confirmed = nil       // the next sync sends, whatever it builds
 	first := r.backoff == 0 // the first failure of a streak is logged; later ones only at debug
 	r.backoff = min(max(2*r.backoff, w.l.MinBackoff), w.l.MaxBackoff)
-	r.due = w.dueAfter(now.Add(r.backoff), now, hinted)
+	r.due = dueAfter(now.Add(r.backoff), now, hinted)
 	narrowing := r.applied != nil && res.From != nil && narrows(r.applied, res.From)
 	unknown := r.applied == nil || res.From == nil || now.Before(r.settleUntil)
+	if res.Attempted > 0 && r.applied != nil {
+		// a failed send may have landed: viewers may receive either list,
+		// so later narrowing is judged against both
+		r.applied = widest(r.applied, res.From)
+	}
 	if !narrowing && (!unknown || p.KindOf(err) == p.KindRateLimited) {
 		w.mu.Unlock()
 		w.logFailure(ctx, first, "meetingus viewer receive: update failed (not narrowing; retried): session=%s kind=%s", sub.MeetingID, p.KindOf(err))
@@ -337,9 +359,21 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 	if r.failingSince.IsZero() {
 		r.failingSince = now
 	}
-	if now.Sub(r.failingSince) < w.l.EjectAfter || len(r.viewers) == 0 {
+	if now.Sub(r.failingSince) < w.l.EjectAfter {
 		w.mu.Unlock()
 		w.logFailure(ctx, first, "meetingus viewer receive: narrowing update failed (retried): session=%s kind=%s", sub.MeetingID, p.KindOf(err))
+		return
+	}
+	if len(r.viewers) == 0 {
+		blind := r.blindSince.IsZero()
+		if blind {
+			r.blindSince = now
+		}
+		w.mu.Unlock()
+		if blind {
+			logus.Errorf(ctx, "meetingus viewer receive: narrowing kept failing for %s and no viewer session is known to eject (retried): session=%s kind=%s",
+				w.l.EjectAfter, sub.MeetingID, p.KindOf(err))
+		}
 		return
 	}
 	room, viewers := r.room, r.viewers
@@ -364,7 +398,7 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 }
 
 // dueAfter is next, or now when a hint arrived during the sync.
-func (w *ViewerReceiveWorker) dueAfter(next, now time.Time, hinted bool) time.Time {
+func dueAfter(next, now time.Time, hinted bool) time.Time {
 	if hinted {
 		return now
 	}
@@ -391,8 +425,17 @@ func (w *ViewerReceiveWorker) eject(ctx context.Context, room string, sessions [
 	return errors.Join(errs...)
 }
 
-// narrows reports whether to stops a viewer receiving anyone that from let
-// them receive.
+// widest lets receive everyone either list lets receive.
+func widest(a, b p.ReceiveFrom) p.ReceiveFrom {
+	out := maps.Clone(a)
+	for id, ok := range b {
+		out[id] = ok || out[id]
+	}
+	return out
+}
+
+// narrows reports whether `to` stops a viewer receiving anyone that `from`
+// let them receive.
 func narrows(from, to p.ReceiveFrom) bool {
 	for id, ok := range from {
 		if ok && !to[id] {

@@ -682,6 +682,9 @@ func TestViewerReceiveWorkerEjectsOnlyOnNarrowing(t *testing.T) {
 		if e.tr.ejects.Load() != 0 {
 			t.Fatal("ejected without known viewers")
 		}
+		if n := strings.Count(logs.all(), "no viewer session is known to eject"); n != 1 {
+			t.Fatal("blind failure not logged once", n)
+		}
 	})
 }
 
@@ -973,4 +976,63 @@ func TestViewerReceiveWorkerStartsOnce(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// Review round 2 (meetingus#41): a failed send leaves nothing to skip on.
+// A widening send that failed (and may have landed), then a narrowing back
+// to the confirmed list, must still send.
+func TestViewerReceiveFailedWideningThenNarrowingSends(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(hostID, c.KindHost, 1)
+	v := e.admitAs(viewerID, c.KindViewer, 2)
+	e.yes(hostID)
+	w := newWorker(t, e, ViewerReceiveLimits{Settle: time.Second})
+	w.Hint(e.ctx, stageSubject)
+	w.runDue(e.ctx) // confirms "nobody"
+	e.clk.Add(2 * time.Second)
+	st := e.setStage(stageChange(0, hostID))
+	e.tr.receiveErr.Store(p.NewError(p.KindUnknownOutcome, "update_receive", 0))
+	e.tr.receiveHook = func() { // the provider applied it all the same
+		_ = e.tr.Transport.(p.ReceiveUpdater).UpdateReceive(e.ctx, e.gate(1).RoomName, []string{v}, p.ReceiveFrom{e.providerUser(hostID): true})
+	}
+	w.HintPresence(e.ctx, stageSubject)
+	w.runDue(e.ctx)
+	if r := w.roomOf(stageSubject); r.confirmed != nil || !r.applied[e.providerUser(hostID)] {
+		t.Fatalf("%+v", r)
+	}
+	e.tr.receiveHook = nil
+	clearErr(&e.tr.receiveErr)
+	e.setStage(stageChange(st.Rev)) // back to the confirmed "nobody"
+	sent := e.tr.receives.Load()
+	e.clk.Add(5 * time.Second)
+	w.runDue(e.ctx)
+	if e.tr.receives.Load() != sent+1 {
+		t.Fatal("skipped after a failed send")
+	}
+	wantReceives(t, e.receives(v, hostID), false)
+}
+
+// A send to a new viewer session that failed is sent again, though the
+// list is unchanged.
+func TestViewerReceiveFailedSendToNewViewerResent(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(viewerID, c.KindViewer, 1)
+	w := newWorker(t, e, ViewerReceiveLimits{Settle: time.Second})
+	w.Hint(e.ctx, stageSubject)
+	w.runDue(e.ctx)
+	e.admitAs("u_viewer2", c.KindViewer, 2)
+	e.tr.receiveErr.Store(p.NewError(p.KindUnknownOutcome, "update_receive", 0))
+	e.clk.Add(2 * time.Second)
+	w.HintPresence(e.ctx, stageSubject)
+	w.runDue(e.ctx)
+	clearErr(&e.tr.receiveErr)
+	sent := e.tr.receives.Load()
+	e.clk.Add(5 * time.Second)
+	w.runDue(e.ctx)
+	if e.tr.receives.Load() != sent+1 {
+		t.Fatal("new viewer's failed send not retried")
+	}
+	if got := widest(p.ReceiveFrom{"a": true, "b": false}, p.ReceiveFrom{"b": true, "c": false}); !got["a"] || !got["b"] || got["c"] {
+		t.Fatal(got)
+	}
 }
