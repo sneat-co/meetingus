@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 // cache is a per-process, single-flight, TTL-bounded cache of room snapshots.

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
+	c "github.com/sneat-co/meetingus/backend/consent4meetingus"
 )
 
 func TestApply_HappyPaths(t *testing.T) {

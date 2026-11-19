@@ -3,9 +3,9 @@ package facade4meetingus
 import (
 	"strings"
 
+	"github.com/sneat-co/meetingus/backend/dbo4meetingus"
 	"github.com/sneat-co/sneat-core-modules/spaceus/dto4spaceus"
 	"github.com/sneat-co/sneat-go-core/facade"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/dbo4meetingus"
 	"github.com/strongo/validation"
 )
 

@@ -27,7 +27,7 @@ func usesTimeNow(file *ast.File) bool {
 // function passed as a value) and any non-standard-library import in the
 // non-test sources of this package and consenttest.
 func TestPackageIsPure(t *testing.T) {
-	const self = "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
+	const self = "github.com/sneat-co/meetingus/backend/consent4meetingus"
 	for _, dir := range []string{".", "consenttest"} {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
 		checked := 0

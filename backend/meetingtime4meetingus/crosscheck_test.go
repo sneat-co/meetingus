@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/agenda4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/attendance4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/meetingtime4meetingus"
+	"github.com/sneat-co/meetingus/backend/agenda4meetingus"
+	"github.com/sneat-co/meetingus/backend/attendance4meetingus"
+	"github.com/sneat-co/meetingus/backend/meetingtime4meetingus"
 )
 
 var epoch = time.Date(2026, 11, 12, 19, 0, 0, 0, time.UTC)

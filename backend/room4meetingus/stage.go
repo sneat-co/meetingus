@@ -9,7 +9,7 @@ import (
 	"github.com/dal-go/record"
 	"github.com/strongo/logus"
 
-	c "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/contract4meetingus"
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 var _ c.RoomStage = (*Service)(nil)

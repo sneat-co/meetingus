@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	consent "github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consent4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/consentstore4meetingus"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/room4meetingus"
+	consent "github.com/sneat-co/meetingus/backend/consent4meetingus"
+	"github.com/sneat-co/meetingus/backend/consentstore4meetingus"
+	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
 // R4-m1, the reviewer's reproduction kept as a test: a yes that commits

@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/sneat-co/meetingus/backend/facade4meetingus"
 	"github.com/sneat-co/sneat-go-core/apicore"
 	"github.com/sneat-co/sneat-go-core/apicore/verify"
-	"github.com/sneat-co/sneat-work/backend/pkg/extensions/meetingus/facade4meetingus"
 	"github.com/strongo/validation"
 )
 
