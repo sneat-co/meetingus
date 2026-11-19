@@ -4,5 +4,8 @@
   "lib": {
     "entryFile": "src/index.ts"
   },
-  "assets": ["./styles/*.css"]
+  "assets": [
+    "./styles/*.css",
+    "LICENSE"
+  ]
 }
