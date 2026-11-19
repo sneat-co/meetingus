@@ -68,6 +68,12 @@ var ErrStreamNotCleared = errors.New("room4meetingus: the stream may still show 
 // as (or joined into) a call's error.
 var ErrVerticalStopped = errors.New("room4meetingus: the vertical stream was stopped; the landscape stream goes on")
 
+// ErrPortraitUnconfirmed is the sentinel in OnAir.VerticalCause when
+// OnAir.PortraitUnconfirmed is set: after a restart, a portrait stream that
+// may still run from before could not be confirmed stopped. Never returned
+// as (or joined into) a call's error.
+var ErrPortraitUnconfirmed = errors.New("room4meetingus: a vertical stream from before a restart may still run")
+
 // OnAir is the stream picture of a room's stored stage.
 type OnAir struct {
 	Room    string         // the provider room name
@@ -82,7 +88,13 @@ type OnAir struct {
 	// non-nil error the whole stream failed closed as usual.) VerticalCause
 	// is ErrVerticalStopped joined with the provider error.
 	VerticalStopped bool
-	VerticalCause   error
+	// PortraitUnconfirmed: after a restart, the precautionary stop of a
+	// portrait that may still run from before failed; landscape goes on and
+	// the next Sync retries. The host shows the same notice as for
+	// VerticalStopped. VerticalCause is ErrPortraitUnconfirmed joined with
+	// the provider error.
+	PortraitUnconfirmed bool
+	VerticalCause       error
 }
 
 // onAirSessions maps on-air user ids to provider sessions: each person's
@@ -528,8 +540,13 @@ func (x *StageStream) start(ctx context.Context, sub c.Subject, overlay string, 
 // feed is running: the next Sync sends it the picture too (and stops it,
 // reported in OnAir.VerticalStopped, if that fails). Without it a portrait
 // that may still run from before the restart is stopped as a precaution.
-// When this process already has the meeting's state, Resume only updates
-// the picture settings. Like Start, callers must authorize the request.
+// When this process already has the meeting's state, Resume updates the
+// picture settings, and the plan is the full desired state: a plan without
+// a portrait stops a running portrait (on the next Sync, which then stops
+// it again until a full stop, failing closed if it cannot). Resume never
+// starts a portrait. An invalid mark, background URL or colour is refused
+// (KindInvalidRequest) with nothing changed. Like Start, callers must
+// authorize the request.
 func (x *StageStream) Resume(_ context.Context, sub c.Subject, plan StreamPlan) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -540,8 +557,19 @@ func (x *StageStream) Resume(_ context.Context, sub c.Subject, plan StreamPlan) 
 	if x.room.cf.products[loc.Product].Room == RoomPrivateConversation {
 		return ErrInvalidRequest
 	}
+	check := newLook(plan)
+	for _, o := range []p.StreamOrientation{p.StreamLandscape, p.StreamPortrait} {
+		// One placeholder session: only the plan's own fields are checked here.
+		if err := check.layout(p.StreamLayout{OnAir: []string{"resume-check"}}, o).Validate(); err != nil {
+			return err
+		}
+	}
 	if lk := x.looks[loc]; lk != nil {
 		lk.setPicture(plan)
+		if plan.Portrait == nil && lk.portraitRoom != "" {
+			lk.doubt(lk.portraitRoom, doubtFailedStart)
+			lk.portraitRoom = ""
+		}
 		return nil
 	}
 	lk := newLook(plan)
@@ -633,6 +661,7 @@ func (x *StageStream) Sync(ctx context.Context, sub c.Subject, overlay string) (
 		case doubtRestart:
 			if err := x.stopPortrait(ctx, oa.Room); err != nil {
 				logus.Warningf(ctx, "meetingus stage stream: precautionary portrait stop failed, retried next Sync: session=%s: %v", loc.MeetingID, err)
+				oa.PortraitUnconfirmed, oa.VerticalCause = true, errors.Join(ErrPortraitUnconfirmed, err)
 			} else {
 				delete(lk.doubts, oa.Room)
 			}

@@ -167,13 +167,14 @@ func TestRestartPortraitStopFailureKeepsLandscape(t *testing.T) {
 	e.setStage(stageChange(0, "u1"))
 	f.portraitStopErr = p.NewError(p.KindRateLimited, "stop_stream", 429)
 	for range 2 {
-		if oa, err := x.Sync(e.ctx, stageSubject, ""); err != nil || oa.VerticalStopped {
-			t.Fatal(err)
+		oa, err := x.Sync(e.ctx, stageSubject, "")
+		if err != nil || oa.VerticalStopped || !oa.PortraitUnconfirmed || !errors.Is(oa.VerticalCause, ErrPortraitUnconfirmed) || !errors.Is(oa.VerticalCause, p.ErrRateLimited) {
+			t.Fatal(err, oa)
 		}
 	}
 	f.portraitStopErr = nil
 	for range 2 {
-		if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil {
+		if oa, err := x.Sync(e.ctx, stageSubject, ""); err != nil || oa.PortraitUnconfirmed || oa.VerticalCause != nil {
 			t.Fatal(err)
 		}
 	}
@@ -224,12 +225,12 @@ func TestResumeAdoptsPortrait(t *testing.T) {
 	}
 }
 
-// Resume on a meeting this process already runs only changes the picture.
-func TestResumeWithStateUpdatesPictureOnly(t *testing.T) {
+// Resume on a meeting this process already runs changes the picture.
+func TestResumeWithStateUpdatesPicture(t *testing.T) {
 	e, x, f, _, _ := vertical(t)
 	plan := verticalPlan()
 	plan.Mark = "AskStage.tv @other"
-	plan.Portrait = nil
+	plan.Portrait.Background = nil
 	if err := x.Resume(e.ctx, stageSubject, plan); err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +241,51 @@ func TestResumeWithStateUpdatesPictureOnly(t *testing.T) {
 	u := f.sent()
 	if !slices.Equal(f.cmds(), []string{"update", "update-portrait"}) || u[0].Layout.Mark != "AskStage.tv @other" || u[1].Layout.Background != nil {
 		t.Fatal(f.cmds(), u)
+	}
+}
+
+// A Resume plan without a portrait stops the running portrait: the next
+// Syncs stop it and send it nothing.
+func TestResumeWithoutPortraitStopsRunningPortrait(t *testing.T) {
+	e, x, f, _, _ := vertical(t)
+	plan := verticalPlan()
+	plan.Portrait = nil
+	if err := x.Resume(e.ctx, stageSubject, plan); err != nil || len(f.cmds()) != 2 {
+		t.Fatal(err, f.cmds())
+	}
+	f.resetCmds()
+	for range 2 {
+		if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(f.cmds(), []string{"stop-portrait", "update", "stop-portrait", "update"}) {
+		t.Fatal(f.cmds())
+	}
+}
+
+// An invalid Resume plan is refused and changes nothing.
+func TestResumeValidatesPlan(t *testing.T) {
+	e, x, f, _, _ := vertical(t)
+	for _, mut := range []func(*StreamPlan){
+		func(pl *StreamPlan) { pl.Mark = "two\nlines" },
+		func(pl *StreamPlan) { pl.Landscape.Background = &p.StreamBackground{URL: "http://insecure.test/x.png"} },
+		func(pl *StreamPlan) {
+			pl.Portrait.Background = &p.StreamBackground{URL: "https://h.test/x.png", Color: "red"}
+		},
+	} {
+		plan := verticalPlan()
+		mut(&plan)
+		if err := x.Resume(e.ctx, stageSubject, plan); !errors.Is(err, p.ErrInvalidRequest) {
+			t.Fatal(err)
+		}
+	}
+	if lk := x.looks[loc]; lk.mark != shortMark || lk.portraitRoom == "" {
+		t.Fatalf("%+v", lk)
+	}
+	f.resetCmds()
+	if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil || !slices.Equal(f.cmds(), []string{"update", "update-portrait"}) {
+		t.Fatal(err, f.cmds())
 	}
 }
 
