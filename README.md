@@ -4,10 +4,15 @@ Meetings for Sneat products: meeting records and timers, the meeting clock,
 and the group video room. Shared by consumer products (CommittedMe, Agendum)
 and by sneat.work.
 
-Being moved in from `sneat-co/sneat-apps` (`libs/meeting`, npm
-`@sneat/ext-meeting`) and `sneat-co/sneat-work`
-(`backend/pkg/extensions/meetingus`), with history. Until the move is
-finished the old locations stay authoritative for released code.
+The Angular library `@sneat/ext-meeting` lives here and only here: it came
+from `sneat-co/sneat-apps` (`libs/meeting`, deleted there) with its history,
+and this repository is its one npm publisher (from 0.3.0).
+
+The Go backend that runs in production is still
+`sneat-co/sneat-work` `backend/pkg/extensions/meetingus` (imported by
+sneat-go). `backend/` here is its history up to 2026-11-13, built and tested
+but consumed by nobody; whether and when it replaces the sneat-work copy is
+an open decision, and until then changes go to sneat-work.
 
 ## Layout
 
@@ -16,18 +21,20 @@ apps/
   meetingus-app/        # Ionic composition root (standalone app)
   meetingus-app-e2e/    # Playwright harness
 libs/extensions/meetingus/
-  meeting/              # @sneat/ext-meeting (moving in)
+  meeting/              # @sneat/ext-meeting (published to npm)
   <name>/               # room for sibling meeting-type extensions
 landings/               # Astro marketing site (not deployed)
 backend/                # Go module github.com/sneat-co/meetingus/backend
-  meetingusext/         # extension root package (moving in)
-  <pkg>4meetingus/      # core packages (moving in)
+  meetingusext/         # extension root package (snapshot, see above)
+  <pkg>4meetingus/      # core packages (snapshot, see above)
   <sibling>/            # room for sibling meeting-type extensions
 ```
 
-Nothing in this repository deploys or publishes yet: the landing deploy
-workflow is removed, Renovate is paused (`.github/renovate.json`), and there is
-no publish workflow.
+`@sneat/ext-meeting` is published by `.github/workflows/publish-ext-meeting.yml`:
+bump `version` in `libs/extensions/meetingus/meeting/package.json` in the change
+that needs a release, and the push of that change to `main` publishes it (a push
+whose version is already on npm publishes nothing). Nothing else publishes or
+deploys: the landing deploy workflow is removed.
 
 ## Backend
 
@@ -38,4 +45,5 @@ PR touching `backend/**` (100% statement coverage), and auto-tags the next
 ## Frontend
 
 CI (`.github/workflows/frontend-ci.yml`) runs `nx lint test build` on every
-pull request and push to `main`.
+pull request and push to `main`. Its `meeting-e2e` job runs the meeting room's
+Playwright layout tests (`libs/extensions/meetingus/meeting/e2e`).

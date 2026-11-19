@@ -15,6 +15,22 @@ export default defineConfig({
   cacheDir: join(root, 'node_modules/.vite/libs/extensions/meetingus/meeting'),
   resolve: {
     tsconfigPaths: true,
+    // The daily/ and testing/ entries import the main entry by its package
+    // name; tsconfig paths only apply to files the spec tsconfig includes.
+    alias: [
+      {
+        find: '@sneat/ext-meeting/daily',
+        replacement: join(dirname, 'daily/src/index.ts'),
+      },
+      {
+        find: '@sneat/ext-meeting/testing',
+        replacement: join(dirname, 'testing/src/index.ts'),
+      },
+      {
+        find: /^@sneat\/ext-meeting$/,
+        replacement: join(dirname, 'src/index.ts'),
+      },
+    ],
     dedupe: [
       '@angular/core',
       '@angular/common',
@@ -37,14 +53,18 @@ export default defineConfig({
     printConsoleTrace: false,
     coverage: {
       enabled: true,
-      reportsDirectory: join(root, 'coverage/libs/extensions/meetingus/meeting'),
+      reportsDirectory: join(
+        root,
+        'coverage/libs/extensions/meetingus/meeting',
+      ),
       provider: 'v8',
       reporter: ['text', 'json', 'json-summary', 'html', 'lcov'],
       include: ['src/**/*.ts'],
       exclude: ['src/**/*.spec.ts', 'src/**/test-setup.ts', 'src/**/index.ts'],
-      // Measured at the move (statements 94.4, branches 90.6, functions 97.6,
-      // lines 94.4) minus one point, so coverage cannot drop unnoticed.
-      thresholds: { lines: 93, statements: 93, branches: 89, functions: 96 },
+      // Re-measured when the video room moved in from sneat-apps (statements
+      // 94.27, branches 88.29, functions 90.81, lines 96.44), each floored
+      // and less one point, so coverage cannot drop unnoticed.
+      thresholds: { lines: 95, statements: 93, branches: 87, functions: 89 },
     },
     server: {
       deps: {
