@@ -4,7 +4,7 @@ import { ErrorLogger } from '@sneat/core';
 import {
   DailyRoomAdapter,
   provideDailyRoomAdapter,
-} from '@sneat/extension-meetingus/daily';
+} from '@sneat/extension-meetingus-ui/daily';
 import { FakeDaily } from './fake-daily.test';
 import { MeetingEndingExplanation } from './meeting-media-adapter';
 import { MEETING_ROOM_LABELS_EN } from './meeting-room-view';

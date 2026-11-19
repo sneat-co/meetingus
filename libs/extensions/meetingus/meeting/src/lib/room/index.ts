@@ -2,7 +2,7 @@
 // view-models and `<sneat-meeting-room>`, and the pieces of a structured
 // session around it (agenda, recording consent, entry outcomes). The fake
 // adapter for tests and demos is in the secondary entry
-// `@sneat/extension-meetingus/testing`.
+// `@sneat/extension-meetingus-ui/testing`.
 export * from './meeting-media-adapter';
 export * from './meeting-room-view';
 export * from './meeting-room.component';

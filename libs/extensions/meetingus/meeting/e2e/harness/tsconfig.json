@@ -9,9 +9,9 @@
     "lib": ["ES2022", "dom"],
     "types": ["vite/client"],
     "paths": {
-      "@sneat/extension-meetingus": ["../../src/lib/room/index.ts"],
-      "@sneat/extension-meetingus/testing": ["../../testing/src/index.ts"],
-      "@sneat/extension-meetingus/daily": ["../../daily/src/index.ts"]
+      "@sneat/extension-meetingus-ui": ["../../src/lib/room/index.ts"],
+      "@sneat/extension-meetingus-ui/testing": ["../../testing/src/index.ts"],
+      "@sneat/extension-meetingus-ui/daily": ["../../daily/src/index.ts"]
     }
   },
   "files": [

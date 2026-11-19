@@ -17,7 +17,7 @@ import type {
   MeetingConnectionState,
   MeetingDeviceKind,
   MeetingMediaAdapter,
-} from '@sneat/extension-meetingus';
+} from '@sneat/extension-meetingus-ui';
 import {
   DAILY_ROOM_HOST,
   DailyNameFn,
