@@ -25,6 +25,14 @@ type EnterRequest struct {
 	Location
 	RequestID string
 	Role      c.Role
+	// DisplayLabel is the product's default on-screen label for the person
+	// (display title, else full name, else user id), computed by the product
+	// at entry and never stored. A token for an entry that can go on air
+	// carries the caption's effective line when there is a caption
+	// (c.Caption.Effective), else this label, sanitised and cut to
+	// c.MaxCaptionLine grapheme clusters (c.SanitizeCaptionLine); empty sends
+	// none. View-only (audience) tokens never carry a name.
+	DisplayLabel string
 }
 
 // Outcome is the overall result of Enter.
@@ -130,6 +138,7 @@ type step struct {
 	// another participant still in the room (alias is the requester's).
 	checkPeers bool
 	alias      string
+	label      string // tx2: the display label the token carries
 }
 
 // valid checks every client-supplied field before anything is stored.
@@ -371,7 +380,7 @@ func (e *entry) run(ctx context.Context) EnterResult {
 	}
 	alias, _ := p.ParseAlias(s2.adm.Alias) // a malformed stored alias is refused by the transport as invalid
 	cred, err := e.s.cf.transport.IssueEntryToken(ctx, p.TokenRequest{Room: s2.gate.RoomName, Alias: alias, Slot: s2.adm.Slot,
-		NotBefore: wholeSecond(e.s.now()), Expires: s2.adm.PlannedExpiry, ViewOnly: s2.adm.Kind.ViewOnly()})
+		NotBefore: wholeSecond(e.s.now()), Expires: s2.adm.PlannedExpiry, ViewOnly: s2.adm.Kind.ViewOnly(), DisplayName: s2.label})
 	if err != nil {
 		// Only a definite refusal proves no token exists; otherwise the
 		// credential stays in the ledger until a readback retires it.
@@ -847,6 +856,17 @@ func (e *entry) tx2(ctx context.Context, epoch int) (st step, err error) {
 		r := v.reason
 		if r == "" {
 			r = e.recheck(v, adm, gate, now)
+		}
+		if r == "" && !adm.Kind.ViewOnly() {
+			// The caption is read in the transaction that commits the
+			// credential the token is minted for: a person who rejected the
+			// moderator's line is refused until both agree. View-only
+			// (audience) entries never go on air: no caption check, no name.
+			a, err := readAttendeeRW(ctx, tx, e.loc, e.req.UserID)
+			if err != nil {
+				return err
+			}
+			st.label, r = captionLabel(a.data, e.req.DisplayLabel)
 		}
 		var alias string
 		var slot int

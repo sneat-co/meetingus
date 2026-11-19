@@ -371,6 +371,9 @@ const (
 type streamLook struct {
 	mark                string
 	footerBand          bool
+	overlay             string // the legacy overlay last sent (kept by SetBanner)
+	labels              p.StreamLabels
+	banner              *p.StreamBanner
 	landscape, portrait *p.StreamBackground
 	portraitRoom        string
 	doubts              map[string]portraitDoubt // per room; cleared by a full stop (forget)
@@ -386,6 +389,7 @@ func newLook(plan StreamPlan) *streamLook {
 // setPicture sets what the streams show besides the stage.
 func (lk *streamLook) setPicture(plan StreamPlan) {
 	lk.mark, lk.footerBand, lk.landscape, lk.portrait = plan.Mark, plan.FooterBand, plan.Landscape.Background, nil
+	lk.labels, lk.banner = plan.Labels, plan.Banner
 	if plan.Portrait != nil {
 		lk.portrait = plan.Portrait.Background
 	}
@@ -395,6 +399,7 @@ func (lk *streamLook) setPicture(plan StreamPlan) {
 func (lk *streamLook) layout(l p.StreamLayout, o p.StreamOrientation) p.StreamLayout {
 	l.Orientation = o
 	l.Mark, l.FooterBand, l.Background = lk.mark, lk.footerBand, lk.landscape
+	l.Labels, l.Banner = lk.labels, lk.banner
 	if o.Portrait() {
 		l.Background = lk.portrait
 	}
@@ -460,6 +465,11 @@ type StreamPlan struct {
 	Portrait   *StreamTarget // nil = no vertical feed
 	Mark       string
 	FooterBand bool
+	// Labels names the participants on their tiles (with their token
+	// display names); Banner is the lower third (nil: none; change it
+	// mid-stream with SetBanner). Both go to every orientation.
+	Labels p.StreamLabels
+	Banner *p.StreamBanner
 }
 
 // Start starts the room's live stream showing the stored stage's connected,
@@ -493,6 +503,7 @@ func (x *StageStream) start(ctx context.Context, sub c.Subject, overlay string, 
 	loc := subjectLocation(sub)
 	return x.run(ctx, sub, overlay, stopEarlierFirst, func(ctx context.Context, oa *OnAir) error {
 		lk := newLook(plan)
+		lk.overlay = oa.Layout.Overlay
 		land := plan.Landscape.start(*oa, lk.layout(oa.Layout, p.StreamLandscape))
 		var port p.StreamStart
 		if plan.Portrait != nil {
@@ -634,6 +645,25 @@ func (x *StageStream) verticalFailed(ctx context.Context, oa *OnAir, lk *streamL
 // landscape closed would not end it sooner: its StopStream reaches the same
 // provider that just refused the portrait stop.
 func (x *StageStream) Sync(ctx context.Context, sub c.Subject, overlay string) (OnAir, error) {
+	return x.sync(ctx, sub, overlay, nil)
+}
+
+// SetBanner changes the lower-third banner (nil removes it) of every
+// orientation and sends the current stage with it at once, as Sync does
+// (same failure handling). An invalid banner is refused
+// (KindInvalidRequest) with nothing changed or sent.
+func (x *StageStream) SetBanner(ctx context.Context, sub c.Subject, b *p.StreamBanner) (OnAir, error) {
+	if b != nil {
+		if err := b.Validate(); err != nil {
+			return OnAir{}, err
+		}
+		cp := *b
+		b = &cp
+	}
+	return x.sync(ctx, sub, "", func(lk *streamLook) { lk.banner = b })
+}
+
+func (x *StageStream) sync(ctx context.Context, sub c.Subject, overlay string, change func(*streamLook)) (OnAir, error) {
 	const stopEarlierFirst = false
 	loc := subjectLocation(sub)
 	return x.run(ctx, sub, overlay, stopEarlierFirst, func(ctx context.Context, oa *OnAir) error {
@@ -644,6 +674,12 @@ func (x *StageStream) Sync(ctx context.Context, sub c.Subject, overlay string) (
 				x.looks = map[Location]*streamLook{}
 			}
 			x.looks[loc] = lk
+		}
+		if change != nil {
+			change(lk)
+			oa.Layout.Overlay = lk.overlay // the overlay the stream already shows
+		} else {
+			lk.overlay = oa.Layout.Overlay
 		}
 		_, canStop := x.out.(p.OrientationStopper)
 		switch lk.resume {
