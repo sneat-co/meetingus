@@ -135,6 +135,43 @@ func (s *Service) receiveTarget(ctx context.Context, loc Location) (t receiveTar
 // Like OnAirLayout it makes no caller check: only trusted host code (the
 // worker) may call it.
 func (s *Service) SyncViewerReceive(ctx context.Context, sub c.Subject) (ViewerReceive, error) {
+	return s.syncViewerReceive(ctx, sub, nil)
+}
+
+// receiveKnown is what a worker last confirmed for a room: the list applied
+// and the viewer sessions it was applied to.
+type receiveKnown struct {
+	room    string
+	applied p.ReceiveFrom
+	viewers []string
+}
+
+// unchanged: the list built is the one confirmed, for viewers who all got
+// it, so a send would change nothing. A session not seen before (a new
+// viewer, possibly with a token minted from an older stage) always gets one.
+func (k *receiveKnown) unchanged(room string, from p.ReceiveFrom, viewers []string) bool {
+	if k == nil || k.room != room || k.applied == nil || !maps.Equal(k.applied, from) {
+		return false
+	}
+	for _, v := range viewers {
+		if !slices.Contains(k.viewers, v) {
+			return false
+		}
+	}
+	return true
+}
+
+// admitsViewers: sub is a room of a product this service binds whose kinds
+// include view-only viewers, so SyncViewerReceive can apply to it.
+func (s *Service) admitsViewers(sub c.Subject) bool {
+	loc := subjectLocation(sub)
+	return s.bound(loc) == nil && s.cf.products[loc.Product].Kinds.Admits(c.KindViewer)
+}
+
+// syncViewerReceive is SyncViewerReceive; with known, it sends nothing when
+// the list and the viewers are what known confirmed (Sent 0, nothing to
+// verify: the second read is current).
+func (s *Service) syncViewerReceive(ctx context.Context, sub c.Subject, known *receiveKnown) (ViewerReceive, error) {
 	loc := subjectLocation(sub)
 	if err := s.bound(loc); err != nil {
 		return ViewerReceive{}, err
@@ -166,7 +203,7 @@ rounds:
 		if out.From, err = receiveFrom(t2.view, t2.entitled, present); err != nil {
 			return out, err
 		}
-		if len(out.Viewers) == 0 {
+		if len(out.Viewers) == 0 || known.unchanged(t2.room, out.From, out.Viewers) {
 			return out, nil
 		}
 		for send := 0; ; send++ {

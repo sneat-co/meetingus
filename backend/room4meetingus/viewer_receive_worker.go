@@ -3,7 +3,9 @@ package room4meetingus
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/strongo/logus"
@@ -15,28 +17,39 @@ import (
 // ViewerReceiveLimits tunes a ViewerReceiveWorker. A zero field takes its
 // default; a negative one is invalid.
 type ViewerReceiveLimits struct {
-	// Settle is how long after a hint the worker keeps syncing every
-	// SettleEvery: a viewer token minted from an older stage can still
+	// Settle is how long after a stage hint (Hint) the worker keeps syncing
+	// every SettleEvery: a viewer token minted from an older stage can still
 	// join until it expires (default p.MaxTokenLifetime + p.TokenSkew).
+	// Presence hints (HintPresence) do not open it.
 	Settle time.Duration
 	// SettleEvery is the sync interval within Settle (default 3 s).
 	SettleEvery time.Duration
 	// Reconcile is the sync interval of a room outside Settle while its
 	// gate is open (default 15 s).
 	Reconcile time.Duration
+	// Refresh: a list confirmed by this worker is not sent again while it
+	// and the viewers are unchanged, except once per Refresh (default 60 s),
+	// in case another instance's stale send was never verified.
+	Refresh time.Duration
 	// EjectAfter: when a NARROWING update has kept failing this long, the
 	// viewer sessions are ejected (founder ruling 2026-11-19; default 10 s).
 	EjectAfter time.Duration
+	// SyncTimeout bounds one sync and one eject, so a slow provider counts
+	// as a failure in time (default EjectAfter / 2).
+	SyncTimeout time.Duration
 	// MinBackoff and MaxBackoff bound the retry delay after a failure
 	// (defaults 1 s and 5 s: well inside EjectAfter).
 	MinBackoff, MaxBackoff time.Duration
+	// Concurrency is how many rooms sync at once (default 8); one room
+	// never has two syncs in flight.
+	Concurrency int
 	// MaxRooms bounds the rooms tracked; a hint for one more is dropped
 	// with an error log (default 1000).
 	MaxRooms int
 }
 
 func (l ViewerReceiveLimits) withDefaults() (ViewerReceiveLimits, error) {
-	for _, d := range []time.Duration{l.Settle, l.SettleEvery, l.Reconcile, l.EjectAfter, l.MinBackoff, l.MaxBackoff} {
+	for _, d := range []time.Duration{l.Settle, l.SettleEvery, l.Reconcile, l.Refresh, l.EjectAfter, l.SyncTimeout, l.MinBackoff, l.MaxBackoff} {
 		if d < 0 {
 			return l, ErrInvalidConfig
 		}
@@ -49,13 +62,18 @@ func (l ViewerReceiveLimits) withDefaults() (ViewerReceiveLimits, error) {
 	def(&l.Settle, p.MaxTokenLifetime+p.TokenSkew)
 	def(&l.SettleEvery, 3*time.Second)
 	def(&l.Reconcile, 15*time.Second)
+	def(&l.Refresh, time.Minute)
 	def(&l.EjectAfter, 10*time.Second)
+	def(&l.SyncTimeout, l.EjectAfter/2)
 	def(&l.MinBackoff, time.Second)
 	def(&l.MaxBackoff, 5*time.Second)
+	if l.Concurrency == 0 {
+		l.Concurrency = 8
+	}
 	if l.MaxRooms == 0 {
 		l.MaxRooms = 1000
 	}
-	if l.MaxRooms < 0 || l.MaxBackoff < l.MinBackoff {
+	if l.MaxRooms < 0 || l.Concurrency < 0 || l.MaxBackoff < l.MinBackoff {
 		return l, ErrInvalidConfig
 	}
 	return l, nil
@@ -63,39 +81,56 @@ func (l ViewerReceiveLimits) withDefaults() (ViewerReceiveLimits, error) {
 
 // ViewerReceiveWorker keeps what view-only viewers receive in step with the
 // stage (SyncViewerReceive) for the rooms it is hinted about: at once on a
-// hint, every SettleEvery for Settle after it, every Reconcile while the
-// gate is open, at a running turn's end, and with backoff after a failure.
-// A room whose gate is closing or closed (or that has no room) is dropped
-// until the next hint.
+// hint, every SettleEvery for Settle after a stage hint, every Reconcile
+// while the gate is open, at a running turn's end, and with backoff after a
+// failure. Up to Concurrency rooms sync at once, each bounded by
+// SyncTimeout. A room whose gate is closing or closed (or that has no
+// room) is dropped until the next hint; so is a subject this service does
+// not bind for viewers (another product's rooms are never tracked).
 //
 // Fail closed (founder ruling 2026-11-19): when a NARROWING update (one
 // that stops viewers receiving someone, or any update whose effect cannot
 // be judged) keeps failing for EjectAfter, the viewer sessions are ejected
 // (Transport.Eject) and an error is logged; the viewers' clients show
 // "Reconnecting…" and re-enter with a token minted from the current stage.
+// A rate-limited failure counts only when the update is known to narrow:
+// otherwise every instance under provider pressure would eject every
+// viewer, whose re-entries would add to the pressure.
+//
+// Known bound: a token minted just before a narrowing stage change can
+// join after it and receive the person taken off stage until the next
+// settle sync (at most SettleEvery plus one sync, SyncTimeout).
 //
 // Many instances (Cloud Run runs up to 100) may run a worker for the same
 // room: every send is a full-state, idempotent set built from storage and
 // verified after it is sent, so they converge; what a worker remembers
 // (the last list it confirmed, the viewers it saw) is an optimisation
-// only. A worker that has confirmed nothing (after a restart) treats every
-// failure as narrowing.
+// only, and it skips a send only when that memory says it would change
+// nothing (refreshed every Refresh). A worker that has confirmed nothing
+// (after a restart) treats every failure as narrowing.
 type ViewerReceiveWorker struct {
-	s     *Service
-	l     ViewerReceiveLimits
-	mu    sync.Mutex
-	rooms map[c.Subject]*receiveRoom
-	wake  chan struct{}
+	s       *Service
+	l       ViewerReceiveLimits
+	mu      sync.Mutex
+	rooms   map[c.Subject]*receiveRoom
+	wake    chan struct{}
+	slots   chan struct{}
+	wg      sync.WaitGroup
+	started atomic.Bool
+	jitter  func(time.Duration) time.Duration
 }
 
 // receiveRoom is what the worker remembers of one room.
 type receiveRoom struct {
 	due, settleUntil time.Time
+	running          bool   // a sync is in flight
+	hints            uint64 // hints received; a sync that saw it change re-runs at once
 	backoff          time.Duration
 	failingSince     time.Time     // first failure of the current narrowing run; zero: none
 	room             string        // the provider room the memory below is of
 	applied          p.ReceiveFrom // the last list confirmed applied; nil: unknown
 	viewers          []string      // the last viewer sessions seen
+	sentAt           time.Time     // the last confirmed send
 }
 
 // NewViewerReceiveWorker builds a worker for s. s must have a transport that
@@ -111,14 +146,35 @@ func NewViewerReceiveWorker(s *Service, l ViewerReceiveLimits) (*ViewerReceiveWo
 	if _, ok := s.cf.transport.(p.ReceiveUpdater); !ok {
 		return nil, ErrInvalidConfig
 	}
-	return &ViewerReceiveWorker{s: s, l: l, rooms: map[c.Subject]*receiveRoom{}, wake: make(chan struct{}, 1)}, nil
+	return &ViewerReceiveWorker{
+		s: s, l: l, rooms: map[c.Subject]*receiveRoom{},
+		wake: make(chan struct{}, 1), slots: make(chan struct{}, l.Concurrency),
+		jitter: addJitter,
+	}, nil
+}
+
+// addJitter spreads periodic syncs of many instances: d plus up to 20 %.
+func addJitter(d time.Duration) time.Duration {
+	return d + rand.N(d/5+1)
 }
 
 // Hint asks for a sync of sub's room as soon as possible and opens its
 // settle window: call it after every stage change, revocation, consent
-// change, presence change and video invalidation. It never blocks, and
-// hints for one room coalesce into one sync. Safe for concurrent use.
-func (w *ViewerReceiveWorker) Hint(ctx context.Context, sub c.Subject) {
+// change and video invalidation. It never blocks, and hints for one room
+// coalesce into one sync. Safe for concurrent use.
+func (w *ViewerReceiveWorker) Hint(ctx context.Context, sub c.Subject) { w.hint(ctx, sub, true) }
+
+// HintPresence asks for a sync of sub's room as soon as possible without
+// opening the settle window: call it on presence changes (a viewer joining
+// gets their list on that sync).
+func (w *ViewerReceiveWorker) HintPresence(ctx context.Context, sub c.Subject) {
+	w.hint(ctx, sub, false)
+}
+
+func (w *ViewerReceiveWorker) hint(ctx context.Context, sub c.Subject, settle bool) {
+	if !w.s.admitsViewers(sub) {
+		return // another product's room, or one without viewers: nothing to keep in step
+	}
 	now := w.s.now()
 	w.mu.Lock()
 	r, ok := w.rooms[sub]
@@ -131,18 +187,33 @@ func (w *ViewerReceiveWorker) Hint(ctx context.Context, sub c.Subject) {
 		r = &receiveRoom{}
 		w.rooms[sub] = r
 	}
-	r.due, r.settleUntil = now, now.Add(w.l.Settle)
+	r.due = now
+	r.hints++
+	if settle {
+		r.settleUntil = now.Add(w.l.Settle)
+	}
 	w.mu.Unlock()
+	w.poke()
+}
+
+func (w *ViewerReceiveWorker) poke() {
 	select {
 	case w.wake <- struct{}{}:
 	default:
 	}
 }
 
-// Start runs the worker until ctx is done (it returns ctx's error).
+// Start runs the worker until ctx is done (it returns ctx's error once the
+// syncs in flight have ended). A worker runs once: a second Start returns
+// ErrInvalidRequest.
 func (w *ViewerReceiveWorker) Start(ctx context.Context) error {
+	if !w.started.CompareAndSwap(false, true) {
+		return ErrInvalidRequest
+	}
+	defer w.wg.Wait()
 	for {
-		next := w.runDue(ctx)
+		w.dispatch(ctx)
+		next := w.next()
 		var tick <-chan time.Time
 		stop := func() bool { return false }
 		if !next.IsZero() {
@@ -160,40 +231,74 @@ func (w *ViewerReceiveWorker) Start(ctx context.Context) error {
 	}
 }
 
-// runDue syncs every room that is due now, one after another, and returns
-// the earliest next due instant (zero: nothing tracked).
-func (w *ViewerReceiveWorker) runDue(ctx context.Context) time.Time {
+// dispatch starts a sync for every room due now that has none in flight,
+// while a concurrency slot is free (a room left waiting is started when a
+// slot frees: each finished sync wakes the loop).
+func (w *ViewerReceiveWorker) dispatch(ctx context.Context) {
 	now := w.s.now()
 	w.mu.Lock()
-	var due []c.Subject
+	defer w.mu.Unlock()
 	for sub, r := range w.rooms {
-		if !r.due.After(now) {
-			due = append(due, sub)
+		if r.running || r.due.After(now) {
+			continue
 		}
+		select {
+		case w.slots <- struct{}{}:
+		default:
+			return
+		}
+		r.running = true
+		w.wg.Add(1)
+		go func() {
+			defer w.wg.Done()
+			defer func() { <-w.slots; w.poke() }()
+			w.sync(ctx, sub)
+		}()
 	}
-	w.mu.Unlock()
-	for _, sub := range due {
-		w.sync(ctx, sub)
-	}
+}
+
+// next is the earliest due instant of a room with no sync in flight (zero:
+// none).
+func (w *ViewerReceiveWorker) next() time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var next time.Time
 	for _, r := range w.rooms {
-		if next.IsZero() || r.due.Before(next) {
+		if !r.running && (next.IsZero() || r.due.Before(next)) {
 			next = r.due
 		}
 	}
 	return next
 }
 
-// sync runs one SyncViewerReceive for sub and schedules its next one.
+// sync runs one sync for sub and schedules its next one. A hint that
+// arrived while it ran makes the next one due at once, and keeps the room.
 func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
-	res, err := w.s.SyncViewerReceive(ctx, sub)
-	now := w.s.now()
 	w.mu.Lock()
 	r := w.rooms[sub]
-	if err == nil && res.Idle {
-		delete(w.rooms, sub)
+	seq := r.hints
+	var known *receiveKnown
+	if r.applied != nil && w.s.now().Sub(r.sentAt) < w.l.Refresh {
+		known = &receiveKnown{room: r.room, applied: r.applied, viewers: r.viewers}
+	}
+	w.mu.Unlock()
+	sctx, cancel := context.WithTimeout(ctx, w.l.SyncTimeout)
+	res, err := w.s.syncViewerReceive(sctx, sub, known)
+	cancel()
+	now := w.s.now()
+	w.mu.Lock()
+	r.running = false
+	hinted := r.hints != seq
+	switch {
+	case ctx.Err() != nil:
+		w.mu.Unlock()
+		return // stopping
+	case errors.Is(err, ErrInvalidRequest), err == nil && res.Idle && !hinted:
+		delete(w.rooms, sub) // never syncable, or nothing to keep in step until the next hint
+		w.mu.Unlock()
+		return
+	case err == nil && res.Idle:
+		r.due = now
 		w.mu.Unlock()
 		return
 	}
@@ -204,24 +309,29 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 		r.viewers = res.Viewers
 	}
 	if err == nil {
+		if res.Sent > 0 {
+			r.sentAt = now
+		}
 		r.applied, r.failingSince, r.backoff = res.From, time.Time{}, 0
-		next := now.Add(w.l.Reconcile)
+		next := now.Add(w.jitter(w.l.Reconcile))
 		if now.Before(r.settleUntil) {
-			next = earlier(next, now.Add(w.l.SettleEvery))
+			next = earlier(next, now.Add(w.jitter(w.l.SettleEvery)))
 		}
 		if !res.RecheckAt.IsZero() {
 			next = earlier(next, res.RecheckAt)
 		}
-		r.due = next
+		r.due = w.dueAfter(next, now, hinted)
 		w.mu.Unlock()
 		return
 	}
+	first := r.backoff == 0 // the first failure of a streak is logged; later ones only at debug
 	r.backoff = min(max(2*r.backoff, w.l.MinBackoff), w.l.MaxBackoff)
-	r.due = now.Add(r.backoff)
-	narrowing := r.applied == nil || res.From == nil || narrows(r.applied, res.From) || now.Before(r.settleUntil)
-	if !narrowing {
+	r.due = w.dueAfter(now.Add(r.backoff), now, hinted)
+	narrowing := r.applied != nil && res.From != nil && narrows(r.applied, res.From)
+	unknown := r.applied == nil || res.From == nil || now.Before(r.settleUntil)
+	if !narrowing && (!unknown || p.KindOf(err) == p.KindRateLimited) {
 		w.mu.Unlock()
-		logus.Warningf(ctx, "meetingus viewer receive: update failed (widening; retried): session=%s kind=%s", sub.MeetingID, p.KindOf(err))
+		w.logFailure(ctx, first, "meetingus viewer receive: update failed (not narrowing; retried): session=%s kind=%s", sub.MeetingID, p.KindOf(err))
 		return
 	}
 	if r.failingSince.IsZero() {
@@ -229,12 +339,14 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 	}
 	if now.Sub(r.failingSince) < w.l.EjectAfter || len(r.viewers) == 0 {
 		w.mu.Unlock()
-		logus.Warningf(ctx, "meetingus viewer receive: narrowing update failed (retried): session=%s kind=%s", sub.MeetingID, p.KindOf(err))
+		w.logFailure(ctx, first, "meetingus viewer receive: narrowing update failed (retried): session=%s kind=%s", sub.MeetingID, p.KindOf(err))
 		return
 	}
 	room, viewers := r.room, r.viewers
 	w.mu.Unlock()
-	eerr := w.eject(ctx, room, viewers)
+	ectx, cancel := context.WithTimeout(ctx, w.l.SyncTimeout)
+	eerr := w.eject(ectx, room, viewers)
+	cancel()
 	if eerr != nil {
 		logus.Errorf(ctx, "meetingus viewer receive: narrowing failed and ejecting viewers failed (retried): session=%s viewers=%d kind=%s",
 			sub.MeetingID, len(viewers), p.KindOf(eerr))
@@ -244,11 +356,27 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 		w.l.EjectAfter, sub.MeetingID, len(viewers), p.KindOf(err))
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if r := w.rooms[sub]; r != nil && r.room == room {
+	if r.room == room {
 		// every viewer we knew is gone; anyone who re-enters gets a token
 		// from the stage of their entry (Enter)
 		r.viewers, r.applied, r.failingSince = nil, res.From, time.Time{}
 	}
+}
+
+// dueAfter is next, or now when a hint arrived during the sync.
+func (w *ViewerReceiveWorker) dueAfter(next, now time.Time, hinted bool) time.Time {
+	if hinted {
+		return now
+	}
+	return next
+}
+
+func (w *ViewerReceiveWorker) logFailure(ctx context.Context, first bool, format string, args ...any) {
+	if first {
+		logus.Warningf(ctx, format, args...)
+		return
+	}
+	logus.Debugf(ctx, format, args...)
 }
 
 // eject ejects the sessions in batches; sessions no longer live are fine.

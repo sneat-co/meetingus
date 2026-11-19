@@ -15,7 +15,8 @@ case ":${SHELLOPTS:-}:" in *:xtrace:*) echo "refusing to run with xtrace on (it 
 #   (b) whether an update REPLACES or MERGES a session's canReceive;
 #   (c) canReceive.byUserId in a meeting token is honoured at join;
 #   (d) the SERVER enforces it (no media reaches the viewer), not only the UI;
-#   (e) what an update names a session that is not live (a departed viewer).
+#   (e) what an update names a session that is not live (a departed viewer),
+#       alone and mixed with a live one (is the live entry still applied?).
 #
 # Required environment:
 #   DAILY_API_KEY   test account API key (read from the environment only)
@@ -114,6 +115,11 @@ perm_body() {
 	jq -cn --arg key "$1" --argjson by "$2" \
 		'{data: {($key): {hasPresence: true, canSend: false, canAdmin: false, canReceive: {base: false, byUserId: $by}}}}'
 }
+# perm_body_mixed KEY1 KEY2 BYUSER_JSON: one update naming two sessions.
+perm_body_mixed() {
+	jq -cn --arg k1 "$1" --arg k2 "$2" --argjson by "$3" \
+		'{hasPresence: true, canSend: false, canAdmin: false, canReceive: {base: false, byUserId: $by}} as $e | {data: {($k1): $e, ($k2): $e}}'
+}
 by() { jq -cn --arg a "$USER_A" --arg b "$USER_B" --argjson ra "$1" --argjson rb "$2" '{($a): $ra} + (if $rb == null then {} else {($b): $rb} end)'; }
 
 observe() {
@@ -189,3 +195,7 @@ observe Q47b "V STILL receives B (y = the update MERGES; n = it REPLACES)"
 echo "== restore: explicit false for B"
 call "Q47b update, A true B false" POST "/rooms/$room/update-permissions" perm_body "$SV" "$(by true false)"
 observe Q47b-explicit "V receives A and NOT B"
+echo "== Q47e-mixed: one update naming live V AND a departed session"
+call "Q47e-mixed update, V plus unknown session" POST "/rooms/$room/update-permissions" perm_body_mixed "$SV" "probe-no-such-session" "$(by false true)"
+observe Q47e-mixed "V now receives B and NOT A (y = Daily applies the live entry; n = the whole update was refused: note the HTTP status above)"
+call "Q47e-mixed restore" POST "/rooms/$room/update-permissions" perm_body "$SV" "$(by true false)"

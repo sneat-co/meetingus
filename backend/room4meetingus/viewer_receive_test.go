@@ -471,7 +471,16 @@ func newWorker(t *testing.T, e *env, l ViewerReceiveLimits) *ViewerReceiveWorker
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.jitter = func(d time.Duration) time.Duration { return d }
 	return w
+}
+
+// runDue starts the syncs due now, waits for them and returns the next due
+// instant (what one turn of Start does, synchronously).
+func (w *ViewerReceiveWorker) runDue(ctx context.Context) time.Time {
+	w.dispatch(ctx)
+	w.wg.Wait()
+	return w.next()
 }
 
 func (w *ViewerReceiveWorker) roomOf(sub c.Subject) receiveRoom {
@@ -680,7 +689,7 @@ func TestViewerReceiveWorkerEjectsOnlyOnNarrowing(t *testing.T) {
 func TestViewerReceiveWorkerStart(t *testing.T) {
 	e := newViewerEnv(t)
 	e.admitAs(viewerID, c.KindViewer, 1)
-	w := newWorker(t, e, ViewerReceiveLimits{Settle: time.Millisecond, SettleEvery: time.Millisecond, Reconcile: time.Millisecond,
+	w := newWorker(t, e, ViewerReceiveLimits{Settle: time.Millisecond, SettleEvery: time.Millisecond, Reconcile: time.Millisecond, Refresh: time.Millisecond,
 		MinBackoff: time.Millisecond, MaxBackoff: time.Millisecond})
 	ctx, cancel := context.WithCancel(e.ctx)
 	done := make(chan error, 1)
@@ -810,4 +819,158 @@ func TestViewerReceiveGuestConsent(t *testing.T) {
 	if res.Sent != 1 || !slices.Equal(res.Viewers, []string{v}) || e.fake.Live(e.gate(1).RoomName) != 3 {
 		t.Fatalf("reconnected or not sent: %+v", res)
 	}
+}
+
+// Review round 1 (meetingus#41): another product's rooms are never tracked;
+// a subject that cannot sync is dropped, not retried forever.
+func TestViewerReceiveWorkerIgnoresOtherProducts(t *testing.T) {
+	e := newViewerEnv(t)
+	w := newWorker(t, e, ViewerReceiveLimits{})
+	w.Hint(e.ctx, c.Subject{Product: "other", SpaceID: space, MeetingID: meetingID})
+	w.HintPresence(e.ctx, c.Subject{Product: "other", SpaceID: space, MeetingID: meetingID})
+	if len(w.rooms) != 0 {
+		t.Fatal(w.rooms)
+	}
+	other := c.Subject{Product: "other", SpaceID: space, MeetingID: meetingID}
+	w.rooms[other] = &receiveRoom{} // e.g. a binding removed since the hint
+	if next := w.runDue(e.ctx); !next.IsZero() || len(w.rooms) != 0 {
+		t.Fatal(next, w.rooms)
+	}
+}
+
+// A presence hint syncs at once but does not open the settle window.
+func TestViewerReceiveHintPresence(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(viewerID, c.KindViewer, 1)
+	w := newWorker(t, e, ViewerReceiveLimits{})
+	w.HintPresence(e.ctx, stageSubject)
+	next := w.runDue(e.ctx)
+	if e.tr.receives.Load() != 1 || !next.Equal(e.clk.Now().Add(15*time.Second)) || !w.roomOf(stageSubject).settleUntil.IsZero() {
+		t.Fatal(e.tr.receives.Load(), next)
+	}
+}
+
+// Unchanged list and viewers: no send, until Refresh; a new viewer always
+// gets one.
+func TestViewerReceiveSkipsUnchanged(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(hostID, c.KindHost, 1)
+	e.yes(hostID)
+	e.setStage(stageChange(0, hostID))
+	e.admitAs(viewerID, c.KindViewer, 2)
+	w := newWorker(t, e, ViewerReceiveLimits{Refresh: 20 * time.Second})
+	w.Hint(e.ctx, stageSubject)
+	w.runDue(e.ctx)
+	if e.tr.receives.Load() != 1 {
+		t.Fatal(e.tr.receives.Load())
+	}
+	e.clk.Add(3 * time.Second)
+	w.runDue(e.ctx)
+	if e.tr.receives.Load() != 1 {
+		t.Fatal("resent an unchanged list")
+	}
+	e.admitAs("u_viewer2", c.KindViewer, 3) // a new viewer session
+	e.clk.Add(3 * time.Second)
+	w.runDue(e.ctx)
+	if e.tr.receives.Load() != 2 {
+		t.Fatal("new viewer not sent", e.tr.receives.Load())
+	}
+	e.clk.Add(21 * time.Second) // Refresh
+	w.runDue(e.ctx)
+	if e.tr.receives.Load() != 3 {
+		t.Fatal("not refreshed", e.tr.receives.Load())
+	}
+	k := &receiveKnown{room: "r", applied: p.ReceiveFrom{"a": true}}
+	if k.unchanged("other", p.ReceiveFrom{"a": true}, nil) || !k.unchanged("r", p.ReceiveFrom{"a": true}, nil) {
+		t.Fatal("room not compared")
+	}
+}
+
+// Rate limited during settle, with nothing known to narrow: retried, never
+// ejected (no eject storm under provider pressure); known narrowing still
+// ejects.
+func TestViewerReceiveRateLimitedDoesNotEject(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(hostID, c.KindHost, 1)
+	e.admitAs(viewerID, c.KindViewer, 2)
+	e.tr.receiveErr.Store(p.NewError(p.KindRateLimited, "update_receive", 0))
+	w := newWorker(t, e, ViewerReceiveLimits{})
+	w.Hint(e.ctx, stageSubject)
+	end := e.clk.Now().Add(30 * time.Second)
+	for {
+		next := w.runDue(e.ctx)
+		if next.After(end) {
+			break
+		}
+		e.clk.Set(next)
+	}
+	if e.tr.ejects.Load() != 0 {
+		t.Fatal("ejected on rate limits")
+	}
+}
+
+// A hint during a sync re-runs it at once, even when the sync saw the room
+// idle; a stopped worker leaves the room for the next start.
+func TestViewerReceiveHintDuringSync(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(viewerID, c.KindViewer, 1)
+	w := newWorker(t, e, ViewerReceiveLimits{})
+	w.Hint(e.ctx, stageSubject)
+	e.tr.presenceHook = func() { w.HintPresence(e.ctx, stageSubject) }
+	if next := w.runDue(e.ctx); !next.Equal(e.clk.Now()) {
+		t.Fatal(next)
+	}
+	e.tr.presenceHook = func() {
+		g := e.gate(1)
+		g.State = GateClosed
+		e.put(EpochKey(loc, 1), &g)
+		w.HintPresence(e.ctx, stageSubject)
+	}
+	if next := w.runDue(e.ctx); !next.Equal(e.clk.Now()) || len(w.rooms) != 1 {
+		t.Fatal(next, w.rooms)
+	}
+	e.tr.presenceHook = nil
+	ctx, cancel := context.WithCancel(e.ctx)
+	cancel()
+	w.runDue(ctx)
+	if r := w.roomOf(stageSubject); r.running || len(w.rooms) != 1 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// Concurrency bounds the syncs in flight; a room left waiting stays due.
+func TestViewerReceiveConcurrency(t *testing.T) {
+	e := newViewerEnv(t)
+	e.admitAs(viewerID, c.KindViewer, 1)
+	w := newWorker(t, e, ViewerReceiveLimits{Concurrency: 1})
+	w.Hint(e.ctx, stageSubject)
+	w.Hint(e.ctx, c.Subject{Product: product, SpaceID: space, MeetingID: "sess2"})
+	if next := w.runDue(e.ctx); !next.Equal(e.clk.Now()) || len(w.rooms) != 2 && len(w.rooms) != 1 {
+		t.Fatal(next, len(w.rooms))
+	}
+	w.runDue(e.ctx)
+	if len(w.rooms) != 1 {
+		t.Fatal(len(w.rooms))
+	}
+	if _, err := NewViewerReceiveWorker(e.svc, ViewerReceiveLimits{Concurrency: -1}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatal(err)
+	}
+	if d := addJitter(10 * time.Second); d < 10*time.Second || d > 12*time.Second {
+		t.Fatal(d)
+	}
+}
+
+// A worker starts once.
+func TestViewerReceiveWorkerStartsOnce(t *testing.T) {
+	e := newViewerEnv(t)
+	w := newWorker(t, e, ViewerReceiveLimits{})
+	ctx, cancel := context.WithCancel(e.ctx)
+	done := make(chan error, 1)
+	go func() { done <- w.Start(ctx) }()
+	waitFor(t, w.started.Load)
+	if err := w.Start(ctx); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	cancel()
+	<-done
 }
