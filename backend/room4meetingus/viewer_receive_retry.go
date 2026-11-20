@@ -235,6 +235,7 @@ type DelayedReceiveRetry struct {
 	mu      sync.Mutex
 	delayer delaying.Delayer
 	worker  *ViewerReceiveWorker
+	context func(context.Context) context.Context
 }
 
 var _ ReceiveRetry = (*DelayedReceiveRetry)(nil)
@@ -263,6 +264,14 @@ func (d *DelayedReceiveRetry) bind(w *ViewerReceiveWorker) {
 	d.worker = w
 }
 
+// SetContext sets how a task's context is prepared before it runs (for
+// example the host's database selection); nil runs it as delivered.
+func (d *DelayedReceiveRetry) SetContext(fn func(context.Context) context.Context) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.context = fn
+}
+
 // RetryReceive implements ReceiveRetry: one task, the payload as JSON.
 func (d *DelayedReceiveRetry) RetryReceive(ctx context.Context, task ReceiveRetryTask, delay time.Duration) error {
 	d.mu.Lock()
@@ -282,10 +291,13 @@ func (d *DelayedReceiveRetry) run(ctx context.Context, payload string) error {
 		return nil
 	}
 	d.mu.Lock()
-	w := d.worker
+	w, prepare := d.worker, d.context
 	d.mu.Unlock()
 	if w == nil {
 		return errRetryNoWorker
+	}
+	if prepare != nil {
+		ctx = prepare(ctx)
 	}
 	return w.RunReceiveRetry(ctx, task)
 }

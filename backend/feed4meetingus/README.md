@@ -81,6 +81,19 @@ marked where it applies.
      `room4meetingus.RetryKey(eventID, notBefore)`; the binding must
      schedule at most one task per key (a named task) and treat a repeat as
      success, which collapses the failure path's repeats.
+   - **Production binding: `DelayedRetry`.** `NewDelayedRetry(queue)` is
+     the `EventRetry` backed by the host's delayed tasks
+     (`github.com/strongo/delaying`): `RetryEvent` enqueues one task at
+     `notBefore` (at once when past) carrying the event id; its handler,
+     registered by meetingusext under `RetryTaskKey`
+     ("meetingus-feed-retry"), runs `Process(eventID)` and returns its
+     error so the host runs a failed task again (an unknown event is done,
+     logged). `New` binds the feed's `Process` and clock; `SetContext`
+     prepares the task's context (the host's database selection). The
+     delaying library has no task names, so "one task per `RetryKey`" holds
+     per instance (a repeat of a key still pending there is success, not a
+     second task); a repeat on another instance enqueues a duplicate that
+     `Process` absorbs through `scheduledFor`.
    - **A retry firing a little early is due (carry-over m1, F16b).** A run
      within `TokenSkew` (5 s) before `nextAttemptAt` is the scheduled retry
      itself firing early on a skewed host clock: it processes as due and asks
@@ -285,9 +298,8 @@ transaction.
 
 - The webhook dispatcher in sneat-go, F13: `/v0/commitius/webhook/daily/{mode}`
   must call `Ingest` and forward `NotOurs` bytes to the mentorship handler.
-- Binding `Retry` to a delayed task (at-least-once, retrying a failed task,
-  one task per `RetryKey`), and a sweeper over `ListUnprocessed` + `Process`
-  as the safety net.
+- A sweeper over `ListUnprocessed` + `Process` as the safety net (`Retry`
+  is bound to a delayed task by `DelayedRetry`).
 - The 90-day sweeper of inbox events.
 - The recording interlock (F25) reading `GateRecord.RecordingUnsafe()` and
   the unretired (including superseded) credentials and markers as the safety

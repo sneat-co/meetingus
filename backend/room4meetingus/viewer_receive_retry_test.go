@@ -518,7 +518,9 @@ func TestDelayedReceiveRetry(t *testing.T) {
 		t.Fatal("port not kept")
 	}
 	newWorker(t, e, ViewerReceiveLimits{})
-	if err := fn(e.ctx, task.key()); err != nil { // no room yet: done
-		t.Fatal(err)
+	prepared := false
+	d.SetContext(func(ctx context.Context) context.Context { prepared = true; return ctx })
+	if err := fn(e.ctx, task.key()); err != nil || !prepared { // no room yet: done
+		t.Fatal(err, prepared)
 	}
 }
