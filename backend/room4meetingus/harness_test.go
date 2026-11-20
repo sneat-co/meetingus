@@ -479,6 +479,8 @@ type countingTransport struct {
 	ejectMu                    sync.Mutex
 	ejectSizes                 []int      // the number of session ids of every Eject call
 	ejectIDs                   [][]string // the session ids of every Eject call
+	revokes                    atomic.Int32
+	revokeErr                  atomic.Value // error
 }
 
 func loadErr(v *atomic.Value) error {
@@ -540,6 +542,16 @@ func (t *countingTransport) UpdateReceive(ctx context.Context, room string, ids 
 		return e
 	}
 	return t.Transport.(p.ReceiveUpdater).UpdateReceive(ctx, room, ids, from)
+}
+
+// RevokeSend makes countingTransport a p.SendRevoker: counted, failing
+// with revokeErr.
+func (t *countingTransport) RevokeSend(ctx context.Context, room string, ids ...string) error {
+	t.revokes.Add(1)
+	if e := loadErr(&t.revokeErr); e != nil {
+		return e
+	}
+	return t.Transport.(p.SendRevoker).RevokeSend(ctx, room, ids...)
 }
 
 // StreamInstanceID passes p.StreamInstanceNamer through to the Daily client.

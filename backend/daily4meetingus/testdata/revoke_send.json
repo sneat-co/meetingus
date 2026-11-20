@@ -1,0 +1,24 @@
+{
+  "provisional": true,
+  "name": "revoke_send",
+  "request": {
+    "method": "POST",
+    "path": "/v1/rooms/as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD/update-permissions",
+    "body": {
+      "data": {
+        "fake-session-2": {
+          "canSend": false
+        },
+        "fake-session-4": {
+          "canSend": false
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "status": "sent"
+    }
+  }
+}

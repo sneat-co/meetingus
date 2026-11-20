@@ -467,6 +467,29 @@ until the exit trap stops it.
     to a private temporary file (deleted on exit), reads presence for the
     session ids, then asks for a y/n after the mint and after each update.
     Cost: three connections for a few minutes.
+48a. Send revocation (PROVISIONAL; founder ruling L68, 2026-11-20: a guest
+    who withdraws broadcast consent, or is taken off stage, stops sending
+    before the room writes it). `RevokeSend` (`revoke_send.json`) sends
+    `POST /rooms/:name/update-permissions` with
+    `{"data": {<session id>: {"canSend": false}}}`, one entry per session
+    (at most `p.MaxEjectIDs`), expecting `{"status":"sent"}` (anything else
+    is `KindUnknownOutcome`; idempotent, so retried like a read). Source:
+    Daily docs rooms/session/update-permissions (read 2026-11-20): `data`
+    maps a participant id to "permissions to modify", `canSend` is a boolean
+    or a list of media, no field is required, the answer is
+    `{"status": "sent"}`. Questions, not yet probed: (a) is an entry naming
+    only `canSend` MERGED (presence and receive kept)? The docs list every
+    field as optional but do not say omitted fields are kept; a replace
+    could at worst also drop presence or receive, never grant anything.
+    (b) does the server stop the session's published tracks at once (no
+    outbound RTP in its `chrome://webrtc-internals`), and does a client
+    `setLocalVideo(true)` stay refused? (c) what does a session that is not
+    live answer (item 48 e)? The client reads `"sent"` as success; the room
+    treats `KindNotLive` and `KindNotFound` as nothing to revoke. The fake
+    applies it as a merge (send off, receive and presence kept) and records
+    every applied call (`dailyfake.Fake.PermissionCalls`). **Before AskStage
+    relies on it live, add (a) and (b) to `receive-probe.sh` and record the
+    evidence here.**
 
 ## Answered by the first real Daily run (2026-11-13)
 

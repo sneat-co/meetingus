@@ -461,6 +461,52 @@ derived from the stage, the gate and the attendee records.
 - **Provider gate.** The Daily shapes are provisional until
   `daily4meetingus/testdata/receive-probe.sh` answers README item 48.
 
+## Narrow before the write (founder ruling L68, 2026-11-20, "Approve, accept the gap")
+
+When a guest withdraws broadcast consent, or the host takes the guest off
+stage, the product's WRITE can fail while READS keep working; every reader
+(the receive worker and retry, entry tokens) would then go on serving the
+old state, and the guest's connection is a full sender. So the product
+narrows first, from the request's intent, and only then writes:
+
+```go
+res, err := svc.NarrowNow(ctx, subject, []string{guestUserID})
+// then write the change (and retry the write); err: a provider call failed
+```
+
+- **What it does.** Reads the room, its gate and (when it can) the stage
+  entitlement, then presence. Every live session of an excluded person gets
+  a send revocation (`p.SendRevoker.RevokeSend`, batches of
+  `p.MaxEjectIDs`); nobody else is touched, so the host keeps sending unless
+  the host is excluded. When the binding admits viewers, every view-only
+  viewer gets the worker's full-state `UpdateReceive` with today's
+  entitlement MINUS the excluded (batches of `p.MaxShowConnections`).
+- **Never widens, idempotent, no writes.** The list is the narrower of the
+  stored state and the exclusion; a revocation only removes a right. Any
+  number of instances may repeat it. It writes no record.
+- **Fail closed.** If the stage or consent records cannot be read (or an
+  entitled person holds a slot other than 1), viewers are sent a list that
+  receives nobody (`Narrowing.FailClosed`). If even the room and gate cannot
+  be read, nothing is known to call the provider with: the read error is
+  returned and no provider call is made.
+- **Errors.** A provider failure is returned (both kinds of call are still
+  attempted); a truncated presence listing narrows the sessions shown and
+  returns `p.KindTruncated`. `KindNotLive` and `KindNotFound` (no call) are
+  nothing to narrow. Bad input (no ids, more than 30, a malformed id), an
+  unbound product, or a transport without `p.SendRevoker` is
+  `ErrInvalidRequest`; another account's gate is refused; no room or a gate
+  that is not open is `Idle`.
+- **Accepted gap (i), a bounded window.** Until the product's write lands,
+  storage says the old thing: a later `SyncViewerReceive` (another instance,
+  a new viewer, a delayed retry) can re-widen viewers to the excluded
+  person, and a re-entry of that person gets a sending token from the stale
+  state (the revocation lasts for the session only). Both end when the write
+  lands; the product's retry calls `NarrowNow` again, which revokes a
+  re-entered session too (`TestNarrowNowRejoinFromStaleState`). The receive
+  worker and its retry stay the fail-closed backstop.
+- **Provider gate.** The revocation shape is provisional until
+  `daily4meetingus/testdata/README.md` item 48a is probed.
+
 ## Connection facts
 
 `ApplyConnection` (used by `feed4meetingus`) records one verified provider
