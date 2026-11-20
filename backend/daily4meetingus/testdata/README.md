@@ -484,7 +484,8 @@ until the exit trap stops it.
     (b) does the server stop the session's published tracks at once (no
     outbound RTP in its `chrome://webrtc-internals`), and does a client
     `setLocalVideo(true)` stay refused? (c) what does a session that is not
-    live answer (item 48 e)? The client reads `"sent"` as success; the room
+    live answer (item 48 e)? (d) after a revoke, does the REST presence list
+    still show the session (a replace must not drop `hasPresence`)? The client reads `"sent"` as success; the room
     treats `KindNotLive` and `KindNotFound` as nothing to revoke. The fake
     applies it as a merge (send off, receive and presence kept) and records
     every applied call (`dailyfake.Fake.PermissionCalls`). **Before AskStage
