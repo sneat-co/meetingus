@@ -37,7 +37,9 @@ type ReceiveRetryTask struct {
 	Room string `json:"room,omitempty"`
 	// Viewers are the provider session ids of the view-only viewers to eject
 	// if the narrowing keeps failing: the last viewer sessions seen
-	// (refreshed from presence by every attempt in which presence answered).
+	// (replaced by every attempt whose presence read and gate re-read both
+	// answered with at least one viewer; kept as carried otherwise, including
+	// when presence answered with no viewer).
 	Viewers []string `json:"viewers,omitempty"`
 	// Attempt numbers the task in its chain, from 1 (at most
 	// ViewerReceiveLimits.MaxRetryAttempts).
@@ -182,7 +184,7 @@ func (w *ViewerReceiveWorker) runReceiveRetry(ctx context.Context, sub c.Subject
 	if res.Room != "" {
 		next.Room = res.Room
 	}
-	if len(res.Viewers) > 0 { // presence answered: the view-only viewers now present
+	if len(res.Viewers) > 0 { // presence and the gate re-read answered: the view-only viewers now present
 		next.Viewers = res.Viewers
 	}
 	narrowed := false
