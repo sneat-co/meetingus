@@ -401,7 +401,7 @@ func TestViewerReceiveFailures(t *testing.T) {
 		e, _ := setup(t)
 		e.tr.receiveHook = func() {
 			g, r := e.gate(1), e.room()
-			g.Epoch, g.RoomName, r.CurrentEpoch = 2, "grpt-"+strings.Repeat("z", 40), 2
+			g.Epoch, g.RoomName, r.CurrentEpoch = 2, "as-grpt-"+strings.Repeat("z", 40), 2
 			e.put(EpochKey(loc, 2), &g)
 			e.put(RoomKey(loc), &r)
 		}

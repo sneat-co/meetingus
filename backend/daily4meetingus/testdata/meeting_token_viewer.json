@@ -6,7 +6,7 @@
     "path": "/v1/meeting-tokens",
     "body": {
       "properties": {
-        "room_name": "grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD",
+        "room_name": "as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD",
         "user_id": "abcdefghijklmnopqrstuvwxyz012345-1",
         "nbf": 1800000000,
         "exp": 1800000060,
@@ -35,7 +35,7 @@
   "response": {
     "status": 200,
     "body": {
-      "token": "fake.eyJyIjoiZ3JwdC1hYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODlBQkNEIiwidSI6ImFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1LTEiLCJuYmYiOjE4MDAwMDAwMDAsImV4cCI6MTgwMDAwMDA2MCwianRpIjoxfQ.sig-1"
+      "token": "fake.eyJyIjoiYXMtZ3JwdC1hYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODlBQkNEIiwidSI6ImFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1LTEiLCJuYmYiOjE4MDAwMDAwMDAsImV4cCI6MTgwMDAwMDA2MCwianRpIjoxfQ.sig-1"
     }
   }
 }

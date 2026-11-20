@@ -379,7 +379,7 @@ func TestProviderFaults(t *testing.T) {
 	t.Run("a different room under the name fails the epoch closed", func(t *testing.T) {
 		e := newEnv(t)
 		e.svc.entropy = fixedNames(1)
-		name, _ := p.GroupRoomName(p.ModeTest, fixedNames(1))
+		name, _ := p.GroupRoomName(p.DefaultRoomNamePrefix, p.ModeTest, fixedNames(1))
 		if _, err := e.tr.Transport.EnsureRoom(context.Background(), name, p.GroupProfile(tStart.Add(2*time.Hour))); err != nil {
 			t.Fatal(err)
 		}
@@ -553,7 +553,7 @@ func TestInconsistentStorageFailsClosed(t *testing.T) {
 		"entropy failure": {func(e *env) { e.svc.entropy = bytes.NewReader(nil) }, c.ReasonProviderUnavailable},
 		"locator collision": {func(e *env) {
 			e.svc.entropy = fixedNames(1)
-			name, _ := p.GroupRoomName(p.ModeTest, fixedNames(1))
+			name, _ := p.GroupRoomName(p.DefaultRoomNamePrefix, p.ModeTest, fixedNames(1))
 			e.put(LocatorKey("acct1", "test", name), &LocatorRecord{RoomName: name})
 		}, c.ReasonStorageUnavailable},
 		"room without gate": {func(e *env) { e.put(RoomKey(loc), &RoomRecord{CurrentEpoch: 1}) }, c.ReasonStorageUnavailable},

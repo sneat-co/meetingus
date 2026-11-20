@@ -26,10 +26,10 @@ import (
 )
 
 const (
-	room    = "grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+	room    = "as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
 	aliasA  = "abcdefghijklmnopqrstuvwxyz012345"
 	aliasB  = "bcdefghijklmnopqrstuvwxyz0123456"
-	ghost   = "grpt-ghost01234567890123456789012345678901234"
+	ghost   = "as-grpt-ghost01234567890123456789012345678901234"
 	legacy  = "0123456789abcdef0123456789abcdef"
 	baseURL = "http://127.0.0.1/v1"
 	apiKey  = "fake-api-key"
@@ -236,7 +236,7 @@ func TestContractTokenAndPresence(t *testing.T) {
 	fx := loadFixture(t, "meeting_token")
 	c := mk(t, cfg(serving(t, fx)))
 	cred, err := c.IssueEntryToken(context.Background(), p.TokenRequest{Room: room, Alias: al(t, aliasA), Slot: 1, NotBefore: t0, Expires: t0.Add(time.Minute)})
-	if err != nil || cred.Reveal() != "fake.eyJyIjoiZ3JwdC1hYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODlBQkNEIiwidSI6ImFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1LTEiLCJuYmYiOjE4MDAwMDAwMDAsImV4cCI6MTgwMDAwMDA2MCwianRpIjoxfQ.sig-1" || !cred.ExpiresAt().Equal(t0.Add(time.Minute)) {
+	if err != nil || cred.Reveal() != "fake.eyJyIjoiYXMtZ3JwdC1hYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejAxMjM0NTY3ODlBQkNEIiwidSI6ImFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1LTEiLCJuYmYiOjE4MDAwMDAwMDAsImV4cCI6MTgwMDAwMDA2MCwianRpIjoxfQ.sig-1" || !cred.ExpiresAt().Equal(t0.Add(time.Minute)) {
 		t.Fatal(cred, err)
 	}
 	fx = loadFixture(t, "presence")
@@ -1323,7 +1323,7 @@ func TestSetRoomExpiryNeverWritesToClosedOrDifferentRooms(t *testing.T) {
 func TestGroupRoomModeIsEnforcedBeforeAnyRequest(t *testing.T) {
 	requests := 0
 	c := mk(t, cfg(rt(func(*http.Request) (*http.Response, error) { requests++; return resp(200, "{}"), nil })))
-	live := strings.Replace(room, "grpt-", "grpl-", 1)
+	live := strings.Replace(room, "as-grpt-", "as-grpl-", 1)
 	tooShort := room[:len(room)-1]
 	ctx := context.Background()
 	for _, name := range []string{legacy, live, tooShort, "", "bad", strings.ToUpper(room)} {

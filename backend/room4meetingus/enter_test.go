@@ -86,7 +86,7 @@ func TestHarnessDetectsViolations(t *testing.T) {
 func TestHappyPath(t *testing.T) {
 	e := newEnv(t)
 	res := e.mustAdmit("u1", 1)
-	if res.RoomURL == "" || !strings.HasPrefix(res.RoomURL, "https://fake.daily.test/grpt-") || res.Attempt != AttemptAdmitted ||
+	if res.RoomURL == "" || !strings.HasPrefix(res.RoomURL, "https://fake.daily.test/as-grpt-") || res.Attempt != AttemptAdmitted ||
 		res.Admission != AdmissionMinted || res.CredentialExpiresAt != e.clk.Now().Add(DefaultTokenLifetime) ||
 		res.ClosesAt != tStart.Add(30*time.Minute) || res.OpensAt != tStart.Add(-5*time.Minute) || res.StartsAt != tStart {
 		t.Fatalf("%+v", res)

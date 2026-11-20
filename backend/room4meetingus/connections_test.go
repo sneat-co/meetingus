@@ -87,7 +87,7 @@ func TestApplyConnectionUnmatched(t *testing.T) {
 		mut  func(*ConnectionInput)
 		want ConnectionOutcome
 	}{
-		"unknown room":      {func(in *ConnectionInput) { in.RoomName = "grpt-" + strings.Repeat("x", 40) }, ConnectionUnknownRoom},
+		"unknown room":      {func(in *ConnectionInput) { in.RoomName = "as-grpt-" + strings.Repeat("x", 40) }, ConnectionUnknownRoom},
 		"other account":     {func(in *ConnectionInput) { in.Account = "acct2" }, ConnectionUnknownRoom},
 		"other mode":        {func(in *ConnectionInput) { in.Mode = string(p.ModeLive) }, ConnectionUnknownRoom},
 		"bad user id":       {func(in *ConnectionInput) { in.ProviderUserID = "nobody" }, ConnectionUnknownIdentity},
@@ -118,14 +118,14 @@ func TestApplyConnectionUnmatched(t *testing.T) {
 	}
 	e.put(LocatorKey("acct1", string(p.ModeTest), f.room), &lr)
 	g := e.gate(1)
-	g.RoomName = "grpt-" + strings.Repeat("y", 40)
+	g.RoomName = "as-grpt-" + strings.Repeat("y", 40)
 	e.put(EpochKey(loc, 1), &g)
 	if res := e.mustApply(ok); res.Outcome != ConnectionUnknownEpoch {
 		t.Fatal(res)
 	}
 	// a locator that names another room (digest collision stand-in)
 	lr3 := lr
-	lr3.RoomName = "grpt-" + strings.Repeat("z", 40)
+	lr3.RoomName = "as-grpt-" + strings.Repeat("z", 40)
 	e.put(LocatorKey("acct1", string(p.ModeTest), f.room), &lr3)
 	if res := e.mustApply(ok); res.Outcome != ConnectionUnknownRoom {
 		t.Fatal(res)

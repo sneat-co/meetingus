@@ -323,7 +323,7 @@ func TestReceiveRetryHandlerPaths(t *testing.T) {
 	})
 	t.Run("a new epoch ends the chain", func(t *testing.T) {
 		e, task := base(t)
-		task.Room, task.Target = "grpt-another", ""
+		task.Room, task.Target = "as-grpt-another", ""
 		e.clk.Set(task.FirstFailure.Add(20 * time.Second))
 		if err := e.w.RunReceiveRetry(e.ctx, task); err != nil || len(e.rec.all()) != 1 || len(e.ejected()) != 0 {
 			t.Fatal(err)

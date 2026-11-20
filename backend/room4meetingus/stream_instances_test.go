@@ -93,3 +93,19 @@ func TestStreamInstanceIDsRefusals(t *testing.T) {
 		}
 	})
 }
+
+// The room names it creates carry the configured product prefix.
+func TestRoomNamePrefix(t *testing.T) {
+	e := newEnv(t, WithRoomNamePrefix("cm-"))
+	e.clk.Set(tStart)
+	e.join(e.mustAdmit("u1", 1))
+	if room := e.gate(e.currentEpoch()).RoomName; !strings.HasPrefix(room, "cm-grpt-") || e.svc.RoomNamePrefix() != "cm-" {
+		t.Fatal(room)
+	}
+	if _, err := New(append(validOpts(), WithRoomNamePrefix("grp"))...); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatal(err)
+	}
+	if svc, _ := New(validOpts()...); svc.RoomNamePrefix() != "as-" {
+		t.Fatal(svc.RoomNamePrefix())
+	}
+}

@@ -27,7 +27,7 @@ func TestReview4RetryFiringWithinSkewIsDue(t *testing.T) {
 		retry := &recordingRetry{}
 		e.feed.cf.Retry = retry
 		e.admitted("u1", 1)
-		r := e.deliver(e.signed(join("x", "grpt-"+strings.Repeat("Q", 40), e.userID("u1", 1), "s", e.clk.Now()).body()))
+		r := e.deliver(e.signed(join("x", "as-grpt-"+strings.Repeat("Q", 40), e.userID("u1", 1), "s", e.clk.Now()).body()))
 		due := *e.inbox(r.EventID).NextAttemptAt
 		e.clk.Add(due.Sub(e.clk.Now()) - provider4meetingus.TokenSkew - time.Second) // outside the skew: early, nothing happens
 		if st, err := e.feed.Process(e.ctx, r.EventID); err != nil || st != StateUnmatched || e.inbox(r.EventID).Attempts != 1 {

@@ -43,7 +43,8 @@ func call(f func()) {
 func New(opts ...Option) (*Service, error) {
 	cf := config{lifetime: DefaultTokenLifetime, admissionTTL: DefaultAdmissionTTL, presenceTTL: DefaultPresenceTTL,
 		freshness: DefaultPresenceFreshness, claimTTL: DefaultClaimTTL, poll: DefaultPollInterval, sleep: sleepTimer,
-		readback: DefaultReadbackInterval, confirm: DefaultConfirmInterval, sweep: DefaultSweepInterval}
+		readback: DefaultReadbackInterval, confirm: DefaultConfirmInterval, sweep: DefaultSweepInterval,
+		roomPrefix: p.DefaultRoomNamePrefix}
 	for _, o := range opts {
 		o(&cf)
 	}

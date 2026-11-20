@@ -87,9 +87,13 @@ Errors
     unknown outcome for a mutation?
 
 Hard-wired choices to confirm (not questions of shape)
-21. Room names `grpl-`/`grpt-` + 40 base64url chars (45) are accepted by Daily
-    (the seed's mentorship names are 32 chars). One client per mode only touches
-    names of its own mode.
+21. Room names `{prefix}grpl-`/`{prefix}grpt-` + 40 base64url chars (48 with
+    the default product prefix `as-`; founder ruling 2026-11-20, the prefix is
+    configuration: `room4meetingus.WithRoomNamePrefix`) are accepted by Daily
+    (the seed's mentorship names are 32 chars). One client per mode only
+    touches names of its own mode, under any product prefix. The fixtures use
+    `as-grpt-…`. The bare form (`grpt-…`) is no longer a group room: no room
+    of that form was ever created in production, so there is no migration.
 22. Does the recording lifecycle (start, stop, in-flight states, failed stop) have an
     observable provider state separate from `enable_recording` room config? The fake
     keeps an explicit recording state machine (off, starting, recording, stopping,

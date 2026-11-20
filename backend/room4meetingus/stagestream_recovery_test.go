@@ -39,7 +39,7 @@ func recoveryEpochs(t *testing.T, n int) (*env, *StageStream, *fakeStreamer, []s
 	e.get(RoomKey(loc), &rr)
 	names := []string{g.RoomName}
 	for i := 2; i <= n; i++ {
-		name, err := p.NewGroupRoomName(e.svc.cf.mode)
+		name, err := p.NewGroupRoomName(p.DefaultRoomNamePrefix, e.svc.cf.mode)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +178,7 @@ func TestRecoveryInvalidRecords(t *testing.T) {
 		"bad-name":     func(e *env, _ []string) { g := e.gate(2); g.RoomName = "bad"; e.put(EpochKey(loc, 2), &g) },
 		"name-mode": func(e *env, _ []string) {
 			g := e.gate(2)
-			g.RoomName = "grpl-" + g.RoomName[5:]
+			g.RoomName = "as-grpl-" + g.RoomName[5:]
 			e.put(EpochKey(loc, 2), &g)
 		},
 		"duplicate":       func(e *env, n []string) { g := e.gate(2); g.RoomName = n[0]; e.put(EpochKey(loc, 2), &g) },

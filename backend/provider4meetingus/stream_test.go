@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	streamRoom   = "grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+	streamRoom   = "as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
 	streamURL    = "rtmps://live.example.test:443/app/path-secret-9f3"
 	streamKey    = "key-7Hq2-PRIVATE-x9"
 	streamURLSec = "path-secret-9f3"

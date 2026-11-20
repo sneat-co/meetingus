@@ -47,8 +47,10 @@ marked where it applies.
      dispatcher, never at `room_provider_events` directly.**
    - The signed verification envelope `{"test":"test"}` gets 200 in every
      configuration. Unsigned, it gets 401.
-3. **Other-mode group room: refused.** A signed event of a `grpl-` room on
-   the test feed, or of a `grpt-` room on the live feed:
+3. **Other-mode group room: refused.** A signed event of a `{prefix}grpl-`
+   room (for example `as-grpl-…`; any product prefix, see
+   `p.ParseGroupRoomName`) on the test feed, or of a `{prefix}grpt-` room on
+   the live feed:
    - is not stored and not processed;
    - is logged at ERROR;
    - gets 200 `discarded`. A provider retry can never fix it, and failing

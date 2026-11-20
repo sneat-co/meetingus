@@ -9,7 +9,7 @@
     "id": "rec-sta-c3df927c-f738-4471-a2b7-066fa7e95a6b-1700000100",
     "event_ts": 1800000100.0,
     "payload": {
-      "room": "grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD",
+      "room": "as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD",
       "recording_id": "c3df927c-f738-4471-a2b7-066fa7e95a6b",
       "start_ts": 1800000100
     }

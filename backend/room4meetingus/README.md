@@ -239,7 +239,12 @@ Admission states: `pending`, `minting`, `held` (reserved), `minted`, `joined`
    `EndsAt + ExtensionMinutes` everything is `ended`. The provider room
    expiry is `EndsAt + ExtensionMinutes`, truncated to whole seconds.
 10. **Room name and locator.** The name comes from crypto entropy
-    (`GroupRoomName`); an entropy failure is `provider_unavailable`. An
+    (`GroupRoomName`): the product prefix (`WithRoomNamePrefix`, default
+    `as-`, founder ruling 2026-11-20, so the Daily webhook dispatcher can
+    route by it), `grpl-`/`grpt-` for the mode, then 40 base64url
+    characters. Rooms named before the prefix (`grpt-…`) are no longer
+    recognised; none exists in production, so nothing is migrated. An
+    entropy failure is `provider_unavailable`. An
     existing locator under the generated name is `storage_unavailable` (an
     operational error, never resolved by priority).
 11. **One provider claimant.** The gate's provider record holds a claim for

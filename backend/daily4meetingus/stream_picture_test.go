@@ -16,7 +16,7 @@ import (
 
 // portraitID is UUIDv5(URL namespace, "meetingus-live-stream:"+room+"/portrait"),
 // computed independently (Python uuid.uuid5).
-const portraitID = "3def38ef-8e76-5e6a-8d26-4f69714f5d61"
+const portraitID = "5435b7cb-d9f0-5b5c-98cd-825a1c97781e"
 
 const bgURL = "https://media.sneat.co/m/abc123/stream-portrait"
 

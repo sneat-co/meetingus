@@ -30,7 +30,7 @@ const (
 	mark       = "🎙️ AskStage.tv  @chan"
 	// instanceID is UUIDv5(URL namespace, "meetingus-live-stream:"+room),
 	// computed independently (Python uuid.uuid5).
-	instanceID = "d20fd424-648c-5294-a86e-b29767cb5185"
+	instanceID = "657b648b-7cec-531d-aac2-258bfc5bb315"
 )
 
 func secretsIn(s string) []string {
@@ -269,7 +269,7 @@ func TestStreamValidationBeforeAnyCall(t *testing.T) {
 	s := &streamServer{}
 	c := streamClient(t, s, nil)
 	ctx := context.Background()
-	other := "grpl-abcdefghijklmnopqrstuvwxyz0123456789ABCD" // live-mode room on a test-mode client
+	other := "as-grpl-abcdefghijklmnopqrstuvwxyz0123456789ABCD" // live-mode room on a test-mode client
 	for _, r := range []string{legacy, other} {
 		x := startReq()
 		x.Room = r

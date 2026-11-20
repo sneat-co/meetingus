@@ -216,7 +216,7 @@ func TestReviewUnmatchedBackoffAndExpiry(t *testing.T) {
 	e.admitted("u1", 1)
 	const k = 30
 	for i := range k {
-		other := "grpt-" + strings.Repeat(string(rune('A'+i%26)), 39) + fmt.Sprint(i%10)
+		other := "as-grpt-" + strings.Repeat(string(rune('A'+i%26)), 39) + fmt.Sprint(i%10)
 		e.deliver(e.signed(join(fmt.Sprintf("x%d", i), other, e.userID("u1", 1), "s", e.clk.Now()).body()))
 	}
 	if n := len(retry.all()); n != k {
@@ -363,7 +363,7 @@ func TestReviewRetryPortFailures(t *testing.T) {
 	e := newEnv(t)
 	e.admitted("u1", 1)
 	e.feed.cf.Retry = &recordingRetry{err: errors.New("queue down")}
-	e.deliver(e.signed(join("x", "grpt-"+strings.Repeat("Q", 40), e.userID("u1", 1), "s", e.clk.Now()).body()))
+	e.deliver(e.signed(join("x", "as-grpt-"+strings.Repeat("Q", 40), e.userID("u1", 1), "s", e.clk.Now()).body()))
 	if !strings.Contains(logs.all(), "retry not scheduled") {
 		t.Fatal(logs.all())
 	}
