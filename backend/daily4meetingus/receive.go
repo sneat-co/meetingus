@@ -47,6 +47,54 @@ func (c *Client) UpdateReceive(ctx context.Context, room string, sessionIDs []st
 		}
 		data[id] = receivePermissions{Presence: true, Receive: viewerReceive{ByUserID: from}}
 	}
+	return c.updatePermissions(ctx, op, room, data)
+}
+
+var _ p.SendRevoker = (*Client)(nil)
+
+// revokeSendPermissions is one session's entry of a send revocation: only
+// canSend, false. No other field is named, so the update cannot grant
+// presence, admin or anything to receive.
+type revokeSendPermissions struct {
+	Send bool `json:"canSend"`
+}
+
+// RevokeSend stops live sessions sending (POST /rooms/{room}/update-permissions,
+// body {"data": {<session id>: {"canSend": false}}}; docs
+// rooms/session/update-permissions: data maps a participant (session) id to
+// the permissions to modify, every field optional, canSend a boolean or a
+// list of media). It names canSend only, so whether Daily merges the update
+// into the session's permissions or replaces them, the session ends up
+// sending nothing and gains nothing. It is idempotent, so it is retried like
+// a read (transport failures, 5xx and 429), while every undetermined answer
+// stays KindUnknownOutcome. Daily answers {"status":"sent"}; any other 2xx
+// answer is KindUnknownOutcome. Session ids, a duplicate among them, and more
+// than p.MaxEjectIDs of them are checked before any HTTP call.
+//
+// PROVISIONAL (testdata README item 48a): that a partial entry is merged
+// (the docs mark every field optional but do not say omitted fields are
+// kept; a replace would at worst also drop the session's presence or
+// receive rights, never widen them), that the server stops the session's
+// tracks, and what a session that is not live answers (Daily has not been
+// seen to answer KindNotLive here: "sent" is success).
+func (c *Client) RevokeSend(ctx context.Context, room string, sessionIDs ...string) error {
+	const op = "revoke_send"
+	if !c.group(room) || len(sessionIDs) == 0 || len(sessionIDs) > maxEjectIDs {
+		return p.NewError(p.KindInvalidRequest, op, 0)
+	}
+	data := make(map[string]revokeSendPermissions, len(sessionIDs))
+	for _, id := range sessionIDs {
+		if _, dup := data[id]; dup || !p.ValidOpaqueID(id) {
+			return p.NewError(p.KindInvalidRequest, op, 0)
+		}
+		data[id] = revokeSendPermissions{}
+	}
+	return c.updatePermissions(ctx, op, room, data)
+}
+
+// updatePermissions posts one update-permissions body ({"data": data}) as an
+// idempotent set: retried like a read, confirmed only by {"status":"sent"}.
+func (c *Client) updatePermissions(ctx context.Context, op, room string, data any) error {
 	resp, err := send[struct {
 		Status string `json:"status"`
 	}](c, ctx, op, http.MethodPost, "/rooms/"+room+"/update-permissions", map[string]any{"data": data}, true, true)

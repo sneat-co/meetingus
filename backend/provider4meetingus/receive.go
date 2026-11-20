@@ -44,3 +44,24 @@ func (r ReceiveFrom) Validate() error {
 type ReceiveUpdater interface {
 	UpdateReceive(ctx context.Context, room string, sessionIDs []string, from ReceiveFrom) error
 }
+
+// SendRevoker is an optional Transport capability: it stops live sessions
+// publishing camera, microphone and screen, without them reconnecting
+// (founder ruling L68, 2026-11-20: a guest who withdraws broadcast consent,
+// or is taken off stage, stops sending BEFORE the room writes it).
+//
+// RevokeSend sets, for every given provider session (1..MaxEjectIDs, each as
+// Presence lists it), "may not send", leaving its presence and what it
+// receives as they are. It only ever narrows: it never grants a right, so it
+// may be retried and sent again by any number of writers. A session that is
+// no longer live is nothing to revoke: a provider that can tell answers
+// KindNotLive, which callers read as done. A room that has no call is
+// KindNotFound (nobody is sending). Other errors follow Transport's three
+// classes; an answer the provider does not confirm is KindUnknownOutcome.
+//
+// The revocation lasts for the session only: a rejoin with a new entry
+// token sends again if that token lets it. Entry tokens are the caller's
+// to withhold.
+type SendRevoker interface {
+	RevokeSend(ctx context.Context, room string, sessionIDs ...string) error
+}

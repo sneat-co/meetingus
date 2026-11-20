@@ -190,6 +190,7 @@ type Fake struct {
 	expired   map[string]bool // names of rooms removed at their expiry (DELETE still answers 200)
 	// permUpdates is the update-permissions behaviour (WithPermissionUpdates).
 	permUpdates PermissionUpdates
+	permCalls   []PermissionCall // applied update-permissions calls (PermissionCalls)
 }
 
 // DefaultPresenceLag is how long the fake's presence keeps listing an ended
@@ -825,14 +826,48 @@ func mergeInto(dst, src map[string]bool) map[string]bool {
 	return dst
 }
 
+// PermissionCall is one update-permissions request the fake applied (a 200
+// answer), in arrival order: the room, the session ids it named (sorted),
+// and either RevokeSend (a send revocation, {"canSend": false} for every
+// session) or, for a view-only update, ByUserID: each session's
+// canReceive.byUserId as sent (nil when none was sent).
+type PermissionCall struct {
+	Room       string
+	Sessions   []string
+	RevokeSend bool
+	ByUserID   map[string]map[string]bool
+}
+
+// PermissionCalls returns a copy of every applied update-permissions call.
+func (f *Fake) PermissionCalls() []PermissionCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]PermissionCall, 0, len(f.permCalls))
+	for _, pc := range f.permCalls {
+		pc.Sessions = slices.Clone(pc.Sessions)
+		if pc.ByUserID != nil {
+			by := make(map[string]map[string]bool, len(pc.ByUserID))
+			for k, v := range pc.ByUserID {
+				by[k] = maps.Clone(v)
+			}
+			pc.ByUserID = by
+		}
+		out = append(out, pc)
+	}
+	return out
+}
+
 // updatePermissions handles POST /rooms/{room}/update-permissions with
 // {"data": {<session id>: {hasPresence, canSend, canAdmin, canReceive}}}
 // (docs rooms/session/update-permissions). The fake accepts only what the
-// room ever sends, strictly: view-only permissions (presence on, send and
-// admin off, a canReceive object) for at least one session. Keys that name
-// no live session of the room are ignored (PROVISIONAL, like an eject of a
-// departed session: probe question e). A room with no call answers 404.
-// The answer is {"status":"sent"}.
+// room ever sends, strictly, for at least one session: either view-only
+// permissions (presence on, send and admin off, a canReceive object) for
+// every session, or a send revocation ({"canSend": false} and nothing else,
+// which leaves presence and receive as they were) for every session; a
+// request mixing the two is refused. Keys that name no live session of the
+// room are ignored (PROVISIONAL, like an eject of a departed session: probe
+// question e). A room with no call answers 404. The answer is
+// {"status":"sent"}; every applied call is recorded (PermissionCalls).
 func (f *Fake) updatePermissions(name string, in []byte) (int, []byte) {
 	r, ok := f.rooms[name]
 	if !ok {
@@ -847,6 +882,8 @@ func (f *Fake) updatePermissions(name string, in []byte) (int, []byte) {
 		return apiError(http.StatusBadRequest, "invalid update-permissions request")
 	}
 	updates := map[string]perms{}
+	revokes := 0
+	call := PermissionCall{Room: name, ByUserID: map[string]map[string]bool{}}
 	for id, raw := range req.Data {
 		var e struct {
 			Presence *bool           `json:"hasPresence"`
@@ -856,19 +893,35 @@ func (f *Fake) updatePermissions(name string, in []byte) (int, []byte) {
 		}
 		d := json.NewDecoder(bytes.NewReader(raw))
 		d.DisallowUnknownFields()
-		if d.Decode(&e) != nil || e.Presence == nil || !*e.Presence || e.Send == nil || *e.Send || e.Admin == nil || *e.Admin {
-			return apiError(http.StatusBadRequest, "only view-only permissions are accepted")
+		if d.Decode(&e) != nil {
+			return apiError(http.StatusBadRequest, "invalid update-permissions entry")
+		}
+		call.Sessions = append(call.Sessions, id)
+		if e.Presence == nil && e.Admin == nil && e.Receive == nil && e.Send != nil && !*e.Send {
+			revokes++
+			continue
+		}
+		if e.Presence == nil || !*e.Presence || e.Send == nil || *e.Send || e.Admin == nil || *e.Admin {
+			return apiError(http.StatusBadRequest, "only view-only permissions or a send revocation are accepted")
 		}
 		u, ok := parseReceive(e.Receive)
 		if !ok {
 			return apiError(http.StatusBadRequest, "invalid canReceive")
 		}
 		updates[id] = u
+		call.ByUserID[id] = maps.Clone(u.byUser)
+	}
+	if revokes > 0 && len(updates) > 0 {
+		return apiError(http.StatusBadRequest, "a send revocation cannot be mixed with view-only updates")
 	}
 	if len(r.sessions) == 0 {
 		return reply(http.StatusNotFound, map[string]string{"error": "not-found", "info": "room " + name + " does not seem to be hosting a call currently"})
 	}
 	for _, s := range r.sessions {
+		if _, named := req.Data[s.id]; named && revokes > 0 {
+			s.perms.send = false
+			continue
+		}
 		u, ok := updates[s.id]
 		switch {
 		case !ok:
@@ -878,7 +931,29 @@ func (f *Fake) updatePermissions(name string, in []byte) (int, []byte) {
 			s.perms = s.perms.merge(u)
 		}
 	}
+	slices.Sort(call.Sessions)
+	if revokes > 0 {
+		call.RevokeSend, call.ByUserID = true, nil
+	}
+	f.permCalls = append(f.permCalls, call)
 	return reply(http.StatusOK, map[string]string{"status": "sent"})
+}
+
+// Sends reports whether the live session sessionID may send (its entry
+// token's canSend, cleared by a send revocation). A session that is not live
+// sends nothing.
+func (f *Fake) Sends(sessionID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.purge()
+	for _, r := range f.rooms {
+		for _, s := range r.sessions {
+			if s.id == sessionID {
+				return s.perms.send
+			}
+		}
+	}
+	return false
 }
 
 // Receives reports whether the live session sessionID may receive the

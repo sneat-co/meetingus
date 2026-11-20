@@ -412,6 +412,18 @@ func TestReceiveRetryHandlerPaths(t *testing.T) {
 			t.Fatal(got)
 		}
 	})
+	t.Run("no viewer known past EjectAfter: logged, the chain goes on", func(t *testing.T) {
+		e, task := base(t)
+		task.Viewers = nil
+		e.db.fault = func(op, key string) error { return errors.New("storage down") }
+		e.clk.Set(task.FirstFailure.Add(10 * time.Second))
+		if err := e.w.RunReceiveRetry(e.ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.ejected()) != 0 || e.rec.last(t).Attempt != 2 || !strings.Contains(logs.all(), "no viewer session is known to eject (retry task)") {
+			t.Fatal("blind retry failure not logged, or ejected")
+		}
+	})
 	t.Run("eject fails: the chain goes on", func(t *testing.T) {
 		e, task := base(t)
 		e.tr.ejectErr.Store(p.NewError(p.KindUnavailable, "eject", 0))
