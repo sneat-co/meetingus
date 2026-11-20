@@ -87,7 +87,8 @@ type Narrowing struct {
 // product, or a transport without p.SendRevoker is ErrInvalidRequest; a gate
 // of another provider account or mode is refused like SyncViewerReceive's.
 //
-// The caller then writes the change, and keeps retrying the write: see the
+// The caller then writes the change whatever NarrowNow returned (no error
+// here is a reason to skip the write), and keeps retrying the write: see the
 // accepted gap in this file's header. Like SyncViewerReceive it makes no
 // caller check: only trusted host code may call it.
 func (s *Service) NarrowNow(ctx context.Context, sub c.Subject, exclude []string) (Narrowing, error) {

@@ -488,7 +488,7 @@ until the exit trap stops it.
     treats `KindNotLive` and `KindNotFound` as nothing to revoke. The fake
     applies it as a merge (send off, receive and presence kept) and records
     every applied call (`dailyfake.Fake.PermissionCalls`). **Before AskStage
-    relies on it live, add (a) and (b) to `receive-probe.sh` and record the
+    relies on it live, add (a) to (d) to `receive-probe.sh` and record the
     evidence here.**
 
 ## Answered by the first real Daily run (2026-11-13)
