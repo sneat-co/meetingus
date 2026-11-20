@@ -6,6 +6,7 @@ import (
 
 	"github.com/sneat-co/meetingus/backend/api4meetingus"
 	"github.com/sneat-co/meetingus/backend/const4meetingus"
+	"github.com/sneat-co/meetingus/backend/dispatch4meetingus"
 	"github.com/sneat-co/meetingus/backend/feed4meetingus"
 	"github.com/sneat-co/meetingus/backend/room4meetingus"
 	"github.com/sneat-co/meetingus/backend/roomagenda4meetingus"
@@ -78,6 +79,11 @@ type RoomModule struct {
 	// does not register Config calls it once itself (never both: a key is
 	// registered once). Nil when there is nothing to register.
 	RegisterDelays func(mustRegister func(key string, fn any) delaying.Delayer)
+	// DailyRoute registers meetingus with the shared Daily webhook
+	// dispatcher (dispatch4meetingus.Config.Products): the room's
+	// RoomNamePrefix and a handler that ingests through the SAME Feed as
+	// Config's provider-event route. Nil without a feed.
+	DailyRoute *dispatch4meetingus.Route
 }
 
 // NewRoomModule is ModuleWithRoom that also returns the room service. It is
@@ -110,6 +116,7 @@ func moduleWithRoom(svc *room4meetingus.Service) (RoomModule, error) {
 			return RoomModule{}, err
 		}
 		m.ProcessProviderEvent = feed.Process
+		m.DailyRoute = &dispatch4meetingus.Route{Prefix: svc.RoomNamePrefix(), Handler: api4meetingus.DailyProduct(feed)}
 		routes = append(routes, extension.RegisterRoutes(func(handle extension.HTTPHandleFunc) {
 			api4meetingus.RegisterProviderEventsRoute(handle, feed)
 		}))

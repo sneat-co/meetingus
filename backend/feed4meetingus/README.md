@@ -296,10 +296,33 @@ its credential-log entries if it changed, and the inbox record. All writes
 are whole documents with distinct keys. Fact reads use one read-only
 transaction.
 
+## Host dispatcher (F13): `dispatch4meetingus`
+
+One Daily webhook URL serves every product (founder rulings 2026-11-20).
+`dispatch4meetingus.New(Config{Now, Secrets, Products, Default})` reads the
+body once (64 KiB; 413 larger, 400 unreadable), verifies it against every
+configured secret (each tagged with its mode: the secret that verifies
+decides test or live, never the URL path), answers the signed
+`{"test":"test"}` envelope 200 itself, and answers any unverified body 401
+without routing it anywhere. A verified event goes by room-name prefix to
+its product (`Route{Prefix, Handler}`; prefixes are configuration,
+non-empty, and a duplicate or overlap is refused); every other name, and an
+event the product declines, goes to the `Default` handler (CommittedMe,
+whose room names are 32 random base64url characters with no prefix). Every
+handler receives the original request: same method, URL, headers and a
+byte-identical body, so CommittedMe's handler verifies it itself exactly as
+before. meetingus's product is `meetingusext.RoomModule.DailyRoute`
+(`api4meetingus.DailyProduct` over the same Feed, under the room's
+`RoomNamePrefix`, "as-"): a name under the prefix that the feed finds
+`NotOurs` is declined with nothing written, so a CommittedMe name that
+happens to start with "as-" still reaches CommittedMe.
+
 ## Later work (not here)
 
-- The webhook dispatcher in sneat-go, F13: `/v0/commitius/webhook/daily/{mode}`
-  must call `Ingest` and forward `NotOurs` bytes to the mentorship handler.
+- Mounting the dispatcher in sneat-go (wiring only): POST
+  `/v0/webhooks/daily` and the older `/v0/commitius/webhook/daily/{mode}`
+  both serve the same `dispatch4meetingus.Dispatcher`; the old route stays
+  until Daily is repointed.
 - A sweeper over `ListUnprocessed` + `Process` as the safety net (`Retry`
   is bound to a delayed task by `DelayedRetry`).
 - The 90-day sweeper of inbox events.
