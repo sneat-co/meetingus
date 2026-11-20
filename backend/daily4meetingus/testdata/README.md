@@ -467,6 +467,8 @@ until the exit trap stops it.
     to a private temporary file (deleted on exit), reads presence for the
     session ids, then asks for a y/n after the mint and after each update.
     Cost: three connections for a few minutes.
+
+    Evidence (founder run, date, account): not yet recorded.
 48a. Send revocation (PROVISIONAL; founder ruling L68, 2026-11-20: a guest
     who withdraws broadcast consent, or is taken off stage, stops sending
     before the room writes it). `RevokeSend` (`revoke_send.json`) sends
@@ -492,9 +494,18 @@ until the exit trap stops it.
     success; the room
     treats `KindNotLive` and `KindNotFound` as nothing to revoke. The fake
     applies it as a merge (send off, receive and presence kept) and records
-    every applied call (`dailyfake.Fake.PermissionCalls`). **Before AskStage
-    relies on it live, add (a) to (d) to `receive-probe.sh` and record the
-    evidence here.**
+    every applied call (`dailyfake.Fake.PermissionCalls`). `receive-probe.sh`
+    asks (a) to (d) after item 48's steps, in the same run and room, with
+    RevokeSend's exact body (`revoke_body`, pinned to `revoke_send.json`):
+    a revoke naming an unknown session alone (c), then A revoked (b: V stops
+    receiving A, A's outbound RTP stops, A turning camera and microphone back
+    on stays refused; a: A still receives B), REST presence read again (d,
+    recorded without an operator answer, `?` when that read failed), then one batch naming live B and
+    an unknown session (c mixed). **GATE: AskStage relies on L68 live only
+    after (a), (b) and (d) are answered "yes" and (c) is known, with the
+    EVIDENCE lines recorded here.**
+
+    Evidence (founder run, date, account): not yet recorded.
 
 ## Answered by the first real Daily run (2026-11-13)
 

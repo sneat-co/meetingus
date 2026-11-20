@@ -17,6 +17,14 @@ case ":${SHELLOPTS:-}:" in *:xtrace:*) echo "refusing to run with xtrace on (it 
 #   (d) the SERVER enforces it (no media reaches the viewer), not only the UI;
 #   (e) what an update names a session that is not live (a departed viewer),
 #       alone and mixed with a live one (is the live entry still applied?).
+# and the send-revocation questions of item 48a (RevokeSend, a
+# {"canSend": false}-only entry per session):
+#   48a (a) a canSend-only entry is MERGED (the session keeps receiving);
+#   48a (b) the server stops the session's tracks at once, and turning the
+#       camera or microphone back on in that window stays refused;
+#   48a (c) what a revoke naming a session that is not live answers, alone
+#       and mixed with a live one (is the live session still revoked?);
+#   48a (d) REST presence still lists a revoked session.
 #
 # Required environment:
 #   DAILY_API_KEY   test account API key (read from the environment only)
@@ -120,6 +128,8 @@ perm_body_mixed() {
 	jq -cn --arg k1 "$1" --arg k2 "$2" --argjson by "$3" \
 		'{hasPresence: true, canSend: false, canAdmin: false, canReceive: {base: false, byUserId: $by}} as $e | {data: {($k1): $e, ($k2): $e}}'
 }
+# revoke_body KEY...: the body RevokeSend sends, one canSend-only entry per key.
+revoke_body() { jq -cn '{data: ($ARGS.positional | map({(.): {canSend: false}}) | add)}' --args "$@"; }
 by() { jq -cn --arg a "$USER_A" --arg b "$USER_B" --argjson ra "$1" --argjson rb "$2" '{($a): $ra} + (if $rb == null then {} else {($b): $rb} end)'; }
 
 observe() {
@@ -130,6 +140,15 @@ observe() {
 		case $answer in y | n) break ;; esac
 	done
 	printf 'EVIDENCE %s %s: %s\n' "$1" "$2" "$answer"
+}
+# listed ID SESSION: records, from the last presence BODY, whether it still
+# lists SESSION (no operator answer needed); "?" when that read was not a 2xx
+# (a failed read is no evidence that the session was dropped).
+listed() {
+	local answer=n
+	printf '%s' "$BODY" | jq -e --arg s "$2" 'any(.data[]?; .id == $s)' >/dev/null 2>&1 && answer=y
+	[ "${STATUS:0:1}" = 2 ] || answer="?"
+	printf 'EVIDENCE %s presence still lists the revoked session: %s\n' "$1" "$answer"
 }
 pause() { printf '\n  %s, then press Enter: ' "$1" >/dev/tty; read -r _ </dev/tty || exit 1; }
 
@@ -199,3 +218,23 @@ echo "== Q47e-mixed: one update naming live V AND a departed session"
 call "Q47e-mixed update, V plus unknown session" POST "/rooms/$room/update-permissions" perm_body_mixed "$SV" "probe-no-such-session" "$(by false true)"
 observe Q47e-mixed "V now receives B and NOT A (y = Daily applies the live entry; n = the whole update was refused: note the HTTP status above)"
 call "Q47e-mixed restore" POST "/rooms/$room/update-permissions" perm_body "$SV" "$(by true false)"
+
+echo "== 48a: send revocation (RevokeSend's exact body); V receives A only again"
+pause "In A's window open chrome://webrtc-internals in a new tab and check outbound-rtp bytesSent grows for one video and one audio track"
+echo "== Q48a-c: a revoke naming a session that is not live"
+call "Q48a-c revoke, unknown session" POST "/rooms/$room/update-permissions" revoke_body "probe-no-such-session"
+echo "== Q48a-a/b: revoke A"
+call "Q48a revoke A" POST "/rooms/$room/update-permissions" revoke_body "$SA"
+observe Q48a-b-stop "WITHOUT reconnecting, V no longer sees NOR hears A"
+observe Q48a-b-rtp "in A's webrtc-internals, outbound-rtp bytesSent stopped growing for video AND audio"
+observe Q48a-a-merge "A STILL sees and hears B (y = the canSend-only entry MERGED; n = it REPLACED and dropped receive)"
+pause "In A's window turn the camera OFF and ON again, and the microphone OFF and ON again (if the controls are missing or refuse, note that next to the EVIDENCE line)"
+observe Q48a-b-client "V STILL neither sees nor hears A, and A's outbound bytesSent stays flat"
+call "Q48a-d presence after revoke" GET "/rooms/$room/presence"
+listed Q48a-d "$SA"
+BODY=""
+observe Q48a-d-window "A's window is still in the call (not ejected, no error page)"
+echo "== Q48a-c-mixed: one revoke naming live B AND a departed session"
+call "Q48a-c-mixed revoke, B plus unknown session" POST "/rooms/$room/update-permissions" revoke_body "$SB" "probe-no-such-session"
+observe Q48a-c-mixed "B's media stopped (A no longer sees NOR hears B; if Q48a-a-merge was n, judge by B's own chrome://webrtc-internals outbound-rtp bytesSent going flat instead) (y = Daily applies the live entry; n = the whole batch was refused: note the HTTP status above)"
+echo "== done: copy every EVIDENCE line and the Q47e/Q48a-c HTTP lines into testdata/README.md items 48 and 48a"

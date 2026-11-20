@@ -92,3 +92,24 @@ func TestReceiveProbeBodies(t *testing.T) {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
 }
+
+// The revoke body the probe sends is exactly RevokeSend's (the golden), and
+// its presence check records whether a revoked session is still listed.
+func TestReceiveProbeRevoke(t *testing.T) {
+	script := filepath.Join("testdata", "receive-probe.sh")
+	fns := `export LC_ALL=C
+eval "$(sed -n -e '/^revoke_body() {/p' -e '/^listed() {/,/^}/p' "$0")"
+`
+	r := runReceiveProbe(t, []string{"-c", fns + `revoke_body fake-session-2 fake-session-4`, script})
+	if r.code != 0 || normalise(t, []byte(r.out)) != normalise(t, loadFixture(t, "revoke_send").Request.Body) {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+	r = runReceiveProbe(t, []string{"-c", fns + `STATUS=200 BODY='{"data":[{"id":"s-1"},{"id":"s-2"}]}'; listed Q-in s-2; listed Q-out s-3; BODY='not json'; listed Q-bad s-1; STATUS=500 BODY='{"data":[{"id":"s-1"}]}'; listed Q-err s-1`, script})
+	want := "EVIDENCE Q-in presence still lists the revoked session: y\n" +
+		"EVIDENCE Q-out presence still lists the revoked session: n\n" +
+		"EVIDENCE Q-bad presence still lists the revoked session: n\n" +
+		"EVIDENCE Q-err presence still lists the revoked session: ?\n"
+	if r.code != 0 || r.out != want {
+		t.Fatalf("exit %d\n%s", r.code, r.out)
+	}
+}
