@@ -15,6 +15,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
@@ -67,6 +68,12 @@ type ViewerReceive struct {
 	// RecheckAt is when the list changes by itself: the running turn's
 	// EndsAt, after which the caller is no longer entitled. Zero: never.
 	RecheckAt time.Time
+	// Target is a digest of the receive target the list is built for: the
+	// provider room, the epoch and the entitled people (not the stage
+	// revision: a revision that entitles the same people is the same
+	// target). Empty when the entitlement could not be read. A delayed
+	// retry (ReceiveRetryTask.Target) compares it to notice newer state.
+	Target string
 }
 
 // receiveTarget is one read of the entitlement, judged at its read time.
@@ -76,6 +83,13 @@ type receiveTarget struct {
 	view       stageView
 	entitled   []string
 	recheck    time.Time
+}
+
+// digest is ViewerReceive.Target of the target.
+func (a receiveTarget) digest() string {
+	parts := append([]string{"receive", a.room, strconv.Itoa(a.epoch)}, a.entitled...)
+	slices.Sort(parts[3:])
+	return digest(parts...)[:32]
 }
 
 func (a receiveTarget) same(b receiveTarget) bool {
@@ -191,7 +205,7 @@ rounds:
 		if idle || err != nil {
 			return ViewerReceive{Idle: idle}, err
 		}
-		out = ViewerReceive{Room: t1.room, Epoch: t1.epoch, Rev: t1.rev, RecheckAt: t1.recheck}
+		out = ViewerReceive{Room: t1.room, Epoch: t1.epoch, Rev: t1.rev, RecheckAt: t1.recheck, Target: t1.digest()}
 		present, err := s.cf.transport.Presence(ctx, t1.room)
 		if err != nil {
 			return out, err
@@ -203,6 +217,7 @@ rounds:
 		if !t1.same(t2) {
 			continue
 		}
+		out.Target = t2.digest()
 		out.Viewers = viewerSessions(t2.view.gate, present)
 		if out.From, err = receiveFrom(t2.view, t2.entitled, present); err != nil {
 			return out, err
@@ -228,7 +243,7 @@ rounds:
 			if err != nil {
 				return out, err
 			}
-			out.Rev, out.RecheckAt = t3.rev, t3.recheck
+			out.Rev, out.RecheckAt, out.Target = t3.rev, t3.recheck, t3.digest()
 			if maps.Equal(from, out.From) {
 				return out, nil
 			}

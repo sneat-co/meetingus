@@ -14,6 +14,7 @@ require (
 	github.com/sneat-co/sneat-ext-contracts/contactus v0.12.14-0.20261119134019-b4557946578d
 	github.com/sneat-co/sneat-go-core v0.79.2
 	github.com/stretchr/testify v1.12.1
+	github.com/strongo/delaying v0.2.10
 	github.com/strongo/logus v0.4.8
 	github.com/strongo/random v0.0.3
 	github.com/strongo/slice v0.3.15
@@ -49,7 +50,6 @@ require (
 	github.com/sneat-co/sneat-ext-contracts/media v0.1.2 // indirect
 	github.com/strongo/analytics v0.2.12 // indirect
 	github.com/strongo/decimal v0.1.2 // indirect
-	github.com/strongo/delaying v0.2.10 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.68.0 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.69.0 // indirect

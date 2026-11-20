@@ -284,6 +284,7 @@ type config struct {
 	sweep        time.Duration // the longest an open epoch goes without a lifecycle sweep (Tick)
 	feed         *ProviderFeed
 	invalidate   func(context.Context, c.Subject)
+	receiveRetry ReceiveRetry
 	bad          bool
 }
 
@@ -348,6 +349,16 @@ func (s *Service) ProviderFeed() (FeedSettings, bool) {
 	}
 	return FeedSettings{Now: s.cf.now, Mode: s.cf.mode, ProviderFeed: *s.cf.feed}, true
 }
+
+// WithReceiveRetry sets the port through which a ViewerReceiveWorker of the
+// room enqueues delayed viewer-receive retries (ReceiveRetryTask). Optional:
+// without it nothing is enqueued, the behaviour before. A
+// *DelayedReceiveRetry is meetingusext's delaying-backed binding.
+func WithReceiveRetry(r ReceiveRetry) Option { return func(cf *config) { cf.receiveRetry = r } }
+
+// ReceiveRetry returns the WithReceiveRetry port (nil without one), for the
+// module to register its delayed handler.
+func (s *Service) ReceiveRetry() ReceiveRetry { return s.cf.receiveRetry }
 
 // Option configures a Service.
 type Option func(*config)

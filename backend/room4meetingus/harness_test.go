@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -476,7 +477,8 @@ type countingTransport struct {
 	receiveErr                 atomic.Value // error
 	receiveHook                func()
 	ejectMu                    sync.Mutex
-	ejectSizes                 []int // the number of session ids of every Eject call
+	ejectSizes                 []int      // the number of session ids of every Eject call
+	ejectIDs                   [][]string // the session ids of every Eject call
 }
 
 func loadErr(v *atomic.Value) error {
@@ -502,6 +504,7 @@ func (t *countingTransport) Eject(ctx context.Context, room string, ids ...strin
 	t.ejects.Add(1)
 	t.ejectMu.Lock()
 	t.ejectSizes = append(t.ejectSizes, len(ids))
+	t.ejectIDs = append(t.ejectIDs, slices.Clone(ids))
 	t.ejectMu.Unlock()
 	if e := loadErr(&t.ejectErr); e != nil {
 		return e

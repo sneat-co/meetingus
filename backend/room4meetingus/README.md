@@ -410,6 +410,38 @@ derived from the stage, the gate and the attendee records.
   before this worker has confirmed a list, e.g. after a restart) keeps
   failing for 10 s, the viewer sessions are ejected (`Transport.Eject`) and
   an ERROR is logged; viewers re-enter with a token of the current stage.
+- **Delayed retry (founder ruling 2026-11-20, in place of always-on CPU).**
+  With `WithReceiveRetry(port)` on the room, a failed sync enqueues ONE
+  delayed task `RetryDelay` (3 s) out per failure streak, target and viewer
+  set (`ReceiveRetryTask`: subject, provider room, the affected viewer
+  session ids, attempt, the first failure that counts toward the eject,
+  `Target` = digest of room + epoch + entitled people, and whether the update
+  was known to widen). Without the port nothing is enqueued (the behaviour
+  before). `RunReceiveRetry(task)`, on any instance, reads the entitlement:
+  a closed room ends the chain; a task whose `Target` is no longer current
+  exits without syncing (the newer state has its own sync and task).
+  Otherwise it re-runs the room's sync; on failure it applies the worker's
+  counting rule without memory and, once `EjectAfter` (10 s) has passed
+  since the task's `FirstFailure`, ejects the task's viewer sessions
+  (narrowed to those still present when presence answered); else it
+  enqueues attempt+1, and the last attempt (`MaxRetryAttempts`, 10) logs an
+  ERROR. A duplicate delivery to the same instance is a no-op; elsewhere it
+  changes nothing more (full-state sync, eject of gone sessions is fine).
+  `RunDue` on Tick stays the backstop.
+  - **Who is ejected.** Only view-only viewer sessions (`viewerSessions`)
+    are ever in a task or ejected; a view-only session never becomes a
+    sender (`UpdateReceive` keeps it view-only), so the host and on-air
+    speakers are never ejected.
+  - **Storage down.** The worker reaches the eject with storage down only
+    from its own memory of the viewers (an instance that synced the room
+    before). The retry task carries the viewer sessions, so any instance
+    ejects them once `EjectAfter` has passed even when the entitlement
+    cannot be read: the Daily eject needs no storage. An eject writes no
+    record (none is added).
+  - **Binding.** `NewDelayedReceiveRetry(queue)` is the delaying-backed
+    port; meetingusext registers its handler under
+    `ReceiveRetryTaskKey` ("meetingus-receive-retry"), and
+    `NewViewerReceiveWorker` binds the worker that runs the tasks.
 - **Many instances.** Cloud Run runs up to 100 instances; nothing assumes
   one writer. Every update is a full-state idempotent set built from storage
   and verified after sending; the worker's memory is an optimisation only.
