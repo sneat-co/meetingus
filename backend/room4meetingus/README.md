@@ -239,7 +239,12 @@ Admission states: `pending`, `minting`, `held` (reserved), `minted`, `joined`
    `EndsAt + ExtensionMinutes` everything is `ended`. The provider room
    expiry is `EndsAt + ExtensionMinutes`, truncated to whole seconds.
 10. **Room name and locator.** The name comes from crypto entropy
-    (`GroupRoomName`); an entropy failure is `provider_unavailable`. An
+    (`GroupRoomName`): the product prefix (`WithRoomNamePrefix`, default
+    `as-`, founder ruling 2026-11-20, so the Daily webhook dispatcher can
+    route by it), `grpl-`/`grpt-` for the mode, then 40 base64url
+    characters. Rooms named before the prefix (`grpt-…`) are no longer
+    recognised; none exists in production, so nothing is migrated. An
+    entropy failure is `provider_unavailable`. An
     existing locator under the generated name is `storage_unavailable` (an
     operational error, never resolved by priority).
 11. **One provider claimant.** The gate's provider record holds a claim for
@@ -410,6 +415,44 @@ derived from the stage, the gate and the attendee records.
   before this worker has confirmed a list, e.g. after a restart) keeps
   failing for 10 s, the viewer sessions are ejected (`Transport.Eject`) and
   an ERROR is logged; viewers re-enter with a token of the current stage.
+- **Delayed retry (founder ruling 2026-11-20, in place of always-on CPU).**
+  With `WithReceiveRetry(port)` on the room, a failed sync enqueues ONE
+  delayed task `RetryDelay` (3 s) out per failure streak, entitled set and
+  viewer set (`ReceiveRetryTask`: subject, provider room, the viewer
+  session ids, attempt, the first failure that counts toward the eject,
+  `Entitled` = the sorted user ids viewers should receive, and whether the
+  update was known not to narrow). Without the port nothing is enqueued
+  (the behaviour before). `RunReceiveRetry(task)`, on any instance, re-runs
+  the room's sync; success (or a closed room) ends the chain, and so does a
+  new epoch. A moved target does NOT end it (review B1): the target can move
+  by time alone, a turn ending drops its holder with no write and no hint,
+  so the task carries on with the new `Entitled`, keeps `FirstFailure`, and
+  counts the failure as a narrowing when someone left the list. Failures
+  are judged by one rule shared with the worker (`failureCounts`). Each
+  attempt in which presence answered refreshes the task's viewers (only
+  view-only sessions), so a chain that started without known viewers can
+  still eject; one with none known past `EjectAfter` logs an ERROR. Once
+  `EjectAfter` (10 s) has passed since `FirstFailure` the viewers are
+  ejected; else attempt+1 is enqueued, and the last attempt
+  (`MaxRetryAttempts`, 10) logs an ERROR. A duplicate delivery to the same
+  instance is a no-op; elsewhere it changes nothing more (full-state sync,
+  eject of gone sessions is fine). `RunDue` on Tick stays the backstop. The
+  payload is not signed: the host's task endpoint must accept Cloud Tasks
+  only.
+  - **Who is ejected.** Only view-only viewer sessions (`viewerSessions`)
+    are ever in a task or ejected; a view-only session never becomes a
+    sender (`UpdateReceive` keeps it view-only), so the host and on-air
+    speakers are never ejected.
+  - **Storage down.** The worker reaches the eject with storage down only
+    from its own memory of the viewers (an instance that synced the room
+    before). The retry task carries the viewer sessions, so any instance
+    ejects them once `EjectAfter` has passed even when the entitlement
+    cannot be read: the Daily eject needs no storage. An eject writes no
+    record (none is added).
+  - **Binding.** `NewDelayedReceiveRetry(queue)` is the delaying-backed
+    port; meetingusext registers its handler under
+    `ReceiveRetryTaskKey` ("meetingus-receive-retry"), and
+    `NewViewerReceiveWorker` binds the worker that runs the tasks.
 - **Many instances.** Cloud Run runs up to 100 instances; nothing assumes
   one writer. Every update is a full-state idempotent set built from storage
   and verified after sending; the worker's memory is an optimisation only.

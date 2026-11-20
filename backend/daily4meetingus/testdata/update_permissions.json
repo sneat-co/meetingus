@@ -3,7 +3,7 @@
   "name": "update_permissions",
   "request": {
     "method": "POST",
-    "path": "/v1/rooms/grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD/update-permissions",
+    "path": "/v1/rooms/as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD/update-permissions",
     "body": {
       "data": {
         "fake-session-3": {

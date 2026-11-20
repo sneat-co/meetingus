@@ -40,7 +40,7 @@ func TestUpdateReceiveRefusesBeforeHTTP(t *testing.T) {
 		from p.ReceiveFrom
 	}{
 		"legacy room":      {legacy, []string{"s1"}, receiveList},
-		"other mode":       {"grpl-abcdefghijklmnopqrstuvwxyz0123456789ABCD", []string{"s1"}, receiveList},
+		"other mode":       {"as-grpl-abcdefghijklmnopqrstuvwxyz0123456789ABCD", []string{"s1"}, receiveList},
 		"no sessions":      {room, nil, receiveList},
 		"too many":         {room, many, receiveList},
 		"bad session":      {room, []string{"a/../b"}, receiveList},

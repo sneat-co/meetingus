@@ -284,6 +284,8 @@ type config struct {
 	sweep        time.Duration // the longest an open epoch goes without a lifecycle sweep (Tick)
 	feed         *ProviderFeed
 	invalidate   func(context.Context, c.Subject)
+	receiveRetry ReceiveRetry
+	roomPrefix   string // the product prefix of the room names this service creates
 	bad          bool
 }
 
@@ -348,6 +350,26 @@ func (s *Service) ProviderFeed() (FeedSettings, bool) {
 	}
 	return FeedSettings{Now: s.cf.now, Mode: s.cf.mode, ProviderFeed: *s.cf.feed}, true
 }
+
+// WithReceiveRetry sets the port through which a ViewerReceiveWorker of the
+// room enqueues delayed viewer-receive retries (ReceiveRetryTask). Optional:
+// without it nothing is enqueued, the behaviour before. A
+// *DelayedReceiveRetry is meetingusext's delaying-backed binding.
+func WithReceiveRetry(r ReceiveRetry) Option { return func(cf *config) { cf.receiveRetry = r } }
+
+// ReceiveRetry returns the WithReceiveRetry port (nil without one), for the
+// module to register its delayed handler.
+func (s *Service) ReceiveRetry() ReceiveRetry { return s.cf.receiveRetry }
+
+// WithRoomNamePrefix sets the product prefix of the provider room names
+// this service creates (p.ValidRoomNamePrefix; default
+// p.DefaultRoomNamePrefix, "as-"): names are {prefix}grpl-… / {prefix}grpt-… (as-grpl-… by default).
+// The Daily webhook dispatcher routes the room's events back to meetingus by
+// the same prefix (RoomNamePrefix). Rooms already created keep their names.
+func WithRoomNamePrefix(prefix string) Option { return func(cf *config) { cf.roomPrefix = prefix } }
+
+// RoomNamePrefix is the product prefix of the room names this service creates.
+func (s *Service) RoomNamePrefix() string { return s.cf.roomPrefix }
 
 // Option configures a Service.
 type Option func(*config)
@@ -455,7 +477,7 @@ func (cf *config) validate() error {
 		within(cf.poll, time.Millisecond, 5*time.Second) && within(cf.work, 10*time.Second, 10*time.Minute) &&
 		within(cf.readback, time.Second, time.Minute) &&
 		within(cf.confirm, max(5*time.Second, cf.readback), 5*time.Minute) && within(cf.settle, time.Second, time.Minute) && cf.limiter != nil &&
-		within(cf.sweep, 5*time.Second, 10*time.Minute)
+		within(cf.sweep, 5*time.Second, 10*time.Minute) && p.ValidRoomNamePrefix(cf.roomPrefix)
 	// a binding that admits viewers needs live receive updates: without
 	// them a viewer would keep receiving whoever was on stage at entry
 	_, receives := cf.transport.(p.ReceiveUpdater)

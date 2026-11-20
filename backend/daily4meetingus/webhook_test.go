@@ -116,14 +116,14 @@ func TestWebhookVerify(t *testing.T) {
 }
 
 const joinedBody = `{"version":"1.0.0","type":"participant.joined","id":"evt-1","event_ts":1800000001.5,
- "payload":{"room":"grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD","user_id":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-1",
+ "payload":{"room":"as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD","user_id":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-1",
  "user_name":"Real Name","session_id":"sess-1","joined_at":1800000001.25}}`
 
 func TestParseEventKinds(t *testing.T) {
 	var parser p.EventParser = WebhookParser{}
 	ev := parser.ParseEvent([]byte(joinedBody))
 	if ev.Kind != p.EventJoined || ev.ID != "evt-1" || ev.Type != "participant.joined" || ev.Problem != "" ||
-		ev.Room != "grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD" || ev.UserID != "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-1" ||
+		ev.Room != "as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD" || ev.UserID != "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-1" ||
 		ev.SessionID != "sess-1" || !ev.At.Equal(time.UnixMilli(1800000001500)) || !ev.JoinedAt.Equal(time.UnixMilli(1800000001250)) ||
 		!ev.LeftAt.IsZero() {
 		t.Fatalf("%+v", ev)
@@ -137,7 +137,7 @@ func TestParseEventKinds(t *testing.T) {
 	if ev := parser.ParseEvent([]byte(noDur)); ev.Kind != p.EventLeft || ev.DurationKnown || !ev.LeftAt.Equal(ev.At) || ev.Problem != "" {
 		t.Fatalf("%+v", ev)
 	}
-	room := `"room":"grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"`
+	room := `"room":"as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"`
 	for typ, kind := range map[string]p.EventKind{"meeting.started": p.EventMeetingStarted, "meeting.ended": p.EventMeetingEnded} {
 		b := `{"version":"1.0.0","type":"` + typ + `","id":"m1","event_ts":1800000000,"payload":{` + room + `,"meeting_id":"mtg-1"}}`
 		if ev := parser.ParseEvent([]byte(b)); ev.Kind != kind || ev.MeetingID != "mtg-1" || ev.Problem != "" {
@@ -180,14 +180,14 @@ func TestParseEventProblems(t *testing.T) {
 		"id":         strings.Replace(joinedBody, `"id":"evt-1"`, `"id":"bad id"`, 1),
 		"version":    strings.Replace(joinedBody, `"1.0.0"`, `"2.0.0"`, 1),
 		"event_ts":   strings.Replace(joinedBody, `1800000001.5`, `12`, 1),
-		"room":       strings.Replace(joinedBody, `grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD`, `bad room`, 1),
+		"room":       strings.Replace(joinedBody, `as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD`, `bad room`, 1),
 		"user_id":    strings.Replace(joinedBody, `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-1`, `a b`, 1),
 		"session_id": strings.Replace(joinedBody, `"sess-1"`, `""`, 1),
 		"joined_at":  strings.Replace(joinedBody, `1800000001.25`, `0`, 1),
 		"duration": strings.Replace(strings.Replace(joinedBody, "participant.joined", "participant.left", 1), `"joined_at"`,
 			`"duration":-1,"joined_at"`, 1),
-		"meeting_id":   `{"version":"1.0.0","type":"meeting.ended","id":"m1","event_ts":1800000000,"payload":{"room":"grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"}}`,
-		"recording_id": `{"version":"1.0.0","type":"recording.error","id":"r1","event_ts":1800000000,"payload":{"room":"grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"}}`,
+		"meeting_id":   `{"version":"1.0.0","type":"meeting.ended","id":"m1","event_ts":1800000000,"payload":{"room":"as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"}}`,
+		"recording_id": `{"version":"1.0.0","type":"recording.error","id":"r1","event_ts":1800000000,"payload":{"room":"as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"}}`,
 	} {
 		ev := WebhookParser.ParseEvent(parser, []byte(body))
 		if ev.Problem != want {

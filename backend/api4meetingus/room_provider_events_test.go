@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/sneat-co/meetingus/backend/dispatch4meetingus"
 	"github.com/sneat-co/meetingus/backend/feed4meetingus"
 )
 
@@ -78,5 +79,35 @@ func TestRoomProviderEvents(t *testing.T) {
 	roomProviderEvents(&stubEvents{})(rec, httptest.NewRequest(http.MethodPost, RoomProviderEventsPath, errBody{}))
 	if rec.Code != 400 || rec.Body.String() != `{"error":"invalid_request"}` {
 		t.Fatal(rec.Code, rec.Body)
+	}
+}
+
+// DailyProduct declines a NotOurs event with nothing written, and answers
+// every other outcome as the room_provider_events route does.
+func TestDailyProduct(t *testing.T) {
+	body := []byte(`{"x":1}`)
+	r := httptest.NewRequest(http.MethodPost, "/v0/webhooks/daily", bytes.NewReader(body))
+	r.Header.Set("X-Webhook-Signature", "sig")
+	notOurs := &stubEvents{res: feed4meetingus.Result{Outcome: feed4meetingus.OutcomeNotOurs, Verified: true}}
+	w := httptest.NewRecorder()
+	if DailyProduct(notOurs).ServeDaily(w, r, dispatch4meetingus.Delivery{Body: body}) || w.Code != http.StatusOK || w.Body.Len() != 0 || len(w.Header()) != 0 {
+		t.Fatal("NotOurs not declined cleanly", w.Code, w.Body.String())
+	}
+	if string(notOurs.gotBody) != string(body) || notOurs.gotHdr.Get("X-Webhook-Signature") != "sig" {
+		t.Fatal("not ingested as received")
+	}
+	for _, x := range []struct {
+		ev   *stubEvents
+		code int
+	}{
+		{&stubEvents{res: feed4meetingus.Result{Outcome: feed4meetingus.OutcomeStored, Verified: true}}, http.StatusOK},
+		{&stubEvents{res: feed4meetingus.Result{Outcome: feed4meetingus.OutcomeRefused, Verified: true}}, http.StatusOK},
+		{&stubEvents{err: feed4meetingus.ErrStorage}, http.StatusServiceUnavailable},
+		{&stubEvents{err: feed4meetingus.ErrUnauthenticated}, http.StatusUnauthorized},
+	} {
+		w := httptest.NewRecorder()
+		if !DailyProduct(x.ev).ServeDaily(w, r, dispatch4meetingus.Delivery{Body: body}) || w.Code != x.code || w.Header().Get("Cache-Control") == "" {
+			t.Fatal(x.code, w.Code)
+		}
 	}
 }

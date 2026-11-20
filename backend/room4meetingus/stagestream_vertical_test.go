@@ -553,8 +553,8 @@ func TestStartPlanRestartPortraitStopFailure(t *testing.T) {
 // stop failure only; the warning stays on OnAir.
 func TestSyncVerticalWarningWithEarlierStopFailure(t *testing.T) {
 	e, x, f, _, _ := vertical(t)
-	x.track(loc, "grpt-earlier-room")
-	f.stopErr = map[string]error{"grpt-earlier-room": p.NewError(p.KindUnknownOutcome, "stop_stream", 500)}
+	x.track(loc, "as-grpt-earlier-room")
+	f.stopErr = map[string]error{"as-grpt-earlier-room": p.NewError(p.KindUnknownOutcome, "stop_stream", 500)}
 	f.portraitErr = p.NewError(p.KindInvalidRequest, "update_stream", 400)
 	oa, err := x.Sync(e.ctx, stageSubject, "")
 	if !errors.Is(err, ErrStreamNotCleared) || errors.Is(err, ErrVerticalStopped) || !oa.VerticalStopped {

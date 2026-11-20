@@ -37,7 +37,7 @@ func TestReceiveFromValidate(t *testing.T) {
 // A view-only request must carry a receive list; any other must not.
 func TestTokenRequestReceiveFrom(t *testing.T) {
 	now := time.Unix(1800000000, 0)
-	base := TokenRequest{Room: "grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD", Alias: testAlias(t), Slot: 1, NotBefore: now, Expires: now.Add(time.Minute)}
+	base := TokenRequest{Room: "as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD", Alias: testAlias(t), Slot: 1, NotBefore: now, Expires: now.Add(time.Minute)}
 	for _, tc := range []struct {
 		name     string
 		viewOnly bool

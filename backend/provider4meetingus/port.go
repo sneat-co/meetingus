@@ -56,8 +56,19 @@ var (
 	roomNamePattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 	aliasPattern     = regexp.MustCompile(`^[A-Za-z0-9_-]{32}$`)
 	opaqueIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-	groupNamePattern = regexp.MustCompile(`^grp([lt])-[A-Za-z0-9_-]{40}$`)
+	groupNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]{0,14}-grp([lt])-[A-Za-z0-9_-]{40}$`)
+	prefixPattern    = regexp.MustCompile(`^[a-z][a-z0-9]{0,14}-$`)
 )
+
+// DefaultRoomNamePrefix is the product prefix of group room names when the
+// room is configured with no other (room4meetingus.WithRoomNamePrefix;
+// founder ruling 2026-11-20: AskStage's "as-", "cm-" later). The Daily
+// webhook dispatcher routes a provider event to its product by it.
+const DefaultRoomNamePrefix = "as-"
+
+// ValidRoomNamePrefix reports whether prefix can lead a group room name: a
+// lower-case letter, up to 14 more lower-case letters or digits, then "-".
+func ValidRoomNamePrefix(prefix string) bool { return prefixPattern.MatchString(prefix) }
 
 // ValidRoomName reports whether name is an opaque URL-safe room name.
 func ValidRoomName(name string) bool { return roomNamePattern.MatchString(name) }
@@ -131,35 +142,42 @@ func (a *Alias) UnmarshalText(b []byte) error {
 type Mode string
 
 const (
-	ModeLive Mode = "live" // grpl-
-	ModeTest Mode = "test" // grpt-
+	ModeLive Mode = "live" // {prefix}grpl-
+	ModeTest Mode = "test" // {prefix}grpt-
 )
 
-// GroupRoomName builds a generic group room name from a mode and 30 random
-// bytes read from r: "grpl-"/"grpt-" plus 40 base64url characters (45 total).
-// It can never equal a 32-character mentorship name. Do not wrap it in a retry
+// GroupRoomName builds a generic group room name from a product prefix
+// (ValidRoomNamePrefix), a mode and 30 random bytes read from r: the prefix,
+// "grpl-"/"grpt-", then 40 base64url characters (48 total with "as-"). It
+// can never equal a 32-character mentorship name. Do not wrap it in a retry
 // loop with a non-crypto reader: an entropy failure is reported, not retried.
-func GroupRoomName(mode Mode, r io.Reader) (string, error) {
-	var prefix string
+func GroupRoomName(prefix string, mode Mode, r io.Reader) (string, error) {
+	var marker string
 	switch mode {
 	case ModeLive:
-		prefix = "grpl-"
+		marker = "grpl-"
 	case ModeTest:
-		prefix = "grpt-"
-	default:
+		marker = "grpt-"
+	}
+	if marker == "" || !ValidRoomNamePrefix(prefix) {
 		return "", NewError(KindInvalidRequest, "group_room_name", 0)
 	}
 	var b [30]byte
 	if _, err := io.ReadFull(r, b[:]); err != nil {
 		return "", NewError(KindUnavailable, "group_room_name", 0)
 	}
-	return prefix + base64.RawURLEncoding.EncodeToString(b[:]), nil
+	return prefix + marker + base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
 
 // NewGroupRoomName uses crypto/rand.
-func NewGroupRoomName(mode Mode) (string, error) { return GroupRoomName(mode, rand.Reader) }
+func NewGroupRoomName(prefix string, mode Mode) (string, error) {
+	return GroupRoomName(prefix, mode, rand.Reader)
+}
 
-// ParseGroupRoomName recognises a generic group room name and its mode.
+// ParseGroupRoomName recognises a generic group room name, under any valid
+// product prefix, and its mode. A name without a prefix (the form before
+// 2026-11-20, "grpl-…") is not one: no such room was ever created in
+// production.
 func ParseGroupRoomName(name string) (Mode, bool) {
 	m := groupNamePattern.FindStringSubmatch(name)
 	if m == nil {

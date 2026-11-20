@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	roomName = "grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+	roomName = "as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
 	base     = "https://api.fake.test"
 )
 
@@ -151,21 +151,21 @@ func TestRoutingAuthAndValidation(t *testing.T) {
 func TestJoinRulesAndCap(t *testing.T) {
 	f, clk := newFake()
 	call(t, f, "POST", "/v1/rooms", createBody(roomName, 1800003600, 12, false))
-	call(t, f, "POST", "/v1/rooms", createBody("grpt-other0123456789012345678901234567890123", 1800003600, 12, false))
+	call(t, f, "POST", "/v1/rooms", createBody("as-grpt-other0123456789012345678901234567890123", 1800003600, 12, false))
 	now := t0.Unix()
 	if _, err := f.Join(roomName, "nope"); !errors.Is(err, ErrTokenInvalid) {
 		t.Fatal(err)
 	}
 	tok := mint(t, f, roomName, "alias-a", now, now+120)
-	if _, err := f.Join("grpt-other0123456789012345678901234567890123", tok); !errors.Is(err, ErrWrongRoom) {
+	if _, err := f.Join("as-grpt-other0123456789012345678901234567890123", tok); !errors.Is(err, ErrWrongRoom) {
 		t.Fatal(err)
 	}
 	future := mint(t, f, roomName, "alias-a", now+60, now+120)
 	if _, err := f.Join(roomName, future); !errors.Is(err, ErrTokenNotYetValid) {
 		t.Fatal(err)
 	}
-	ghost := mint(t, f, "grpt-ghost0123456789012345678901234567890123", "alias-a", now, now+120)
-	if _, err := f.Join("grpt-ghost0123456789012345678901234567890123", ghost); !errors.Is(err, ErrRoomNotFound) {
+	ghost := mint(t, f, "as-grpt-ghost0123456789012345678901234567890123", "alias-a", now, now+120)
+	if _, err := f.Join("as-grpt-ghost0123456789012345678901234567890123", ghost); !errors.Is(err, ErrRoomNotFound) {
 		t.Fatal(err)
 	}
 	// 12 connections from the same alias (multi-device): all allowed; the 13th refused.

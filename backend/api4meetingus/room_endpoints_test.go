@@ -86,7 +86,7 @@ func TestRoomEnterEndpoint(t *testing.T) {
 	setupMockVerify(t)
 	exp := time.Unix(1800000060, 0).UTC()
 	f := &fakeRoom{enter: room4meetingus.EnterResult{Outcome: room4meetingus.OutcomeAdmitted, Attempt: room4meetingus.AttemptAdmitted,
-		Admission: room4meetingus.AdmissionMinted, Credential: p.NewCredential(secretToken), RoomURL: "https://fake.daily.test/grpt-x",
+		Admission: room4meetingus.AdmissionMinted, Credential: p.NewCredential(secretToken), RoomURL: "https://fake.daily.test/as-grpt-x",
 		CredentialExpiresAt: exp, OpensAt: exp, StartsAt: exp, ClosesAt: exp}}
 	h := routes(f)[RoomEnterPath]
 	rec := call(t, h, enterBody)
@@ -97,7 +97,7 @@ func TestRoomEnterEndpoint(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["token"] != secretToken || got["roomURL"] != "https://fake.daily.test/grpt-x" || got["outcome"] != "admitted" || got["tokenExpiresAt"] == nil {
+	if got["token"] != secretToken || got["roomURL"] != "https://fake.daily.test/as-grpt-x" || got["outcome"] != "admitted" || got["tokenExpiresAt"] == nil {
 		t.Fatal(got)
 	}
 	if f.gotE.UserID != "u1" || f.gotE.Product != "commitius" || f.gotE.SpaceID != "s1" || f.gotE.MeetingID != "m1" ||

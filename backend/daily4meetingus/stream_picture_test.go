@@ -16,7 +16,7 @@ import (
 
 // portraitID is UUIDv5(URL namespace, "meetingus-live-stream:"+room+"/portrait"),
 // computed independently (Python uuid.uuid5).
-const portraitID = "3def38ef-8e76-5e6a-8d26-4f69714f5d61"
+const portraitID = "5435b7cb-d9f0-5b5c-98cd-825a1c97781e"
 
 const bgURL = "https://media.sneat.co/m/abc123/stream-portrait"
 
@@ -340,5 +340,13 @@ func TestColorOnlyBackground(t *testing.T) {
 	}
 	if strings.Contains(s.reqs[1].body, "backgroundColor") || strings.Contains(s.reqs[1].body, "image.assetName") {
 		t.Fatal(s.reqs[1].body)
+	}
+}
+
+// StreamInstanceID (p.StreamInstanceNamer) is instanceFor: one formula.
+func TestClientStreamInstanceID(t *testing.T) {
+	var c *Client
+	if c.StreamInstanceID(room, p.StreamLandscape) != instanceID || c.StreamInstanceID(room, p.StreamPortrait) != portraitID {
+		t.Fatal("StreamInstanceID")
 	}
 }

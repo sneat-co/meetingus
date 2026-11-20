@@ -456,3 +456,13 @@ type LiveStreamer interface {
 type OrientationStopper interface {
 	StopOrientation(ctx context.Context, room string, o StreamOrientation) error
 }
+
+// StreamInstanceNamer is an OPTIONAL provider capability, found by type
+// assertion: the fixed stream instance id the provider uses for a room's
+// stream of one orientation (every start, update and stop of that
+// orientation names it). It is the single source of the id formula; a host
+// reads it through room4meetingus.Service.StreamInstanceIDs, for example
+// for a status line.
+type StreamInstanceNamer interface {
+	StreamInstanceID(room string, o StreamOrientation) string
+}

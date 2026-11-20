@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -81,6 +82,9 @@ type recDB struct {
 	queryErr   func(n int) error          // fails the n-th (1-based) query run outside transactions (Tick)
 	queries    int
 	nextErr    error // fails the first Next of a query run outside transactions
+	// roQueryErr and roNextErr fail a query run in a read-only transaction
+	// (its run, or its first Next).
+	roQueryErr, roNextErr error
 }
 
 func (d *recDB) ExecuteQueryToRecordsReader(ctx context.Context, q dal.Query) (dal.RecordsReader, error) {
@@ -152,6 +156,20 @@ func (d *recDB) RunReadonlyTransaction(ctx context.Context, f dal.ROTxWorker, o 
 type roTx struct {
 	dal.ReadTransaction
 	db *recDB
+}
+
+func (t roTx) ExecuteQueryToRecordsReader(ctx context.Context, q dal.Query) (dal.RecordsReader, error) {
+	t.db.mu.Lock()
+	qe, ne := t.db.roQueryErr, t.db.roNextErr
+	t.db.mu.Unlock()
+	if qe != nil {
+		return nil, qe
+	}
+	r, err := t.ReadTransaction.ExecuteQueryToRecordsReader(ctx, q)
+	if err != nil || ne == nil {
+		return r, err
+	}
+	return nextFailReader{RecordsReader: r, err: ne}, nil
 }
 
 func (t roTx) GetMulti(ctx context.Context, rs []record.Record) error {
@@ -459,7 +477,8 @@ type countingTransport struct {
 	receiveErr                 atomic.Value // error
 	receiveHook                func()
 	ejectMu                    sync.Mutex
-	ejectSizes                 []int // the number of session ids of every Eject call
+	ejectSizes                 []int      // the number of session ids of every Eject call
+	ejectIDs                   [][]string // the session ids of every Eject call
 }
 
 func loadErr(v *atomic.Value) error {
@@ -485,6 +504,7 @@ func (t *countingTransport) Eject(ctx context.Context, room string, ids ...strin
 	t.ejects.Add(1)
 	t.ejectMu.Lock()
 	t.ejectSizes = append(t.ejectSizes, len(ids))
+	t.ejectIDs = append(t.ejectIDs, slices.Clone(ids))
 	t.ejectMu.Unlock()
 	if e := loadErr(&t.ejectErr); e != nil {
 		return e
@@ -520,6 +540,11 @@ func (t *countingTransport) UpdateReceive(ctx context.Context, room string, ids 
 		return e
 	}
 	return t.Transport.(p.ReceiveUpdater).UpdateReceive(ctx, room, ids, from)
+}
+
+// StreamInstanceID passes p.StreamInstanceNamer through to the Daily client.
+func (t *countingTransport) StreamInstanceID(room string, o p.StreamOrientation) string {
+	return t.Transport.(p.StreamInstanceNamer).StreamInstanceID(room, o)
 }
 
 // providerCalls counts every lifecycle-relevant provider call.

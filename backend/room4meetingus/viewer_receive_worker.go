@@ -63,10 +63,19 @@ type ViewerReceiveLimits struct {
 	// is ejected at the next Tick, so the bound is the Tick cadence (plus
 	// EjectAfter), not EjectAfter alone.
 	SyncOnHint bool
+	// RetryDelay is how long after a failed sync the delayed retry task
+	// (ReceiveRetry) runs (default 3 s; founder ruling 2026-11-20, in place
+	// of always-on CPU).
+	RetryDelay time.Duration
+	// MaxRetryAttempts bounds one chain of delayed retry tasks (default 10:
+	// about 30 s at the default delay, past EjectAfter). The last attempt
+	// that still fails logs an ERROR and ends the chain; Tick's RunDue
+	// remains the backstop.
+	MaxRetryAttempts int
 }
 
 func (l ViewerReceiveLimits) withDefaults() (ViewerReceiveLimits, error) {
-	for _, d := range []time.Duration{l.Settle, l.SettleEvery, l.Reconcile, l.Refresh, l.EjectAfter, l.SyncTimeout, l.MinBackoff, l.MaxBackoff} {
+	for _, d := range []time.Duration{l.Settle, l.SettleEvery, l.Reconcile, l.Refresh, l.EjectAfter, l.SyncTimeout, l.MinBackoff, l.MaxBackoff, l.RetryDelay} {
 		if d < 0 {
 			return l, ErrInvalidConfig
 		}
@@ -84,13 +93,17 @@ func (l ViewerReceiveLimits) withDefaults() (ViewerReceiveLimits, error) {
 	def(&l.SyncTimeout, l.EjectAfter/2)
 	def(&l.MinBackoff, time.Second)
 	def(&l.MaxBackoff, 5*time.Second)
+	def(&l.RetryDelay, 3*time.Second)
+	if l.MaxRetryAttempts == 0 {
+		l.MaxRetryAttempts = 10
+	}
 	if l.Concurrency == 0 {
 		l.Concurrency = 8
 	}
 	if l.MaxRooms == 0 {
 		l.MaxRooms = 1000
 	}
-	if l.MaxRooms < 0 || l.Concurrency < 0 || l.MaxBackoff < l.MinBackoff {
+	if l.MaxRooms < 0 || l.Concurrency < 0 || l.MaxRetryAttempts < 0 || l.MaxBackoff < l.MinBackoff {
 		return l, ErrInvalidConfig
 	}
 	return l, nil
@@ -143,6 +156,10 @@ type ViewerReceiveWorker struct {
 	jitter  func(time.Duration) time.Duration
 	sleep   func(context.Context, time.Duration)
 	syncSeq uint64 // successful syncs so far (under mu): RunDue tells this call's from earlier ones
+	retry   ReceiveRetry
+	// handled: delayed retry tasks this instance has run (by task key, at
+	// when), so a duplicate delivery here is a no-op (viewer_receive_retry.go).
+	handled map[string]time.Time
 }
 
 // receiveRoom is what the worker remembers of one room.
@@ -160,10 +177,20 @@ type receiveRoom struct {
 	confirmed  *receiveKnown
 	blindSince time.Time // narrowing failing with no viewer known; zero: not
 	syncedSeq  uint64    // the worker's sync sequence of the last sync that succeeded
+	// retryArmed: a delayed retry task was enqueued in the current failure
+	// streak, for retryEntitled and the sessions retryViewers; a new one is
+	// enqueued only when the target changes or a new viewer is seen.
+	retryArmed    bool
+	retryCounting bool
+	retryEntitled []string
+	retryViewers  []string
 }
 
 // NewViewerReceiveWorker builds a worker for s. s must have a transport that
-// implements p.ReceiveUpdater (New requires one for a viewer binding).
+// implements p.ReceiveUpdater (New requires one for a viewer binding). It
+// enqueues delayed retries through the room's WithReceiveRetry port (none
+// without it, the behaviour before), and a *DelayedReceiveRetry port runs
+// its tasks on the worker built last.
 func NewViewerReceiveWorker(s *Service, l ViewerReceiveLimits) (*ViewerReceiveWorker, error) {
 	l, err := l.withDefaults()
 	if err != nil {
@@ -175,11 +202,15 @@ func NewViewerReceiveWorker(s *Service, l ViewerReceiveLimits) (*ViewerReceiveWo
 	if _, ok := s.cf.transport.(p.ReceiveUpdater); !ok {
 		return nil, ErrInvalidConfig
 	}
-	return &ViewerReceiveWorker{
+	w := &ViewerReceiveWorker{
 		s: s, l: l, rooms: map[c.Subject]*receiveRoom{},
 		wake: make(chan struct{}, 1), slots: make(chan struct{}, l.Concurrency),
-		jitter: addJitter, sleep: sleepFor,
-	}, nil
+		jitter: addJitter, sleep: sleepFor, retry: s.cf.receiveRetry, handled: map[string]time.Time{},
+	}
+	if d, ok := w.retry.(*DelayedReceiveRetry); ok {
+		d.bind(w)
+	}
+	return w, nil
 }
 
 // addJitter spreads periodic syncs of many instances: d plus up to 20 %.
@@ -516,6 +547,12 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 		r.running = false
 		w.mu.Unlock()
 	}()
+	var retry *ReceiveRetryTask // set under mu by arm; enqueued once mu is released
+	defer func() {
+		if retry != nil {
+			w.enqueueRetry(ctx, *retry)
+		}
+	}()
 	sctx, cancel := context.WithTimeout(ctx, w.l.SyncTimeout)
 	res, err := w.s.syncViewerReceive(sctx, sub, known)
 	cancel()
@@ -553,6 +590,7 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 			r.syncedSeq = w.syncSeq
 		}
 		r.applied, r.failingSince, r.blindSince, r.backoff = res.From, time.Time{}, time.Time{}, 0
+		r.retryArmed = false
 		next := now.Add(w.jitter(w.l.Reconcile))
 		if now.Before(r.settleUntil) {
 			next = earlier(next, now.Add(w.jitter(w.l.SettleEvery)))
@@ -563,6 +601,22 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 		r.due = dueAfter(next, now, hinted)
 		w.mu.Unlock()
 		return
+	}
+	// arm enqueues a delayed retry (under mu) unless one is already armed for
+	// this target and these viewers (and counting, when this one counts);
+	// counting: the failure counts toward the fail-closed eject, so the task
+	// carries its first failure; widening: the update is known to widen.
+	arm := func(counting, widening bool) {
+		if w.retry == nil || r.retryArmed && slices.Equal(r.retryEntitled, res.Entitled) && !newViewer(r.retryViewers, r.viewers) && (r.retryCounting || !counting) {
+			return
+		}
+		r.retryArmed, r.retryCounting, r.retryEntitled, r.retryViewers = true, counting, res.Entitled, slices.Clone(r.viewers)
+		task := ReceiveRetryTask{Product: sub.Product, SpaceID: sub.SpaceID, MeetingID: sub.MeetingID,
+			Room: r.room, Viewers: slices.Clone(r.viewers), Attempt: 1, Entitled: res.Entitled, Widening: widening}
+		if counting {
+			task.FirstFailure = r.failingSince
+		}
+		retry = &task
 	}
 	r.confirmed = nil       // the next sync sends, whatever it builds
 	first := r.backoff == 0 // the first failure of a streak is logged; later ones only at debug
@@ -575,7 +629,8 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 		// so later narrowing is judged against both
 		r.applied = widest(r.applied, res.From)
 	}
-	if !narrowing && (!unknown || p.KindOf(err) == p.KindRateLimited) {
+	if !failureCounts(narrowing, unknown, err) {
+		arm(false, !narrowing && !unknown)
 		w.mu.Unlock()
 		w.logFailure(ctx, first, "meetingus viewer receive: update failed (not narrowing; retried): session=%s kind=%s", sub.MeetingID, p.KindOf(err))
 		return
@@ -583,6 +638,7 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 	if r.failingSince.IsZero() {
 		r.failingSince = now
 	}
+	arm(true, false)
 	if now.Sub(r.failingSince) < w.l.EjectAfter {
 		w.mu.Unlock()
 		w.logFailure(ctx, first, "meetingus viewer receive: narrowing update failed (retried): session=%s kind=%s", sub.MeetingID, p.KindOf(err))
@@ -618,6 +674,7 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 		// every viewer we knew is gone; anyone who re-enters gets a token
 		// from the stage of their entry (Enter)
 		r.viewers, r.applied, r.failingSince, r.blindSince = nil, res.From, time.Time{}, time.Time{}
+		r.retryArmed = false
 	}
 }
 

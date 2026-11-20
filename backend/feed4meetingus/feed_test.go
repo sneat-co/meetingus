@@ -131,7 +131,7 @@ func TestIngestClassifiesByRoom(t *testing.T) {
 		t.Fatalf("%+v %v", r, err)
 	}
 	// a live group room on the test feed: refused, logged, not stored
-	live := "grpl-" + strings.Repeat("a", 40)
+	live := "as-grpl-" + strings.Repeat("a", 40)
 	if r := e.deliver(e.signed(join("evt-m", live, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-1", "sess-m", now).body())); r.Outcome != OutcomeRefused || !r.Verified {
 		t.Fatalf("%+v", r)
 	}
@@ -245,7 +245,7 @@ func TestUnknownRoomEpochAndIdentityAreKept(t *testing.T) {
 
 	// the event arrives before the locator exists (out of order across rooms)
 	moved := lr
-	moved.RoomName = "grpt-" + strings.Repeat("q", 40)
+	moved.RoomName = "as-grpt-" + strings.Repeat("q", 40)
 	e.put(locKey, &moved)
 	r := e.deliver(e.signed(join("j1", room, user, "s1", now).body()))
 	rec := e.inbox(r.EventID)

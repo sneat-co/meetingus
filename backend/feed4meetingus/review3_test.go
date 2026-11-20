@@ -30,7 +30,7 @@ func TestReview3SweeperSchedulesOncePerDueTime(t *testing.T) {
 	retry := &recordingRetry{}
 	e.feed.cf.Retry = retry
 	e.admitted("u1", 1)
-	r := e.deliver(e.signed(join("x", "grpt-"+strings.Repeat("Q", 40), e.userID("u1", 1), "s", e.clk.Now()).body()))
+	r := e.deliver(e.signed(join("x", "as-grpt-"+strings.Repeat("Q", 40), e.userID("u1", 1), "s", e.clk.Now()).body()))
 	for range 120 {
 		e.clk.Add(time.Minute)
 		ids, _, err := e.feed.ListUnprocessed(e.ctx, "", 500)
@@ -57,7 +57,7 @@ func TestReview3DuplicateTasksCollapse(t *testing.T) {
 	retry := &recordingRetry{}
 	e.feed.cf.Retry = retry
 	e.admitted("u1", 1)
-	r := e.deliver(e.signed(join("x", "grpt-"+strings.Repeat("Q", 40), e.userID("u1", 1), "s", e.clk.Now()).body()))
+	r := e.deliver(e.signed(join("x", "as-grpt-"+strings.Repeat("Q", 40), e.userID("u1", 1), "s", e.clk.Now()).body()))
 	before := e.inbox(r.EventID).UpdatedAt
 	for range 5 {
 		if st, err := e.feed.Process(e.ctx, r.EventID); err != nil || st != StateUnmatched {
@@ -105,7 +105,7 @@ func TestReview3ScheduleRecord(t *testing.T) {
 	retry := &recordingRetry{}
 	e.feed.cf.Retry = retry
 	e.admitted("u1", 1)
-	r := e.deliver(e.signed(join("x", "grpt-"+strings.Repeat("Q", 40), e.userID("u1", 1), "s", e.clk.Now()).body()))
+	r := e.deliver(e.signed(join("x", "as-grpt-"+strings.Repeat("Q", 40), e.userID("u1", 1), "s", e.clk.Now()).body()))
 	ev := e.inbox(r.EventID)
 	ev.ScheduledFor = nil // e.g. written before R3-M1
 	e.put(InboxKey(r.EventID), &ev)

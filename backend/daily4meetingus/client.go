@@ -49,7 +49,7 @@ const (
 var roomHostPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.daily\.(co|test)$`)
 
 // Config configures a Client. Mode, HTTPClient, Now and RoomHost are required.
-// A Client of one Mode only ever touches generic group rooms ("grpl-"/"grpt-")
+// A Client of one Mode only ever touches generic group rooms ("{prefix}grpl-"/"{prefix}grpt-")
 // of that mode; every method refuses any other room name before any HTTP call,
 // so it cannot reach a legacy mentorship room on the same account.
 type Config struct {

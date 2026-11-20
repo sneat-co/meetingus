@@ -303,3 +303,21 @@ type RoomCaptions interface {
 	// returns the stored record (nil when there is none).
 	SetCaption(ctx context.Context, ch CaptionChange) (*Attendee, error)
 }
+
+// AttendeeCaption is one stored caption of a room: the person's user id and
+// their caption exactly as stored.
+type AttendeeCaption struct {
+	UserID  string
+	Caption Caption
+}
+
+// RoomCaptionLister is the read sibling of RoomCaptions: it lists the
+// captions stored for a room (AskStage's ShowCaptions.List answers the
+// STORED captions only; defaults are the product's).
+type RoomCaptionLister interface {
+	// ListCaptions reads the room's attendee records and answers every
+	// stored caption, ordered by user id. An attendee without a caption is
+	// left out; a room with none answers an empty list. Errors: the room's
+	// invalid-request error for a bad subject, or a storage error.
+	ListCaptions(ctx context.Context, s Subject) ([]AttendeeCaption, error)
+}

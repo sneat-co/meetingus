@@ -509,7 +509,7 @@ type rollover struct {
 func (e *entry) createEpoch(ctx context.Context, tx dal.ReadwriteTransaction, st *step, v verdict, meetingRec record.Record,
 	att *AttemptRecord, attRec record.Record, now time.Time, prior *rollover) error {
 	cf := &e.s.cf
-	name, err := p.GroupRoomName(cf.mode, e.s.entropy)
+	name, err := p.GroupRoomName(cf.roomPrefix, cf.mode, e.s.entropy)
 	if err != nil {
 		return errProvider
 	}
