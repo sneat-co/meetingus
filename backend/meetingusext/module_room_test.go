@@ -29,6 +29,7 @@ import (
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/extension"
 	"github.com/sneat-co/sneat-go-core/facade"
+	"github.com/strongo/delaying"
 )
 
 type factory struct{}
@@ -387,4 +388,40 @@ func (r *moduleFeedRetry) RetryEvent(_ context.Context, id string, at time.Time)
 	r.id, r.at = id, at
 	r.calls++
 	return nil
+}
+
+// Delaying-backed ports register their handlers under stable keys, through
+// Config.Register or RegisterDelays; without them nothing is registered.
+func TestRoomModuleRegistersDelayedTasks(t *testing.T) {
+	m, err := NewRoomModule(roomOpts()...)
+	if err != nil || m.RegisterDelays != nil {
+		t.Fatal("delays without delayed ports", err)
+	}
+	feedRetry, _ := feed4meetingus.NewDelayedRetry("q1")
+	receiveRetry, _ := room4meetingus.NewDelayedReceiveRetry("q1")
+	m, err = NewRoomModule(roomOpts(room4meetingus.WithReceiveRetry(receiveRetry),
+		room4meetingus.WithProviderFeed(room4meetingus.ProviderFeed{Verifier: stubVerifier{}, Parser: stubParser{}, Retry: feedRetry}))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	must := func(key string, fn any) delaying.Delayer {
+		keys = append(keys, key)
+		return delaying.NewDelayer(key, fn, func(context.Context, delaying.Params, ...any) error { return nil },
+			func(context.Context, delaying.Params, ...[]any) error { return nil })
+	}
+	m.Config.Register(extension.NewModuleRegistrationArgs(func(string, string, http.HandlerFunc) {}, must))
+	sort.Strings(keys)
+	if len(keys) != 2 || keys[0] != feed4meetingus.RetryTaskKey || keys[1] != room4meetingus.ReceiveRetryTaskKey {
+		t.Fatal(keys)
+	}
+	// registered: the feed port now enqueues (its feed is bound by the module)
+	if err := feedRetry.RetryEvent(t.Context(), "ev1", time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	keys = nil
+	m.RegisterDelays(must)
+	if len(keys) != 2 {
+		t.Fatal(keys)
+	}
 }
