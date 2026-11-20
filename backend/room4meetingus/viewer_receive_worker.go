@@ -178,11 +178,11 @@ type receiveRoom struct {
 	blindSince time.Time // narrowing failing with no viewer known; zero: not
 	syncedSeq  uint64    // the worker's sync sequence of the last sync that succeeded
 	// retryArmed: a delayed retry task was enqueued in the current failure
-	// streak, for retryTarget and the sessions retryViewers; a new one is
+	// streak, for retryEntitled and the sessions retryViewers; a new one is
 	// enqueued only when the target changes or a new viewer is seen.
 	retryArmed    bool
 	retryCounting bool
-	retryTarget   string
+	retryEntitled []string
 	retryViewers  []string
 }
 
@@ -607,12 +607,12 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 	// counting: the failure counts toward the fail-closed eject, so the task
 	// carries its first failure; widening: the update is known to widen.
 	arm := func(counting, widening bool) {
-		if w.retry == nil || r.retryArmed && r.retryTarget == res.Target && !newViewer(r.retryViewers, r.viewers) && (r.retryCounting || !counting) {
+		if w.retry == nil || r.retryArmed && slices.Equal(r.retryEntitled, res.Entitled) && !newViewer(r.retryViewers, r.viewers) && (r.retryCounting || !counting) {
 			return
 		}
-		r.retryArmed, r.retryCounting, r.retryTarget, r.retryViewers = true, counting, res.Target, slices.Clone(r.viewers)
+		r.retryArmed, r.retryCounting, r.retryEntitled, r.retryViewers = true, counting, res.Entitled, slices.Clone(r.viewers)
 		task := ReceiveRetryTask{Product: sub.Product, SpaceID: sub.SpaceID, MeetingID: sub.MeetingID,
-			Room: r.room, Viewers: slices.Clone(r.viewers), Attempt: 1, Target: res.Target, Widening: widening}
+			Room: r.room, Viewers: slices.Clone(r.viewers), Attempt: 1, Entitled: res.Entitled, Widening: widening}
 		if counting {
 			task.FirstFailure = r.failingSince
 		}
@@ -629,7 +629,7 @@ func (w *ViewerReceiveWorker) sync(ctx context.Context, sub c.Subject) {
 		// so later narrowing is judged against both
 		r.applied = widest(r.applied, res.From)
 	}
-	if !narrowing && (!unknown || p.KindOf(err) == p.KindRateLimited) {
+	if !failureCounts(narrowing, unknown, err) {
 		arm(false, !narrowing && !unknown)
 		w.mu.Unlock()
 		w.logFailure(ctx, first, "meetingus viewer receive: update failed (not narrowing; retried): session=%s kind=%s", sub.MeetingID, p.KindOf(err))

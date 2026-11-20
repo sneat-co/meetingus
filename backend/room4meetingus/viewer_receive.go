@@ -15,7 +15,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
@@ -68,12 +67,12 @@ type ViewerReceive struct {
 	// RecheckAt is when the list changes by itself: the running turn's
 	// EndsAt, after which the caller is no longer entitled. Zero: never.
 	RecheckAt time.Time
-	// Target is a digest of the receive target the list is built for: the
-	// provider room, the epoch and the entitled people (not the stage
-	// revision: a revision that entitles the same people is the same
-	// target). Empty when the entitlement could not be read. A delayed
-	// retry (ReceiveRetryTask.Target) compares it to notice newer state.
-	Target string
+	// Entitled are the user ids of the people viewers should receive (the
+	// on-air people entitled at the last read), sorted; non-nil (possibly
+	// empty) once the entitlement was read, nil when it could not be. A
+	// delayed retry (ReceiveRetryTask.Entitled) compares it to judge
+	// whether the target narrowed, by a write or by time (a turn ending).
+	Entitled []string
 }
 
 // receiveTarget is one read of the entitlement, judged at its read time.
@@ -85,11 +84,11 @@ type receiveTarget struct {
 	recheck    time.Time
 }
 
-// digest is ViewerReceive.Target of the target.
-func (a receiveTarget) digest() string {
-	parts := append([]string{"receive", a.room, strconv.Itoa(a.epoch)}, a.entitled...)
-	slices.Sort(parts[3:])
-	return digest(parts...)[:32]
+// sortedEntitled is ViewerReceive.Entitled of the target: never nil.
+func (a receiveTarget) sortedEntitled() []string {
+	out := append(make([]string, 0, len(a.entitled)), a.entitled...)
+	slices.Sort(out)
+	return out
 }
 
 func (a receiveTarget) same(b receiveTarget) bool {
@@ -205,7 +204,7 @@ rounds:
 		if idle || err != nil {
 			return ViewerReceive{Idle: idle}, err
 		}
-		out = ViewerReceive{Room: t1.room, Epoch: t1.epoch, Rev: t1.rev, RecheckAt: t1.recheck, Target: t1.digest()}
+		out = ViewerReceive{Room: t1.room, Epoch: t1.epoch, Rev: t1.rev, RecheckAt: t1.recheck, Entitled: t1.sortedEntitled()}
 		present, err := s.cf.transport.Presence(ctx, t1.room)
 		if err != nil {
 			return out, err
@@ -217,7 +216,7 @@ rounds:
 		if !t1.same(t2) {
 			continue
 		}
-		out.Target = t2.digest()
+		out.Entitled = t2.sortedEntitled()
 		out.Viewers = viewerSessions(t2.view.gate, present)
 		if out.From, err = receiveFrom(t2.view, t2.entitled, present); err != nil {
 			return out, err
@@ -243,7 +242,7 @@ rounds:
 			if err != nil {
 				return out, err
 			}
-			out.Rev, out.RecheckAt, out.Target = t3.rev, t3.recheck, t3.digest()
+			out.Rev, out.RecheckAt, out.Entitled = t3.rev, t3.recheck, t3.sortedEntitled()
 			if maps.Equal(from, out.From) {
 				return out, nil
 			}

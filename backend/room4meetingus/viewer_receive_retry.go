@@ -26,16 +26,18 @@ import (
 )
 
 // ReceiveRetryTask is the whole payload of one delayed viewer-receive
-// retry. It is not signed: the task handler must not be reachable by
-// clients, and its payload must come only from a ViewerReceiveWorker.
+// retry. It is not signed: the host's task endpoint must accept only its
+// own delayed tasks (Cloud Tasks only, never a client request), and the
+// payload must come only from a ViewerReceiveWorker or RunReceiveRetry.
 type ReceiveRetryTask struct {
 	Product   coretypes.ExtID   `json:"product"`
 	SpaceID   coretypes.SpaceID `json:"space"`
 	MeetingID string            `json:"meeting"`
 	// Room is the provider room of the failed sync ("" when it was not known).
 	Room string `json:"room,omitempty"`
-	// Viewers are the provider session ids of the affected view-only viewers:
-	// the only sessions an eject from this task may target.
+	// Viewers are the provider session ids of the view-only viewers to eject
+	// if the narrowing keeps failing: the last viewer sessions seen
+	// (refreshed from presence by every attempt in which presence answered).
 	Viewers []string `json:"viewers,omitempty"`
 	// Attempt numbers the task in its chain, from 1 (at most
 	// ViewerReceiveLimits.MaxRetryAttempts).
@@ -45,13 +47,15 @@ type ReceiveRetryTask struct {
 	// zero when the failure did not count (a widening, or rate-limited
 	// without a known narrowing).
 	FirstFailure time.Time `json:"firstFailure,omitzero"`
-	// Target is ViewerReceive.Target of the failed sync ("" when the
-	// entitlement could not be read). A task whose target is no longer the
-	// current one exits: the newer state has its own sync and task.
-	Target string `json:"target,omitempty"`
+	// Entitled is ViewerReceive.Entitled of the failed sync: the people
+	// viewers should receive (null when the entitlement could not be read;
+	// [] when nobody). A later attempt that finds someone gone from it (a
+	// stage write, or a turn ending with no write) treats the failure as a
+	// narrowing and carries on with the new list.
+	Entitled []string `json:"entitled"`
 	// Widening: the failed update was known to only widen what viewers
-	// receive, so a failure for the same target does not count (as in the
-	// worker); a failure for another target does, unless rate-limited.
+	// receive, so a failure does not count (as in the worker) until the
+	// target narrows or becomes unknown.
 	Widening bool `json:"widening,omitempty"`
 }
 
@@ -72,6 +76,15 @@ func (t ReceiveRetryTask) key() string {
 // enqueued (the worker logs it; RunDue on Tick stays the backstop).
 type ReceiveRetry interface {
 	RetryReceive(ctx context.Context, task ReceiveRetryTask, delay time.Duration) error
+}
+
+// failureCounts is the one rule for whether a failed sync counts toward the
+// fail-closed eject (worker and retry task alike): a known narrowing always
+// does; an update whose effect is unknown does unless the provider is only
+// rate-limiting (otherwise every instance under provider pressure would
+// eject every viewer).
+func failureCounts(narrowing, unknown bool, err error) bool {
+	return narrowing || unknown && p.KindOf(err) != p.KindRateLimited
 }
 
 // newViewer reports whether now holds a session that was not in before.
@@ -156,44 +169,37 @@ func (w *ViewerReceiveWorker) RunReceiveRetry(ctx context.Context, task ReceiveR
 
 func (w *ViewerReceiveWorker) runReceiveRetry(ctx context.Context, sub c.Subject, task ReceiveRetryTask, now time.Time) error {
 	sctx, cancel := context.WithTimeout(ctx, w.l.SyncTimeout)
-	t, idle, err := w.s.receiveTarget(sctx, subjectLocation(sub))
+	res, err := w.s.syncViewerReceive(sctx, sub, nil)
 	cancel()
-	switch {
-	case err == nil && idle:
-		return nil // nothing to keep in step
-	case err == nil && task.Target != "" && t.digest() != task.Target:
-		logus.Debugf(ctx, "meetingus viewer receive: retry task stale (newer state): session=%s attempt=%d", task.MeetingID, task.Attempt)
-		return nil
-	}
-	var res ViewerReceive
 	if err == nil {
-		sctx, cancel = context.WithTimeout(ctx, w.l.SyncTimeout)
-		res, err = w.s.syncViewerReceive(sctx, sub, nil)
-		cancel()
-		if err == nil {
-			return nil
-		}
+		return nil // in step, or nothing to keep in step (a closed room)
 	}
-	next := task
-	next.Attempt++
 	if res.Room != "" && task.Room != "" && res.Room != task.Room {
 		return nil // a new epoch: its viewers entered with tokens of its own stage
 	}
+	next := task
+	next.Attempt++
 	if res.Room != "" {
 		next.Room = res.Room
 	}
-	if len(res.Viewers) > 0 { // presence answered: only the affected still present
-		next.Viewers = slices.DeleteFunc(slices.Clone(task.Viewers), func(v string) bool { return !slices.Contains(res.Viewers, v) })
+	if len(res.Viewers) > 0 { // presence answered: the view-only viewers now present
+		next.Viewers = res.Viewers
 	}
-	if res.Target != "" {
-		next.Target = res.Target
+	narrowed := false
+	if res.Entitled != nil {
+		// the target moved (a write, or time: a turn ended): carry on with
+		// the new one; someone gone from it is a narrowing
+		narrowed = task.Entitled != nil && newViewer(res.Entitled, task.Entitled)
+		next.Entitled = res.Entitled
 	}
-	// the worker's rule without its memory: a failure counts once the run
-	// counted; otherwise unless rate-limited, and for the same target only
-	// when it was not known to widen
-	counts := !task.FirstFailure.IsZero() || p.KindOf(err) != p.KindRateLimited && (!task.Widening || res.Target != task.Target)
+	next.Widening = task.Widening && !narrowed && res.Entitled != nil
+	counts := !task.FirstFailure.IsZero() || failureCounts(narrowed, !next.Widening, err)
 	if counts && next.FirstFailure.IsZero() {
 		next.FirstFailure = now
+	}
+	if counts && now.Sub(next.FirstFailure) >= w.l.EjectAfter && len(next.Viewers) == 0 {
+		logus.Errorf(ctx, "meetingus viewer receive: narrowing kept failing for %s and no viewer session is known to eject (retry task): session=%s attempt=%d kind=%s",
+			w.l.EjectAfter, task.MeetingID, task.Attempt, p.KindOf(err))
 	}
 	if counts && now.Sub(next.FirstFailure) >= w.l.EjectAfter && len(next.Viewers) > 0 && next.Room != "" {
 		ectx, cancel := context.WithTimeout(ctx, w.l.SyncTimeout)

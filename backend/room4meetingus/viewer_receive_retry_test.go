@@ -90,14 +90,14 @@ func failReceive(e *env) {
 	e.tr.receiveErr.Store(p.NewError(p.KindUnknownOutcome, "update_receive", 0))
 }
 
-// target is the current ViewerReceive.Target.
-func (e *env) target() string {
+// entitled is the current ViewerReceive.Entitled.
+func (e *env) entitled() []string {
 	e.t.Helper()
 	t, _, err := e.svc.receiveTarget(e.ctx, loc)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return t.digest()
+	return t.sortedEntitled()
 }
 
 // The worker's failed sync enqueues one task 3 s out with the exact payload,
@@ -108,7 +108,7 @@ func TestReceiveRetryEnqueuedOnFailedSend(t *testing.T) {
 	e.w.Hint(e.ctx, stageSubject)
 	e.w.runDue(e.ctx)
 	want := ReceiveRetryTask{Product: product, SpaceID: space, MeetingID: meetingID, Room: e.gate(1).RoomName,
-		Viewers: []string{e.viewer}, Attempt: 1, FirstFailure: failedAt, Target: e.target()}
+		Viewers: []string{e.viewer}, Attempt: 1, FirstFailure: failedAt, Entitled: e.entitled()}
 	if got := e.rec.all(); len(got) != 1 || !jsonEqual(got[0], want) || e.rec.delays[0] != 3*time.Second {
 		t.Fatalf("got %+v %v, want %+v", got, e.rec.delays, want)
 	}
@@ -189,20 +189,92 @@ func TestReceiveRetryIdempotent(t *testing.T) {
 	})
 }
 
-// A task whose target is no longer current exits without syncing.
-func TestReceiveRetryStaleTaskExits(t *testing.T) {
+// A task whose target moved by a write carries on with the new target,
+// keeps its first failure, and still ejects at EjectAfter.
+func TestReceiveRetryTargetChangeCarriesOn(t *testing.T) {
 	e := newRetryEnv(t)
 	e.w.Hint(e.ctx, stageSubject)
 	e.w.runDue(e.ctx)
 	task := e.rec.last(t)
-	e.setStage(stageChange(e.room().Stage.Rev, hostID)) // newer state: the host is back
-	sends, presences := e.tr.receives.Load(), e.tr.presences.Load()
-	e.clk.Set(task.FirstFailure.Add(20 * time.Second))
+	e.setStage(stageChange(e.room().Stage.Rev, hostID)) // newer state: the host is back (a widening)
+	sends := e.tr.receives.Load()
+	e.clk.Set(task.FirstFailure.Add(3 * time.Second))
 	if err := e.w.RunReceiveRetry(e.ctx, task); err != nil {
 		t.Fatal(err)
 	}
-	if e.tr.receives.Load() != sends || e.tr.presences.Load() != presences || len(e.ejected()) != 0 || len(e.rec.all()) != 1 {
-		t.Fatal("a stale task synced, ejected or enqueued")
+	next := e.rec.last(t)
+	if e.tr.receives.Load() != sends+1 || next.Attempt != 2 || !next.FirstFailure.Equal(task.FirstFailure) ||
+		!slices.Equal(next.Entitled, []string{hostID}) || len(e.ejected()) != 0 {
+		t.Fatalf("chain did not carry on: %+v", next)
+	}
+	e.clk.Set(task.FirstFailure.Add(10 * time.Second))
+	if err := e.w.RunReceiveRetry(e.ctx, next); err != nil || len(e.ejected()) != 1 {
+		t.Fatal("not ejected at EjectAfter", err)
+	}
+}
+
+// Review B1: a turn ends between attempts with NO stage write. The target
+// narrows by time alone; the chain treats it as a narrowing, carries on and
+// ejects the viewers (never the host or the speaker) at EjectAfter.
+func TestReceiveRetryTurnEndNarrowsAndEjects(t *testing.T) {
+	const callerID = "u_call01"
+	rec := &retryRec{}
+	e := newEnvWith(t, nil, withRoomKind(RoomShow), withKinds(viewerKinds()...), WithReceiveRetry(rec))
+	e.clk.Set(tStart)
+	host := e.admitAs(hostID, c.KindHost, 1)
+	v := e.admitAs(viewerID, c.KindViewer, 2)
+	e.yes(hostID)
+	e.acceptTurn(callerID)
+	caller := e.admitAs(callerID, c.KindSpeaker, 3)
+	ends := e.room().Stage.Turn.EndsAt
+	w := newWorker(t, e, ViewerReceiveLimits{Settle: time.Second})
+	w.Hint(e.ctx, stageSubject)
+	w.runDue(e.ctx)
+	wantReceives(t, e.receives(v, hostID, callerID), true, true)
+	failReceive(e)
+	// what the worker enqueues when a resend of the same list fails (known
+	// not to narrow, so not counted yet)
+	task := ReceiveRetryTask{Product: product, SpaceID: space, MeetingID: meetingID, Room: e.gate(1).RoomName,
+		Viewers: []string{v}, Attempt: 1, Entitled: e.entitled(), Widening: true}
+	if !slices.Equal(task.Entitled, []string{callerID, hostID}) {
+		t.Fatalf("%+v", task)
+	}
+	revs := e.room().Stage.Rev
+	e.clk.Set(ends) // the turn ends: no write, no hint
+	turnEnd := e.clk.Now()
+	for task.FirstFailure.IsZero() || e.clk.Now().Before(task.FirstFailure.Add(10*time.Second)) {
+		if err := newWorker(t, e, ViewerReceiveLimits{Settle: time.Second}).RunReceiveRetry(e.ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.ejected()) != 0 {
+			t.Fatal("ejected before EjectAfter", e.clk.Now().Sub(turnEnd))
+		}
+		task = rec.last(t)
+		e.clk.Add(3 * time.Second)
+	}
+	if !task.FirstFailure.Equal(turnEnd) || task.Widening || !slices.Equal(task.Entitled, []string{hostID}) {
+		t.Fatalf("turn end not judged a narrowing: %+v", task)
+	}
+	if err := newWorker(t, e, ViewerReceiveLimits{Settle: time.Second}).RunReceiveRetry(e.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	got := e.ejected()
+	if len(got) != 1 || !slices.Equal(got[0], []string{v}) || slices.Contains(got[0], host) || slices.Contains(got[0], caller) || e.room().Stage.Rev != revs {
+		t.Fatalf("ejected %v", got)
+	}
+}
+
+// A chain that starts with no known viewer learns them from presence and
+// ejects them (review N3).
+func TestReceiveRetryLearnsViewers(t *testing.T) {
+	e := newRetryEnv(t)
+	task := ReceiveRetryTask{Product: product, SpaceID: space, MeetingID: meetingID, Attempt: 1, FirstFailure: e.clk.Now()}
+	e.clk.Add(10 * time.Second)
+	if err := e.w.RunReceiveRetry(e.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.ejected(); len(got) != 1 || !slices.Equal(got[0], []string{e.viewer}) {
+		t.Fatal(got)
 	}
 }
 
@@ -238,7 +310,7 @@ func TestReceiveRetryEjectsWithStorageDown(t *testing.T) {
 	e.w.Hint(e.ctx, stageSubject)
 	e.w.runDue(e.ctx) // the worker remembers the viewer; its sync cannot read
 	task := e.rec.last(t)
-	if task.Target != "" || !slices.Equal(task.Viewers, []string{e.viewer}) || task.FirstFailure.IsZero() {
+	if task.Entitled != nil || !slices.Equal(task.Viewers, []string{e.viewer}) || task.FirstFailure.IsZero() {
 		t.Fatalf("%+v", task)
 	}
 	writes := e.db.writtenJSON()
@@ -323,13 +395,13 @@ func TestReceiveRetryHandlerPaths(t *testing.T) {
 	})
 	t.Run("a new epoch ends the chain", func(t *testing.T) {
 		e, task := base(t)
-		task.Room, task.Target = "as-grpt-another", ""
+		task.Room, task.Entitled = "as-grpt-another", nil
 		e.clk.Set(task.FirstFailure.Add(20 * time.Second))
 		if err := e.w.RunReceiveRetry(e.ctx, task); err != nil || len(e.rec.all()) != 1 || len(e.ejected()) != 0 {
 			t.Fatal(err)
 		}
 	})
-	t.Run("only affected viewers still present are ejected", func(t *testing.T) {
+	t.Run("the viewers present now are ejected (refreshed from presence)", func(t *testing.T) {
 		e, task := base(t)
 		task.Viewers = append(task.Viewers, "gone-session")
 		e.clk.Set(task.FirstFailure.Add(10 * time.Second))
@@ -377,10 +449,10 @@ func TestReceiveRetryHandlerPaths(t *testing.T) {
 			t.Fatal("a widening failure counted")
 		}
 		task.Attempt = 2
-		task.Target = ""
+		task.Entitled = []string{hostID, "u_gone"} // someone left the target: a narrowing
 		e.clk.Add(time.Second)
 		if err := e.w.RunReceiveRetry(e.ctx, task); err != nil || !e.rec.last(t).FirstFailure.Equal(e.clk.Now()) {
-			t.Fatal("an unjudged target did not count")
+			t.Fatal("a narrowed target did not count")
 		}
 	})
 	t.Run("duplicates are forgotten after a chain", func(t *testing.T) {
