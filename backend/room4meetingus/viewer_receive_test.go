@@ -684,7 +684,7 @@ func TestViewerReceiveWorkerEjectsOnlyOnNarrowing(t *testing.T) {
 		if e.tr.ejects.Load() != 0 {
 			t.Fatal("ejected without known viewers")
 		}
-		if n := strings.Count(logs.all(), "no viewer session is known to eject"); n != 1 {
+		if n := strings.Count(logs.all(), "no viewer session is known to eject (retried)"); n != 1 {
 			t.Fatal("blind failure not logged once", n)
 		}
 	})
