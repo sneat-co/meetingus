@@ -2,15 +2,33 @@ package room4meetingus
 
 import (
 	"context"
+	"errors"
+	"slices"
+	"strings"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
 	"github.com/dal-go/record/update"
 
+	"github.com/strongo/logus"
+
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
-var _ c.RoomCaptions = (*Service)(nil)
+var (
+	_ c.RoomCaptions      = (*Service)(nil)
+	_ c.RoomCaptionLister = (*Service)(nil)
+)
+
+// MaxListedAttendees bounds the attendee records one ListCaptions reads. A
+// room has a record only for someone with something recorded (consent,
+// removal, caption), so a show stays far below it; a room beyond it is
+// refused (errTooManyAttendees) rather than answered with a partial list.
+const MaxListedAttendees = 500
+
+// errTooManyAttendees: the room has more than MaxListedAttendees attendee
+// records, so ListCaptions cannot answer every stored caption.
+var errTooManyAttendees = errors.New("room4meetingus: too many attendee records to list captions")
 
 // PrepareCaptionInTx implements c.RoomCaptions. A change that leaves the
 // caption as stored is accepted with nothing to write, whatever its Rev.
@@ -68,6 +86,57 @@ func (s *Service) SetCaption(ctx context.Context, ch c.CaptionChange) (*c.Attend
 		return w.Apply(ctx, tx)
 	})
 	return w.Attendee, err
+}
+
+// ListCaptions implements c.RoomCaptionLister: one read-only query over the
+// room's existing attendee collection (.../rooms/{id}/attendees, the records
+// PrepareCaptionInTx writes; no other collection and no composite index:
+// it is a plain scan of one room's subcollection, filtered here).
+func (s *Service) ListCaptions(ctx context.Context, sub c.Subject) ([]c.AttendeeCaption, error) {
+	loc := subjectLocation(sub)
+	if err := s.bound(loc); err != nil {
+		return nil, err
+	}
+	var out []c.AttendeeCaption
+	err := s.ro(ctx, func(ctx context.Context, tx dal.ReadTransaction) (err error) {
+		out, err = listCaptions(ctx, tx, loc)
+		return err
+	})
+	if errors.Is(err, errTooManyAttendees) {
+		logus.Errorf(ctx, "meetingus captions: more than %d attendee records; captions not listed: session=%s", MaxListedAttendees, sub.MeetingID)
+	}
+	return out, err
+}
+
+// listCaptions reads up to MaxListedAttendees+1 attendee records of loc and
+// keeps those with a caption, ordered by user id.
+func listCaptions(ctx context.Context, tx dal.ReadSession, loc Location) ([]c.AttendeeCaption, error) {
+	q := dal.From(dal.NewCollectionRef(attendeesCollection, "", RoomKey(loc))).NewQuery().Limit(MaxListedAttendees + 1).
+		SelectIntoRecord(func() record.Record { return record.NewRecordWithData(AttendeeKey(loc, ""), &AttendeeRecord{}) })
+	reader, err := tx.ExecuteQueryToRecordsReader(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = reader.Close() }()
+	out := []c.AttendeeCaption{}
+	for n := 0; ; n++ {
+		r, err := reader.Next()
+		if errors.Is(err, dal.ErrNoMoreRecords) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if n == MaxListedAttendees {
+			return nil, errTooManyAttendees
+		}
+		uid, _ := r.Key().ID.(string)
+		if a := r.Data().(*AttendeeRecord); a.Caption != nil { // SelectIntoRecord above makes every row one
+			out = append(out, c.AttendeeCaption{UserID: uid, Caption: *a.Caption})
+		}
+	}
+	slices.SortFunc(out, func(a, b c.AttendeeCaption) int { return strings.Compare(a.UserID, b.UserID) })
+	return out, nil
 }
 
 type attendeeRW struct {

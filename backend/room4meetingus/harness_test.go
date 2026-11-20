@@ -81,6 +81,9 @@ type recDB struct {
 	queryErr   func(n int) error          // fails the n-th (1-based) query run outside transactions (Tick)
 	queries    int
 	nextErr    error // fails the first Next of a query run outside transactions
+	// roQueryErr and roNextErr fail a query run in a read-only transaction
+	// (its run, or its first Next).
+	roQueryErr, roNextErr error
 }
 
 func (d *recDB) ExecuteQueryToRecordsReader(ctx context.Context, q dal.Query) (dal.RecordsReader, error) {
@@ -152,6 +155,20 @@ func (d *recDB) RunReadonlyTransaction(ctx context.Context, f dal.ROTxWorker, o 
 type roTx struct {
 	dal.ReadTransaction
 	db *recDB
+}
+
+func (t roTx) ExecuteQueryToRecordsReader(ctx context.Context, q dal.Query) (dal.RecordsReader, error) {
+	t.db.mu.Lock()
+	qe, ne := t.db.roQueryErr, t.db.roNextErr
+	t.db.mu.Unlock()
+	if qe != nil {
+		return nil, qe
+	}
+	r, err := t.ReadTransaction.ExecuteQueryToRecordsReader(ctx, q)
+	if err != nil || ne == nil {
+		return r, err
+	}
+	return nextFailReader{RecordsReader: r, err: ne}, nil
 }
 
 func (t roTx) GetMulti(ctx context.Context, rs []record.Record) error {
