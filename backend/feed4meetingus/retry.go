@@ -89,14 +89,15 @@ func (d *DelayedRetry) SetContext(fn func(context.Context) context.Context) {
 // notBefore (at once when it is past), carrying the event id.
 func (d *DelayedRetry) RetryEvent(ctx context.Context, eventID string, notBefore time.Time) error {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.delayer == nil {
-		return errRetryNotRegistered
-	}
-	if d.now == nil {
+	dl, nowFn := d.delayer, d.now
+	if dl == nil || nowFn == nil {
+		d.mu.Unlock()
+		if dl == nil {
+			return errRetryNotRegistered
+		}
 		return errRetryNotBound
 	}
-	now := d.now()
+	now := nowFn()
 	for k, at := range d.pending {
 		if !at.After(now) {
 			delete(d.pending, k)
@@ -104,12 +105,17 @@ func (d *DelayedRetry) RetryEvent(ctx context.Context, eventID string, notBefore
 	}
 	key := room4meetingus.RetryKey(eventID, notBefore)
 	if _, dup := d.pending[key]; dup {
+		d.mu.Unlock()
 		return nil
 	}
-	if err := d.delayer.EnqueueWork(ctx, delaying.With(d.queue, RetryTaskKey, max(notBefore.Sub(now), 0)), eventID); err != nil {
+	d.pending[key] = notBefore // reserved; the enqueue (a network call) runs outside the lock
+	d.mu.Unlock()
+	if err := dl.EnqueueWork(ctx, delaying.With(d.queue, RetryTaskKey, max(notBefore.Sub(now), 0)), eventID); err != nil {
+		d.mu.Lock()
+		delete(d.pending, key)
+		d.mu.Unlock()
 		return err
 	}
-	d.pending[key] = notBefore
 	return nil
 }
 
