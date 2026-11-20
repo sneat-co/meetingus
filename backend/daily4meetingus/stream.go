@@ -48,8 +48,9 @@ import (
 )
 
 var (
-	_ p.LiveStreamer       = (*Client)(nil)
-	_ p.OrientationStopper = (*Client)(nil)
+	_ p.LiveStreamer        = (*Client)(nil)
+	_ p.OrientationStopper  = (*Client)(nil)
+	_ p.StreamInstanceNamer = (*Client)(nil)
 )
 
 const streamComposition = "daily:baseline"
@@ -79,6 +80,13 @@ func instanceFor(room string, o p.StreamOrientation) string {
 		return portraitInstanceID(room)
 	}
 	return streamInstanceID(room)
+}
+
+// StreamInstanceID implements p.StreamInstanceNamer: the instance every
+// start, update and stop of the room's stream in orientation o names
+// (streamInstanceID or portraitInstanceID).
+func (c *Client) StreamInstanceID(room string, o p.StreamOrientation) string {
+	return instanceFor(room, o)
 }
 
 func uuid5(name string) string {

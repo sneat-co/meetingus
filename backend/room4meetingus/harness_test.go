@@ -539,6 +539,11 @@ func (t *countingTransport) UpdateReceive(ctx context.Context, room string, ids 
 	return t.Transport.(p.ReceiveUpdater).UpdateReceive(ctx, room, ids, from)
 }
 
+// StreamInstanceID passes p.StreamInstanceNamer through to the Daily client.
+func (t *countingTransport) StreamInstanceID(room string, o p.StreamOrientation) string {
+	return t.Transport.(p.StreamInstanceNamer).StreamInstanceID(room, o)
+}
+
 // providerCalls counts every lifecycle-relevant provider call.
 func (t *countingTransport) providerCalls() int32 {
 	return t.ensures.Load() + t.tokens.Load() + t.presences.Load() + t.closes.Load() + t.ejects.Load() + t.gets.Load() + t.bans.Load()

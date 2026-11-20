@@ -342,3 +342,11 @@ func TestColorOnlyBackground(t *testing.T) {
 		t.Fatal(s.reqs[1].body)
 	}
 }
+
+// StreamInstanceID (p.StreamInstanceNamer) is instanceFor: one formula.
+func TestClientStreamInstanceID(t *testing.T) {
+	var c *Client
+	if c.StreamInstanceID(room, p.StreamLandscape) != instanceID || c.StreamInstanceID(room, p.StreamPortrait) != portraitID {
+		t.Fatal("StreamInstanceID")
+	}
+}
