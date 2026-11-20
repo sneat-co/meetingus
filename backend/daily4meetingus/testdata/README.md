@@ -500,7 +500,7 @@ until the exit trap stops it.
     a revoke naming an unknown session alone (c), then A revoked (b: V stops
     receiving A, A's outbound RTP stops, A turning camera and microphone back
     on stays refused; a: A still receives B), REST presence read again (d,
-    recorded without an operator answer), then one batch naming live B and
+    recorded without an operator answer, `?` when that read failed), then one batch naming live B and
     an unknown session (c mixed). **GATE: AskStage relies on L68 live only
     after (a), (b) and (d) are answered "yes" and (c) is known, with the
     EVIDENCE lines recorded here.**

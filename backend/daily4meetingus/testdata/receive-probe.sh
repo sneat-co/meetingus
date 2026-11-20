@@ -142,10 +142,12 @@ observe() {
 	printf 'EVIDENCE %s %s: %s\n' "$1" "$2" "$answer"
 }
 # listed ID SESSION: records, from the last presence BODY, whether it still
-# lists SESSION (no operator answer needed).
+# lists SESSION (no operator answer needed); "?" when that read was not a 2xx
+# (a failed read is no evidence that the session was dropped).
 listed() {
 	local answer=n
 	printf '%s' "$BODY" | jq -e --arg s "$2" 'any(.data[]?; .id == $s)' >/dev/null 2>&1 && answer=y
+	[ "${STATUS:0:1}" = 2 ] || answer="?"
 	printf 'EVIDENCE %s presence still lists the revoked session: %s\n' "$1" "$answer"
 }
 pause() { printf '\n  %s, then press Enter: ' "$1" >/dev/tty; read -r _ </dev/tty || exit 1; }
@@ -226,7 +228,7 @@ call "Q48a revoke A" POST "/rooms/$room/update-permissions" revoke_body "$SA"
 observe Q48a-b-stop "WITHOUT reconnecting, V no longer sees NOR hears A"
 observe Q48a-b-rtp "in A's webrtc-internals, outbound-rtp bytesSent stopped growing for video AND audio"
 observe Q48a-a-merge "A STILL sees and hears B (y = the canSend-only entry MERGED; n = it REPLACED and dropped receive)"
-pause "In A's window turn the camera OFF and ON again, and the microphone OFF and ON again"
+pause "In A's window turn the camera OFF and ON again, and the microphone OFF and ON again (if the controls are missing or refuse, note that next to the EVIDENCE line)"
 observe Q48a-b-client "V STILL neither sees nor hears A, and A's outbound bytesSent stays flat"
 call "Q48a-d presence after revoke" GET "/rooms/$room/presence"
 listed Q48a-d "$SA"
@@ -234,5 +236,5 @@ BODY=""
 observe Q48a-d-window "A's window is still in the call (not ejected, no error page)"
 echo "== Q48a-c-mixed: one revoke naming live B AND a departed session"
 call "Q48a-c-mixed revoke, B plus unknown session" POST "/rooms/$room/update-permissions" revoke_body "$SB" "probe-no-such-session"
-observe Q48a-c-mixed "A no longer sees NOR hears B (y = Daily applies the live entry; n = the whole batch was refused: note the HTTP status above)"
+observe Q48a-c-mixed "B's media stopped (A no longer sees NOR hears B; if Q48a-a-merge was n, judge by B's own chrome://webrtc-internals outbound-rtp bytesSent going flat instead) (y = Daily applies the live entry; n = the whole batch was refused: note the HTTP status above)"
 echo "== done: copy every EVIDENCE line and the Q47e/Q48a-c HTTP lines into testdata/README.md items 48 and 48a"
