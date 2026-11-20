@@ -363,7 +363,7 @@ func (s *Service) ReceiveRetry() ReceiveRetry { return s.cf.receiveRetry }
 
 // WithRoomNamePrefix sets the product prefix of the provider room names
 // this service creates (p.ValidRoomNamePrefix; default
-// p.DefaultRoomNamePrefix, "as-"): names are {prefix}as-grpl-… / {prefix}as-grpt-….
+// p.DefaultRoomNamePrefix, "as-"): names are {prefix}grpl-… / {prefix}grpt-… (as-grpl-… by default).
 // The Daily webhook dispatcher routes the room's events back to meetingus by
 // the same prefix (RoomNamePrefix). Rooms already created keep their names.
 func WithRoomNamePrefix(prefix string) Option { return func(cf *config) { cf.roomPrefix = prefix } }

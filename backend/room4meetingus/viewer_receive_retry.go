@@ -212,6 +212,10 @@ func (w *ViewerReceiveWorker) runReceiveRetry(ctx context.Context, sub c.Subject
 			task.Attempt, task.MeetingID, p.KindOf(err))
 		return nil
 	}
+	if w.retry == nil { // RunReceiveRetry called on a worker whose room has no WithReceiveRetry port
+		logus.Errorf(ctx, "meetingus viewer receive: next retry task not enqueued (no ReceiveRetry port; Tick's RunDue retries): session=%s attempt=%d", task.MeetingID, task.Attempt)
+		return nil
+	}
 	return w.retry.RetryReceive(ctx, next, w.l.RetryDelay)
 }
 

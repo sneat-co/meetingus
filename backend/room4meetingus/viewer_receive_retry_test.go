@@ -524,3 +524,19 @@ func TestDelayedReceiveRetry(t *testing.T) {
 		t.Fatal(err, prepared)
 	}
 }
+
+// A worker without a ReceiveRetry port that is handed a task still runs it
+// and ends the chain with an ERROR instead of dereferencing a nil port.
+func TestReceiveRetryWithoutPort(t *testing.T) {
+	e := newRetryEnv(t)
+	e.tr.presenceErr.Store(p.NewError(p.KindUnavailable, "presence", 0))
+	w := newWorker(t, e.env, ViewerReceiveLimits{Settle: time.Second})
+	w.retry = nil
+	task := ReceiveRetryTask{Product: product, SpaceID: space, MeetingID: meetingID, Attempt: 1}
+	if err := w.RunReceiveRetry(e.ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.rec.all()) != 0 || !strings.Contains(logs.all(), "next retry task not enqueued (no ReceiveRetry port") {
+		t.Fatal("enqueued, or no ERROR logged")
+	}
+}
