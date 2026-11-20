@@ -20,15 +20,15 @@ var (
 	_ c.RoomCaptionLister = (*Service)(nil)
 )
 
-// MaxListedAttendees bounds the attendee records one ListCaptions reads. A
-// room has a record only for someone with something recorded (consent,
-// removal, caption), so a show stays far below it; a room beyond it is
+// MaxListedAttendees bounds the captions one ListCaptions reads: only
+// attendee records WITH a caption are read and counted (records holding only
+// consent or a removal are filtered out by the query). A room beyond it is
 // refused (errTooManyAttendees) rather than answered with a partial list.
 const MaxListedAttendees = 500
 
-// errTooManyAttendees: the room has more than MaxListedAttendees attendee
-// records, so ListCaptions cannot answer every stored caption.
-var errTooManyAttendees = errors.New("room4meetingus: too many attendee records to list captions")
+// errTooManyAttendees: the room has more than MaxListedAttendees captions,
+// so ListCaptions cannot answer every stored caption.
+var errTooManyAttendees = errors.New("room4meetingus: too many captions to list")
 
 // PrepareCaptionInTx implements c.RoomCaptions. A change that leaves the
 // caption as stored is accepted with nothing to write, whatever its Rev.
@@ -90,8 +90,10 @@ func (s *Service) SetCaption(ctx context.Context, ch c.CaptionChange) (*c.Attend
 
 // ListCaptions implements c.RoomCaptionLister: one read-only query over the
 // room's existing attendee collection (.../rooms/{id}/attendees, the records
-// PrepareCaptionInTx writes; no other collection and no composite index:
-// it is a plain scan of one room's subcollection, filtered here).
+// PrepareCaptionInTx writes) filtered on caption.rev > 0 (every stored
+// caption has Rev >= 1). No other collection and no composite index: a
+// single-field inequality on one subcollection uses Firestore's automatic
+// single-field index.
 func (s *Service) ListCaptions(ctx context.Context, sub c.Subject) ([]c.AttendeeCaption, error) {
 	loc := subjectLocation(sub)
 	if err := s.bound(loc); err != nil {
@@ -103,15 +105,16 @@ func (s *Service) ListCaptions(ctx context.Context, sub c.Subject) ([]c.Attendee
 		return err
 	})
 	if errors.Is(err, errTooManyAttendees) {
-		logus.Errorf(ctx, "meetingus captions: more than %d attendee records; captions not listed: session=%s", MaxListedAttendees, sub.MeetingID)
+		logus.Errorf(ctx, "meetingus captions: more than %d captions; captions not listed: session=%s", MaxListedAttendees, sub.MeetingID)
 	}
 	return out, err
 }
 
-// listCaptions reads up to MaxListedAttendees+1 attendee records of loc and
-// keeps those with a caption, ordered by user id.
+// listCaptions reads up to MaxListedAttendees+1 attendee records of loc
+// that have a caption, ordered by user id (the nil check stays as a guard).
 func listCaptions(ctx context.Context, tx dal.ReadSession, loc Location) ([]c.AttendeeCaption, error) {
-	q := dal.From(dal.NewCollectionRef(attendeesCollection, "", RoomKey(loc))).NewQuery().Limit(MaxListedAttendees + 1).
+	q := dal.From(dal.NewCollectionRef(attendeesCollection, "", RoomKey(loc))).NewQuery().
+		WhereField("caption.rev", dal.GreaterThen, 0).Limit(MaxListedAttendees + 1).
 		SelectIntoRecord(func() record.Record { return record.NewRecordWithData(AttendeeKey(loc, ""), &AttendeeRecord{}) })
 	reader, err := tx.ExecuteQueryToRecordsReader(ctx, q)
 	if err != nil {

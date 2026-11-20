@@ -52,7 +52,19 @@ func TestListCaptionsFailures(t *testing.T) {
 			t.Fatal("no error")
 		}
 	})
-	t.Run("too many attendees", func(t *testing.T) {
+	t.Run("records without a caption are not counted", func(t *testing.T) {
+		e := newEnv(t)
+		for i := range MaxListedAttendees + 1 {
+			if _, err := e.svc.SetConsent(e.ctx, c.ConsentChange{Subject: subject, UserID: "c" + strconv.Itoa(i), Answer: c.ConsentYes, Wording: "broadcast-v1"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.caption(captionOf("u1", "u1", c.CaptionSelf, c.CaptionSetLine, "Alex", 0))
+		if got, err := e.svc.ListCaptions(e.ctx, subject); err != nil || len(got) != 1 {
+			t.Fatal(len(got), err)
+		}
+	})
+	t.Run("too many captions", func(t *testing.T) {
 		e := newEnv(t)
 		for i := range MaxListedAttendees + 1 {
 			e.caption(captionOf("u"+strconv.Itoa(i), "mod1", c.CaptionModerator, c.CaptionSetLine, "x", 0))
