@@ -6,32 +6,30 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-const helperImportSuffix = "/meetingus/internal/dbcount"
+const helperImport = "github.com/sneat-co/meetingus/backend/internal/dbcount"
 
-// offenders lists non-test .go files outside the dbcount directory that
-// import dbcount.
-func isHelperDir(dir string) bool {
-	return filepath.Base(dir) == "dbcount" && filepath.Base(filepath.Dir(dir)) == "internal"
-}
-
+// offenders lists non-test .go files outside the dbcount directory that import dbcount.
 func offenders(t *testing.T, root string) []string {
 	t.Helper()
+	helperDir := filepath.Join(root, "internal", "dbcount")
 	var bad []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if d.Name() == "node_modules" || d.Name() == ".git" {
+			if d.Name() == "node_modules" || d.Name() == ".git" || path == helperDir {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || isHelperDir(filepath.Dir(path)) {
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
 		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
@@ -39,7 +37,11 @@ func offenders(t *testing.T, root string) []string {
 			return err
 		}
 		for _, imp := range file.Imports {
-			if strings.HasSuffix(strings.Trim(imp.Path.Value, `"`), helperImportSuffix) {
+			importPath, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				return err
+			}
+			if importPath == helperImport {
 				bad = append(bad, path)
 			}
 		}
@@ -52,8 +54,8 @@ func offenders(t *testing.T, root string) []string {
 }
 
 func TestNoProductionImportsOfDbcount(t *testing.T) {
-	// backend root: .../backend/pkg/extensions/meetingus/internal/dbcount
-	root := filepath.Join("..", "..", "..", "..", "..")
+	// go test runs in backend/internal/dbcount.
+	root := filepath.Join("..", "..")
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatal("backend root not found", err)
 	}
@@ -66,21 +68,27 @@ func TestGuardDetectsViolation(t *testing.T) {
 	dir := t.TempDir()
 	write := func(rel, src string) {
 		p := filepath.Join(dir, rel)
-		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	imp := `package x
-import _ "example.com/m/meetingus/internal/dbcount"
-`
+	imp := "package x\nimport _ " + strconv.Quote(helperImport) + "\n"
 	write("prod/prod.go", imp)
-	write("prod/prod_test.go", imp)       // tests may import it
-	write("dbcount/inside.go", imp)       // the helper itself
-	write("node_modules/bad/bad.go", imp) // skipped dir
-	write("other/ok.go", "package x\nimport _ \"fmt\"\n")
-	bad := offenders(t, dir)
-	if len(bad) != 2 {
-		t.Fatal(bad)
+	write("prod/prod_test.go", imp)
+	write("internal/dbcount/inside.go", imp)
+	write("node_modules/bad/bad.go", imp)
+	write("other/internal/dbcount/outside.go", imp)
+	write("other/ok.go", "package x\nimport _ \"example.com/meetingus/backend/internal/dbcount\"\n")
+
+	want := []string{
+		filepath.Join(dir, "other", "internal", "dbcount", "outside.go"),
+		filepath.Join(dir, "prod", "prod.go"),
+	}
+	if bad := offenders(t, dir); !slices.Equal(bad, want) {
+		t.Fatalf("offenders = %v, want %v", bad, want)
 	}
 }
