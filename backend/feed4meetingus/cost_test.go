@@ -104,20 +104,21 @@ func checkCost(t *testing.T, name string, got dbcount.Counts, want string) {
 	}
 }
 
-// TestRoomOperationCosts pins the cost of each room operation.
+// TestRoomOperationCosts pins the cost of each room operation. Admissions
+// that can go on air read the attendee caption before committing the credential.
 func TestRoomOperationCosts(t *testing.T) {
 	e := newCostEnv(t, 30*time.Minute)
 	e.clk.Add(5 * time.Minute) // the scheduled start
 	var r1, r2, r3 room4meetingus.EnterResult
-	checkCost(t, "enter: first person (opens room)", e.db.Measure(func() { r1, _ = e.admit("u1") }), "reads 22 {entryAttempts:4 meetings:1 roomLocators:1 rooms:4 rooms/epochs:7 rooms/epochs/admissions:2 rooms/revocations:3} writes 15 {entryAttempts:3 meetings:1 roomLocators:1 roomSweeps:1 rooms:1 rooms/epochs:5 rooms/epochs/admissions:3} tx 6/6")
-	checkCost(t, "enter: next person, first try", e.db.Measure(func() { r2, _ = e.admit("u2") }), "reads 22 {entryAttempts:4 meetings:1 rooms:4 rooms/epochs:7 rooms/epochs/admissions:3 rooms/revocations:3} writes 9 {entryAttempts:3 rooms/epochs:3 rooms/epochs/admissions:3} tx 4/4")
+	checkCost(t, "enter: first person (opens room)", e.db.Measure(func() { r1, _ = e.admit("u1") }), "reads 23 {entryAttempts:4 meetings:1 roomLocators:1 rooms:4 rooms/attendees:1 rooms/epochs:7 rooms/epochs/admissions:2 rooms/revocations:3} writes 15 {entryAttempts:3 meetings:1 roomLocators:1 roomSweeps:1 rooms:1 rooms/epochs:5 rooms/epochs/admissions:3} tx 6/6")
+	checkCost(t, "enter: next person, first try", e.db.Measure(func() { r2, _ = e.admit("u2") }), "reads 23 {entryAttempts:4 meetings:1 rooms:4 rooms/attendees:1 rooms/epochs:7 rooms/epochs/admissions:3 rooms/revocations:3} writes 9 {entryAttempts:3 rooms/epochs:3 rooms/epochs/admissions:3} tx 4/4")
 	checkCost(t, "enter: same request resent", e.db.Measure(func() { e.enter("u2", e.req) }), "reads 1 {entryAttempts:1} writes 0 {} tx 1/1")
 	checkCost(t, "room_enter_status poll", e.db.Measure(func() { e.status("u2", e.req) }), "reads 2 {entryAttempts:1 rooms/epochs/admissions:1} writes 0 {} tx 0/0")
 	checkCost(t, "room_state", e.db.Measure(func() { e.state("u2") }), "reads 5 {rooms:2 rooms/epochs:2 rooms/revocations:1} writes 0 {} tx 0/0")
 	e.connect(r1)
 	s2 := e.connect(r2)
 	checkCost(t, "webhook participant.joined (x2)", e.db.Measure(func() { e.deliverAll() }), "reads 12 {providerInbox:4 roomLocators:2 rooms/epochs:2 rooms/epochs/admissions:2 rooms/epochs/connections:2} writes 10 {providerInbox:4 rooms/epochs:2 rooms/epochs/admissions:2 rooms/epochs/connections:2} tx 4/4")
-	checkCost(t, "enter: second device", e.db.Measure(func() { r3, _ = e.admit("u1") }), "reads 22 {entryAttempts:4 meetings:1 rooms:4 rooms/epochs:7 rooms/epochs/admissions:3 rooms/revocations:3} writes 9 {entryAttempts:3 rooms/epochs:3 rooms/epochs/admissions:3} tx 4/4")
+	checkCost(t, "enter: second device", e.db.Measure(func() { r3, _ = e.admit("u1") }), "reads 23 {entryAttempts:4 meetings:1 rooms:4 rooms/attendees:1 rooms/epochs:7 rooms/epochs/admissions:3 rooms/revocations:3} writes 9 {entryAttempts:3 rooms/epochs:3 rooms/epochs/admissions:3} tx 4/4")
 	e.connect(r3)
 	e.deliverAll()
 	e.clk.Add(time.Minute)
@@ -125,7 +126,7 @@ func TestRoomOperationCosts(t *testing.T) {
 	e.disconnect(s2)
 	checkCost(t, "webhook participant.left", e.db.Measure(func() { e.deliverAll() }), "reads 6 {providerInbox:2 roomLocators:1 rooms/epochs:1 rooms/epochs/admissions:1 rooms/epochs/connections:1} writes 4 {providerInbox:2 rooms/epochs:1 rooms/epochs/connections:1} tx 2/2")
 	var calls int
-	checkCost(t, "enter: reconnect after leaving", e.db.Measure(func() { _, calls = e.admit("u2") }), "reads 22 {entryAttempts:4 meetings:1 rooms:4 rooms/epochs:7 rooms/epochs/admissions:3 rooms/revocations:3} writes 9 {entryAttempts:3 rooms/epochs:3 rooms/epochs/admissions:3} tx 4/4")
+	checkCost(t, "enter: reconnect after leaving", e.db.Measure(func() { _, calls = e.admit("u2") }), "reads 23 {entryAttempts:4 meetings:1 rooms:4 rooms/attendees:1 rooms/epochs:7 rooms/epochs/admissions:3 rooms/revocations:3} writes 9 {entryAttempts:3 rooms/epochs:3 rooms/epochs/admissions:3} tx 4/4")
 	t.Logf("reconnect took %d room_enter calls", calls)
 	e.clk.Add(40 * time.Minute) // past the end and the 10-minute extension
 	ticks := 0
@@ -146,7 +147,7 @@ func TestRoomRetryCosts(t *testing.T) {
 	e.clk.Add(5 * time.Minute)
 	e.admit("u1")
 	e.db.RetryFirstAttempt = true
-	checkCost(t, "enter: next person, every tx retried", e.db.Measure(func() { e.admit("u2") }), "reads 43 {entryAttempts:8 meetings:2 rooms:8 rooms/epochs:13 rooms/epochs/admissions:6 rooms/revocations:6} writes 9 {entryAttempts:3 rooms/epochs:3 rooms/epochs/admissions:3} tx 4/8")
+	checkCost(t, "enter: next person, every tx retried", e.db.Measure(func() { e.admit("u2") }), "reads 45 {entryAttempts:8 meetings:2 rooms:8 rooms/attendees:2 rooms/epochs:13 rooms/epochs/admissions:6 rooms/revocations:6} writes 9 {entryAttempts:3 rooms/epochs:3 rooms/epochs/admissions:3} tx 4/8")
 }
 
 // TestTypicalSessionCost: 6 people, a 30-minute call, each reconnects once,
@@ -195,5 +196,5 @@ func TestTypicalSessionCost(t *testing.T) {
 		}
 	})
 	t.Logf("room_enter calls: %d", enterCalls)
-	checkCost(t, "typical session (6 people, 30 min)", total, "reads 1287 {(empty query):63 entryAttempts:48 meetings:12 providerInbox:48 roomLocators:25 roomSweeps:128 rooms:60 rooms/epochs:214 rooms/epochs/admissions:59 rooms/epochs/connections:204 rooms/revocations:426} writes 482 {entryAttempts:36 meetings:1 providerInbox:48 roomLocators:1 roomSweeps:36 rooms:1 rooms/epochs:95 rooms/epochs/admissions:48 rooms/epochs/connections:204 rooms/epochs/credentialLog:12} tx 194/194")
+	checkCost(t, "typical session (6 people, 30 min)", total, "reads 1299 {(empty query):63 entryAttempts:48 meetings:12 providerInbox:48 roomLocators:25 roomSweeps:128 rooms:60 rooms/attendees:12 rooms/epochs:214 rooms/epochs/admissions:59 rooms/epochs/connections:204 rooms/revocations:426} writes 482 {entryAttempts:36 meetings:1 providerInbox:48 roomLocators:1 roomSweeps:36 rooms:1 rooms/epochs:95 rooms/epochs/admissions:48 rooms/epochs/connections:204 rooms/epochs/credentialLog:12} tx 194/194")
 }
