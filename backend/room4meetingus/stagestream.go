@@ -320,7 +320,8 @@ const (
 type streamLook struct {
 	mark                string
 	footerBand          bool
-	overlay             string // the legacy overlay last sent (kept by SetBanner)
+	overlay             string // the legacy overlay last sent
+	preset              p.StreamLayoutPreset
 	labels              p.StreamLabels
 	banner              *p.StreamBanner
 	landscape, portrait *p.StreamBackground
@@ -338,7 +339,7 @@ func newLook(plan StreamPlan) *streamLook {
 // setPicture sets what the streams show besides the stage.
 func (lk *streamLook) setPicture(plan StreamPlan) {
 	lk.mark, lk.footerBand, lk.landscape, lk.portrait = plan.Mark, plan.FooterBand, plan.Landscape.Background, nil
-	lk.labels, lk.banner = plan.Labels, plan.Banner
+	lk.labels, lk.banner, lk.preset = plan.Labels, plan.Banner, plan.Preset
 	if plan.Portrait != nil {
 		lk.portrait = plan.Portrait.Background
 	}
@@ -346,7 +347,7 @@ func (lk *streamLook) setPicture(plan StreamPlan) {
 
 // layout is the on-air layout for one orientation with the look applied.
 func (lk *streamLook) layout(l p.StreamLayout, o p.StreamOrientation) p.StreamLayout {
-	l.Orientation = o
+	l.Orientation, l.Preset = o, lk.preset
 	l.Mark, l.FooterBand, l.Background = lk.mark, lk.footerBand, lk.landscape
 	l.Labels, l.Banner = lk.labels, lk.banner
 	if o.Portrait() {
@@ -410,6 +411,7 @@ func (t StreamTarget) start(oa OnAir, l p.StreamLayout) p.StreamStart {
 // and size, and the short footer mark (p.StreamMark) both show, with or
 // without a footer band that keeps the mark off the video.
 type StreamPlan struct {
+	Preset     p.StreamLayoutPreset
 	Landscape  StreamTarget
 	Portrait   *StreamTarget // nil = no vertical feed
 	Mark       string
@@ -448,6 +450,9 @@ func (x *StageStream) StartPlan(ctx context.Context, sub c.Subject, plan StreamP
 }
 
 func (x *StageStream) start(ctx context.Context, sub c.Subject, overlay string, plan StreamPlan) (OnAir, error) {
+	if !plan.Preset.Valid() {
+		return OnAir{}, p.NewError(p.KindInvalidRequest, "validate_stream_layout", 0)
+	}
 	const stopEarlierFirst = true
 	loc := subjectLocation(sub)
 	return x.run(ctx, sub, overlay, stopEarlierFirst, func(ctx context.Context, oa *OnAir) error {
@@ -610,6 +615,15 @@ func (x *StageStream) SetBanner(ctx context.Context, sub c.Subject, b *p.StreamB
 		b = &cp
 	}
 	return x.sync(ctx, sub, "", func(lk *streamLook) { lk.banner = b })
+}
+
+// SetLayoutPreset applies the same preset to the current landscape and portrait streams.
+// It uses the current authorized on-air list and the normal stream synchronization fence.
+func (x *StageStream) SetLayoutPreset(ctx context.Context, sub c.Subject, preset p.StreamLayoutPreset) (OnAir, error) {
+	if !preset.Valid() {
+		return OnAir{}, p.NewError(p.KindInvalidRequest, "validate_stream_layout", 0)
+	}
+	return x.sync(ctx, sub, "", func(lk *streamLook) { lk.preset = preset })
 }
 
 func (x *StageStream) sync(ctx context.Context, sub c.Subject, overlay string, change func(*streamLook)) (OnAir, error) {

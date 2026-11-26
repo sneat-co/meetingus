@@ -350,3 +350,36 @@ func TestClientStreamInstanceID(t *testing.T) {
 		t.Fatal("StreamInstanceID")
 	}
 }
+
+func TestLayoutPresetPreservesOnAirParticipants(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		preset      p.StreamLayoutPreset
+		orientation p.StreamOrientation
+		n           int
+		mode        string
+	}{
+		{"single with speaker focus", p.StreamLayoutSpeaker, p.StreamLandscape, 1, "single"},
+		{"two side by side", p.StreamLayoutSideBySide, p.StreamLandscape, 2, "split"},
+		{"equal portrait tiles", p.StreamLayoutSideBySide, p.StreamPortrait, 4, "grid"},
+		{"speaker focus landscape", p.StreamLayoutSpeaker, p.StreamLandscape, 2, "dominant"},
+		{"speaker focus portrait", p.StreamLayoutSpeaker, p.StreamPortrait, 4, "dominant"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids := sessions(tc.n)
+			layout := layoutOf(p.StreamLayout{OnAir: ids, Orientation: tc.orientation, Preset: tc.preset})
+			if got := layout.Params["mode"]; got != tc.mode {
+				t.Fatalf("mode = %v, want %s", got, tc.mode)
+			}
+			want := strings.Join(ids, ",")
+			if strings.Join(layout.Participants.Video, ",") != want || strings.Join(layout.Participants.Audio, ",") != want ||
+				layout.Params["videoSettings.preferredParticipantIds"] != want {
+				t.Fatalf("layout altered the on-air selection: %+v", layout)
+			}
+			if tc.mode == "dominant" && (layout.Params["videoSettings.dominant.numChiclets"] != tc.n-1 ||
+				layout.Params["videoSettings.dominant.followDomFlag"] != false) {
+				t.Fatalf("speaker focus lost the other tiles or stage ordering: %+v", layout.Params)
+			}
+		})
+	}
+}
