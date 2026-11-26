@@ -176,12 +176,16 @@ const (
 // has none).
 func hasImage(l p.StreamLayout) bool { return l.Background != nil && l.Background.URL != "" }
 
-// layoutOf renders the port layout for its orientation:
+// With the automatic preset, layoutOf renders the layout for its orientation:
 //
 //	on air   landscape                 portrait
 //	1        single                    single
 //	2        split, side by side       split, stacked (auto-by-viewport)
 //	3+       grid                      dominant top: the first over a row of n-1
+//
+// Side-by-side keeps split for two and uses equal tiles with more. Speaker
+// focus gives the first on-air participant the large tile, with everyone
+// else in smaller tiles. A single participant fills the picture in any preset.
 //
 // Every layout sends exactly the on-air sessions (video and audio), their
 // stage order as videoSettings.preferredParticipantIds, no dominant-speaker
@@ -199,18 +203,19 @@ func layoutOf(l p.StreamLayout) streamLayout {
 		"videoSettings.grid.highlightDominant":  false,
 		"showImageOverlay":                      hasImage(l),
 	}
-	switch n := len(ids); {
+	n := len(ids)
+	switch {
 	case n <= 1:
 		params["mode"] = "single"
-	case n == 2:
-		params["mode"] = "split"
-		params["videoSettings.split.direction"] = "auto-by-viewport"
-	case portrait:
+	case l.Preset == p.StreamLayoutSpeaker || (n > 2 && portrait && l.Preset == p.StreamLayoutAutomatic):
 		params["mode"] = "dominant"
 		params["videoSettings.dominant.position"] = "top"
 		params["videoSettings.dominant.splitPos"] = 0.5
 		params["videoSettings.dominant.followDomFlag"] = false
 		params["videoSettings.dominant.numChiclets"] = n - 1
+	case n == 2:
+		params["mode"] = "split"
+		params["videoSettings.split.direction"] = "auto-by-viewport"
 	default:
 		params["mode"] = "grid"
 	}
@@ -249,8 +254,23 @@ func layoutOf(l p.StreamLayout) streamLayout {
 			params["videoSettings.labels.fontSize_pct"] = labelFontPortraitPct
 		}
 	}
-	params["showBannerOverlay"] = l.Banner != nil
-	if b := l.Banner; b != nil {
+	questionCard := l.Preset == p.StreamLayoutQuestion && l.Question != ""
+	params["showBannerOverlay"] = questionCard || l.Banner != nil
+	if questionCard {
+		params["videoSettings.margin.top_gu"] = 9.0
+		params["banner.title"] = "On air"
+		params["banner.subtitle"] = l.Question
+		params["banner.position"] = "top-left"
+		params["banner.showIcon"] = false
+		params["banner.alwaysUseMaxW"] = true
+		params["banner.maxW_pct_default"] = 94.0
+		params["banner.maxW_pct_portrait"] = 94.0
+		params["banner.margin_x_gu"] = bannerMarginXGu
+		params["banner.margin_y_gu"] = bannerMarginYGu
+		params["banner.padding_gu"] = 1.0
+		params["banner.title.fontSize_gu"] = bannerSubtitleFontGu
+		params["banner.subtitle.fontSize_gu"] = bannerTitleFontGu
+	} else if b := l.Banner; b != nil {
 		params["banner.title"] = b.Title
 		params["banner.subtitle"] = b.Subtitle
 		params["banner.position"] = "bottom-left"

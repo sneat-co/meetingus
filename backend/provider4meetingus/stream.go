@@ -234,11 +234,28 @@ type StreamLayout struct {
 	Mark        string
 	FooterBand  bool
 	Orientation StreamOrientation
+	Preset      StreamLayoutPreset
+	Question    string // approved on-air text for Question focus; empty clears the card
 	Background  *StreamBackground
 	// Labels is how participants are named on the picture (StreamLabels).
 	Labels StreamLabels
 	// Banner is the lower-third name banner; nil shows none.
 	Banner *StreamBanner
+}
+
+// StreamLayoutPreset controls the composition of the already selected on-air sessions.
+type StreamLayoutPreset string
+
+const (
+	StreamLayoutAutomatic  StreamLayoutPreset = ""
+	StreamLayoutSideBySide StreamLayoutPreset = "side-by-side"
+	StreamLayoutSpeaker    StreamLayoutPreset = "speaker-focus"
+	StreamLayoutQuestion   StreamLayoutPreset = "question-focus"
+)
+
+// Valid reports whether the preset is supported.
+func (p StreamLayoutPreset) Valid() bool {
+	return p == StreamLayoutAutomatic || p == StreamLayoutSideBySide || p == StreamLayoutSpeaker || p == StreamLayoutQuestion
 }
 
 // StreamLabels is how a stream names its participants on the picture.
@@ -298,7 +315,8 @@ func (l StreamLayout) Validate() error {
 		seen[id] = true
 	}
 	if !singleLine(l.Overlay, MaxStreamOverlayLen) || (l.Mark != "" && !c.ValidLine(l.Mark, MaxStreamMarkLen)) || !l.Orientation.Valid() ||
-		!l.Labels.Valid() {
+		!l.Labels.Valid() || !l.Preset.Valid() ||
+		(l.Question != "" && (l.Preset != StreamLayoutQuestion || !c.ValidLine(l.Question, c.MaxStreamQuestionLen))) {
 		return bad
 	}
 	if l.Banner != nil {

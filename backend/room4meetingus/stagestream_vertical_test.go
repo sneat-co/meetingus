@@ -621,3 +621,88 @@ func TestSetBannerKeepsOverlay(t *testing.T) {
 		t.Fatalf("%+v", u)
 	}
 }
+
+func TestLayoutPresetUsesBothFeedsAndSurvivesStageSync(t *testing.T) {
+	e := connectedEnv(t)
+	x, f := newStageStream(t, e)
+	e.setStage(stageChange(0, "u1"))
+	plan := verticalPlan()
+	plan.Preset = p.StreamLayoutSideBySide
+	if _, err := x.StartPlan(e.ctx, stageSubject, plan); err != nil {
+		t.Fatal(err)
+	}
+	started := f.started()
+	if len(started) != 2 || started[0].Layout.Preset != plan.Preset || started[1].Layout.Preset != plan.Preset {
+		t.Fatalf("starting layout differs across the feeds: %+v", started)
+	}
+	if _, err := x.SetLayoutPreset(e.ctx, stageSubject, p.StreamLayoutSpeaker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.sent()
+	if len(sent) != 4 {
+		t.Fatalf("expected two layout changes and two syncs: %+v", sent)
+	}
+	for _, update := range sent {
+		if update.Layout.Preset != p.StreamLayoutSpeaker || len(update.Layout.OnAir) != 1 ||
+			update.Layout.OnAir[0] != started[0].Layout.OnAir[0] {
+			t.Fatalf("unexpected preset or on-air session: %+v", update.Layout)
+		}
+	}
+	if _, err := x.SetLayoutPreset(e.ctx, stageSubject, "unsupported"); !errors.Is(err, p.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	plan.Preset = "unsupported"
+	if _, err := x.StartPlan(e.ctx, stageSubject, plan); !errors.Is(err, p.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if err := x.Resume(e.ctx, stageSubject, plan); !errors.Is(err, p.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if len(f.sent()) != len(sent) || len(f.started()) != len(started) {
+		t.Fatal("invalid preset reached the provider")
+	}
+}
+
+func TestQuestionFocusUsesBothFeedsAndClearsWithoutChangingStage(t *testing.T) {
+	e := connectedEnv(t)
+	x, f := newStageStream(t, e)
+	e.setStage(stageChange(0, "u1"))
+	if _, err := x.StartPlan(e.ctx, stageSubject, verticalPlan()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.SetQuestionFocus(e.ctx, stageSubject, "draft\nline"); !errors.Is(err, p.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if len(f.sent()) != 0 {
+		t.Fatal("invalid question reached the provider")
+	}
+	const question = "What is the next step?"
+	for _, action := range []struct {
+		run      func() (OnAir, error)
+		preset   p.StreamLayoutPreset
+		question string
+	}{
+		{func() (OnAir, error) { return x.SetQuestionFocus(e.ctx, stageSubject, question) }, p.StreamLayoutQuestion, question},
+		{func() (OnAir, error) { return x.Sync(e.ctx, stageSubject, "") }, p.StreamLayoutQuestion, question},
+		{func() (OnAir, error) { return x.SetQuestionFocus(e.ctx, stageSubject, "") }, p.StreamLayoutQuestion, ""},
+		{func() (OnAir, error) { return x.SetLayoutPreset(e.ctx, stageSubject, p.StreamLayoutSideBySide) }, p.StreamLayoutSideBySide, ""},
+	} {
+		before := len(f.sent())
+		if _, err := action.run(); err != nil {
+			t.Fatal(err)
+		}
+		updates := f.sent()[before:]
+		if len(updates) != 2 {
+			t.Fatalf("got %d updates, want both feeds", len(updates))
+		}
+		for _, update := range updates {
+			l := update.Layout
+			if l.Preset != action.preset || l.Question != action.question || !slices.Equal(l.OnAir, f.started()[0].Layout.OnAir) {
+				t.Fatalf("unexpected layout: %+v", l)
+			}
+		}
+	}
+}
