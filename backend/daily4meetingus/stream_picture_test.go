@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -379,6 +380,52 @@ func TestLayoutPresetPreservesOnAirParticipants(t *testing.T) {
 			if tc.mode == "dominant" && (layout.Params["videoSettings.dominant.numChiclets"] != tc.n-1 ||
 				layout.Params["videoSettings.dominant.followDomFlag"] != false) {
 				t.Fatalf("speaker focus lost the other tiles or stage ordering: %+v", layout.Params)
+			}
+		})
+	}
+}
+
+func TestQuestionFocusKeepsOnAirTracksAndRestoresSpeakerBanner(t *testing.T) {
+	for _, orientation := range []p.StreamOrientation{p.StreamLandscape, p.StreamPortrait} {
+		t.Run(string(orientation), func(t *testing.T) {
+			const question = "What would you do differently next time?"
+			const speaker = "Featured host"
+			ids := sessions(2)
+			layout := p.StreamLayout{
+				OnAir: ids, Orientation: orientation, FooterBand: true, Mark: "QnAStage.tv",
+				Preset: p.StreamLayoutQuestion, Question: question, Banner: &p.StreamBanner{Title: speaker},
+			}
+			s := &streamServer{}
+			c := streamClient(t, s, nil)
+			if err := c.UpdateStream(t.Context(), p.StreamUpdate{Room: room, Layout: layout}); err != nil {
+				t.Fatal(err)
+			}
+			var wire struct {
+				Layout streamLayout `json:"layout"`
+			}
+			if err := json.Unmarshal([]byte(s.reqs[0].body), &wire); err != nil {
+				t.Fatal(err)
+			}
+			params := wire.Layout.Params
+			if params["banner.subtitle"] != question || params["banner.position"] != "top-left" ||
+				params["showBannerOverlay"] != true || params["videoSettings.margin.top_gu"] != 9.0 ||
+				params["text.content"] != layout.Mark ||
+				!slices.Equal(wire.Layout.Participants.Audio, ids) || !slices.Equal(wire.Layout.Participants.Video, ids) {
+				t.Fatal(s.reqs[0].body)
+			}
+			layout.Question = ""
+			if err := c.UpdateStream(t.Context(), p.StreamUpdate{Room: room, Layout: layout}); err != nil {
+				t.Fatal(err)
+			}
+			params, _, _ = paramsOf(t, s.reqs[1].body)
+			if params["banner.title"] != speaker || params["banner.position"] != "bottom-left" ||
+				params["banner.subtitle"] != "" || params["videoSettings.margin.top_gu"] != nil {
+				t.Fatal(s.reqs[1].body)
+			}
+			layout.Preset, layout.Question = p.StreamLayoutSpeaker, question
+			wantKind(t, c.UpdateStream(t.Context(), p.StreamUpdate{Room: room, Layout: layout}), p.KindInvalidRequest)
+			if len(s.reqs) != 2 {
+				t.Fatal("question in another preset reached the provider")
 			}
 		})
 	}

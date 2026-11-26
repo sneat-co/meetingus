@@ -254,8 +254,23 @@ func layoutOf(l p.StreamLayout) streamLayout {
 			params["videoSettings.labels.fontSize_pct"] = labelFontPortraitPct
 		}
 	}
-	params["showBannerOverlay"] = l.Banner != nil
-	if b := l.Banner; b != nil {
+	questionCard := l.Preset == p.StreamLayoutQuestion && l.Question != ""
+	params["showBannerOverlay"] = questionCard || l.Banner != nil
+	if questionCard {
+		params["videoSettings.margin.top_gu"] = 9.0
+		params["banner.title"] = "On air"
+		params["banner.subtitle"] = l.Question
+		params["banner.position"] = "top-left"
+		params["banner.showIcon"] = false
+		params["banner.alwaysUseMaxW"] = true
+		params["banner.maxW_pct_default"] = 94.0
+		params["banner.maxW_pct_portrait"] = 94.0
+		params["banner.margin_x_gu"] = bannerMarginXGu
+		params["banner.margin_y_gu"] = bannerMarginYGu
+		params["banner.padding_gu"] = 1.0
+		params["banner.title.fontSize_gu"] = bannerSubtitleFontGu
+		params["banner.subtitle.fontSize_gu"] = bannerTitleFontGu
+	} else if b := l.Banner; b != nil {
 		params["banner.title"] = b.Title
 		params["banner.subtitle"] = b.Subtitle
 		params["banner.position"] = "bottom-left"

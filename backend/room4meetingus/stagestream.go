@@ -322,6 +322,7 @@ type streamLook struct {
 	footerBand          bool
 	overlay             string // the legacy overlay last sent
 	preset              p.StreamLayoutPreset
+	question            string
 	labels              p.StreamLabels
 	banner              *p.StreamBanner
 	landscape, portrait *p.StreamBackground
@@ -340,6 +341,7 @@ func newLook(plan StreamPlan) *streamLook {
 func (lk *streamLook) setPicture(plan StreamPlan) {
 	lk.mark, lk.footerBand, lk.landscape, lk.portrait = plan.Mark, plan.FooterBand, plan.Landscape.Background, nil
 	lk.labels, lk.banner, lk.preset = plan.Labels, plan.Banner, plan.Preset
+	lk.question = ""
 	if plan.Portrait != nil {
 		lk.portrait = plan.Portrait.Background
 	}
@@ -347,7 +349,7 @@ func (lk *streamLook) setPicture(plan StreamPlan) {
 
 // layout is the on-air layout for one orientation with the look applied.
 func (lk *streamLook) layout(l p.StreamLayout, o p.StreamOrientation) p.StreamLayout {
-	l.Orientation, l.Preset = o, lk.preset
+	l.Orientation, l.Preset, l.Question = o, lk.preset, lk.question
 	l.Mark, l.FooterBand, l.Background = lk.mark, lk.footerBand, lk.landscape
 	l.Labels, l.Banner = lk.labels, lk.banner
 	if o.Portrait() {
@@ -623,7 +625,18 @@ func (x *StageStream) SetLayoutPreset(ctx context.Context, sub c.Subject, preset
 	if !preset.Valid() {
 		return OnAir{}, p.NewError(p.KindInvalidRequest, "validate_stream_layout", 0)
 	}
-	return x.sync(ctx, sub, "", func(lk *streamLook) { lk.preset = preset })
+	return x.sync(ctx, sub, "", func(lk *streamLook) { lk.preset, lk.question = preset, "" })
+}
+
+// SetQuestionFocus displays the trusted on-air question on both feeds.
+// An empty question clears the card while keeping the preset selected.
+func (x *StageStream) SetQuestionFocus(ctx context.Context, sub c.Subject, question string) (OnAir, error) {
+	if question != "" && !c.ValidLine(question, c.MaxStreamQuestionLen) {
+		return OnAir{}, p.NewError(p.KindInvalidRequest, "validate_stream_question", 0)
+	}
+	return x.sync(ctx, sub, "", func(lk *streamLook) {
+		lk.preset, lk.question = p.StreamLayoutQuestion, question
+	})
 }
 
 func (x *StageStream) sync(ctx context.Context, sub c.Subject, overlay string, change func(*streamLook)) (OnAir, error) {

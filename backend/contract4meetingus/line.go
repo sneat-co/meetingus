@@ -35,6 +35,8 @@ const (
 	// lower-third banner's lines.
 	MaxStreamBannerTitleLen    = 48
 	MaxStreamBannerSubtitleLen = 64
+	// MaxStreamQuestionLen bounds the text in a Question focus card.
+	MaxStreamQuestionLen = 160
 	// MaxDisplayNameLen bounds the display name an entry token carries (the
 	// caption limit).
 	MaxDisplayNameLen = MaxCaptionLine

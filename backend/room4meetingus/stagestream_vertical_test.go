@@ -665,3 +665,44 @@ func TestLayoutPresetUsesBothFeedsAndSurvivesStageSync(t *testing.T) {
 		t.Fatal("invalid preset reached the provider")
 	}
 }
+
+func TestQuestionFocusUsesBothFeedsAndClearsWithoutChangingStage(t *testing.T) {
+	e := connectedEnv(t)
+	x, f := newStageStream(t, e)
+	e.setStage(stageChange(0, "u1"))
+	if _, err := x.StartPlan(e.ctx, stageSubject, verticalPlan()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.SetQuestionFocus(e.ctx, stageSubject, "draft\nline"); !errors.Is(err, p.ErrInvalidRequest) {
+		t.Fatal(err)
+	}
+	if len(f.sent()) != 0 {
+		t.Fatal("invalid question reached the provider")
+	}
+	const question = "What is the next step?"
+	for _, action := range []struct {
+		run      func() (OnAir, error)
+		preset   p.StreamLayoutPreset
+		question string
+	}{
+		{func() (OnAir, error) { return x.SetQuestionFocus(e.ctx, stageSubject, question) }, p.StreamLayoutQuestion, question},
+		{func() (OnAir, error) { return x.Sync(e.ctx, stageSubject, "") }, p.StreamLayoutQuestion, question},
+		{func() (OnAir, error) { return x.SetQuestionFocus(e.ctx, stageSubject, "") }, p.StreamLayoutQuestion, ""},
+		{func() (OnAir, error) { return x.SetLayoutPreset(e.ctx, stageSubject, p.StreamLayoutSideBySide) }, p.StreamLayoutSideBySide, ""},
+	} {
+		before := len(f.sent())
+		if _, err := action.run(); err != nil {
+			t.Fatal(err)
+		}
+		updates := f.sent()[before:]
+		if len(updates) != 2 {
+			t.Fatalf("got %d updates, want both feeds", len(updates))
+		}
+		for _, update := range updates {
+			l := update.Layout
+			if l.Preset != action.preset || l.Question != action.question || !slices.Equal(l.OnAir, f.started()[0].Layout.OnAir) {
+				t.Fatalf("unexpected layout: %+v", l)
+			}
+		}
+	}
+}
