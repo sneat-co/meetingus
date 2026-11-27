@@ -215,6 +215,19 @@ describe('MeetingRoomComponent: video required', () => {
       expect(adapter.cameraOn()).toBe(false);
     });
 
+    it('a camera or microphone that comes on after the switch to viewer goes off again', async () => {
+      setup();
+      await inCall();
+      host.viewOnly.set(true);
+      await tick();
+      // A request made before the switch lands now.
+      adapter.setCameraOn(true);
+      adapter.setMicOn(true);
+      await tick();
+      expect(adapter.cameraOn()).toBe(false);
+      expect(adapter.micOn()).toBe(false);
+    });
+
     it('a camera start in flight when the participant becomes a viewer never comes on', async () => {
       setup();
       await inCall();

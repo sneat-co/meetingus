@@ -571,6 +571,10 @@ export class MeetingConsentComponent {
         observer.observe(el);
         const panel = this.panel()?.nativeElement;
         if (panel) observer.observe(panel);
+        // A result or notice above the panel moves or squeezes it without
+        // resizing it (and its going leaves the flow as it was): the
+        // element itself changes size then.
+        observer.observe(this.host);
       }
       untracked(() => this.measure());
     });

@@ -1512,6 +1512,19 @@ export class MeetingRoomComponent {
         if (this.cameraStart() !== 'idle') this.endCameraStart();
       });
     });
+    // A viewer sends nothing, whenever it comes on: a camera or microphone
+    // that a request made before the switch (a slow camera, a device
+    // change, an unmute) turns on later goes off again.
+    effect(() => {
+      if (!this.sendBlocked()) return;
+      const a = this.adapter();
+      const camera = a.cameraOn();
+      const mic = a.micOn();
+      untracked(() => {
+        if (camera) a.setCameraOn(false);
+        if (mic) a.setMicOn(false);
+      });
+    });
 
     // The network took the call: bring it back (one loop at a time).
     effect(() => {
