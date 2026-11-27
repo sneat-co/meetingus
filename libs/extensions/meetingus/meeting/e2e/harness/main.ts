@@ -13,6 +13,8 @@
 // fill=1: the host gives the room the whole screen (fillScreen).
 // col=<px>: the room in a column that wide, beside a sidebar (a desktop
 // layout where the room is narrow but the window is not).
+// join=hang: the fake's join() never settles (window.__joinWorks() lets the
+// next join through); jt=<ms>: the room's joinTimeoutMs.
 import '../../styles/meeting-room-theme.css';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
@@ -29,6 +31,7 @@ import {
   MEETING_CONSENT_LABELS_DE,
   MEETING_CONSENT_LABELS_EN,
   MEETING_CONSENT_LABELS_RU,
+  MEETING_JOIN_TIMEOUT_MS,
   MEETING_MEDIA_ADAPTER_FACTORY,
   MEETING_ROOM_LABELS_EN,
   MEETING_ROOM_SHORT_LABELS_DE,
@@ -220,6 +223,10 @@ const CONSENT: Record<string, IMeetingConsentState> = {
 
 const fake = new FakeMeetingMediaAdapter();
 fake.localDisplayName = 'Sam Hughes';
+if (q.get('join') === 'hang') fake.joinGate = new Promise(() => undefined);
+(window as unknown as { __joinWorks: () => void }).__joinWorks = () => {
+  fake.joinGate = undefined;
+};
 fake.setDevices({
   cameras: [
     { id: 'c1', label: 'FaceTime HD Camera (Built-in)' },
@@ -318,6 +325,7 @@ const agenda =
     >
       <sneat-meeting-room
         [fillScreen]="fill"
+        [joinTimeoutMs]="joinTimeoutMs"
         [requestEntry]="entry"
         [presentCount]="present"
         [presentNames]="names"
@@ -366,6 +374,9 @@ const agenda =
 class HarnessRoomComponent {
   protected readonly toolbar = q.get('toolbar') === '1';
   protected readonly fill = q.get('fill') === '1';
+  protected readonly joinTimeoutMs = q.has('jt')
+    ? Number(q.get('jt'))
+    : MEETING_JOIN_TIMEOUT_MS;
   protected readonly col = q.has('col') ? Number(q.get('col')) : null;
   protected readonly present = q.has('present')
     ? Number(q.get('present'))
