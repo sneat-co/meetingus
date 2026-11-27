@@ -95,6 +95,7 @@ const PEEK_MS = 700;
           [id]="panelId"
           [devices]="devices()"
           [labels]="labels()"
+          [withSingle]="cutOff()"
           (selected)="selectDevice.emit($event)"
         />
       }
@@ -140,6 +141,11 @@ export class MeetingRoomControlsComponent {
       d.cameras.length > 1 || d.microphones.length > 1 || d.speakers.length > 1
     );
   });
+
+  /** A camera a cut-off device's Settings can show. */
+  protected readonly hasCamera = computed(
+    () => this.devices().cameras.length > 0,
+  );
 
   private readonly injector = inject(Injector);
 
@@ -286,7 +292,10 @@ export class MeetingRoomControlsComponent {
             ),
       );
     }
-    if ((this.hasDeviceChoice() || this.cutOff()) && !this.viewOnly()) {
+    if (
+      (this.hasDeviceChoice() || (this.cutOff() && this.hasCamera())) &&
+      !this.viewOnly()
+    ) {
       list.push(
         button(
           'settings',

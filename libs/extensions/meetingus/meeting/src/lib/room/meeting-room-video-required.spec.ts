@@ -69,8 +69,11 @@ class HostComponent {
   entryCalls = 0;
   /** The admission decision's value; undefined: the entry carries none. */
   admitted: boolean | undefined = true;
+  /** Runs while the entry is asked for: the role may change meanwhile. */
+  onEntry?: () => Promise<void> | void;
   readonly requestEntry = async (): Promise<IMeetingRoomEntry> => {
     this.entryCalls++;
+    await this.onEntry?.();
     return {
       credential: 'SECRET',
       roomRef: 'room-1',
@@ -196,6 +199,41 @@ describe('MeetingRoomComponent: video required', () => {
       await tick(MEETING_CAMERA_ALLOWANCE_MS * 2);
       expect(isCutOff()).toBe(false);
       expect(adapter.receiving()).toBe(true);
+    });
+
+    it('a participant who becomes a viewer mid-call is let back in and offered no camera', async () => {
+      setup();
+      await inCall();
+      await press('camera-toggle');
+      expect(isCutOff()).toBe(true);
+      expect(adapter.receiving()).toBe(false);
+      host.viewOnly.set(true);
+      await tick(MEETING_CAMERA_ALLOWANCE_MS * 2);
+      expect(isCutOff()).toBe(false);
+      expect(adapter.receiving()).toBe(true);
+      expect(q('[data-testid="turn-camera-on"]')).toBeNull();
+      expect(adapter.cameraOn()).toBe(false);
+    });
+
+    it("a viewer at the press who joins as a participant has the call's requirement", async () => {
+      setup((h) => {
+        h.viewOnly.set(true);
+        h.admitted = undefined;
+        // The role resolves while the entry is asked for.
+        h.onEntry = () => {
+          h.viewOnly.set(false);
+          return new Promise((r) => setTimeout(r, 100));
+        };
+      });
+      await tick();
+      await press('entry');
+      await tick(200);
+      expect(room().getAttribute('data-state')).toBe('joined');
+      expect(adapter.joinRequests[0].viewOnly).not.toBe(true);
+      await press('camera-toggle');
+      await tick(1000);
+      expect(isCutOff()).toBe(true);
+      expect(adapter.receiving()).toBe(false);
     });
 
     it('AC video-required-entry: X (videoRequired false) behaves exactly as today; P with a blocked camera is offered "Join without camera" and never cut off', async () => {
@@ -459,6 +497,13 @@ describe('MeetingRoomComponent: video required', () => {
       await inCall();
       await press('camera-toggle');
       expect(controls()).toEqual(['settings', 'exit']);
+      // It opens on the device it has, never an empty panel.
+      await press('settings');
+      expect(
+        Array.from(
+          room().querySelectorAll('sneat-meeting-room-settings select'),
+        ).map((s) => s.getAttribute('data-testid')),
+      ).toContain('camera-select');
     });
 
     it('AC video-cut-off: B\'s browser withdraws the camera: cut off with the device hint; Turn camera on while still blocked says "We couldn\'t start your camera" with the help at the refusal; granting it again changes nothing; a network drop rejoins cut off, muted, camera off', async () => {

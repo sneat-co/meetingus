@@ -1210,8 +1210,7 @@ export class MeetingRoomComponent {
    * Never for a viewer: it sends no camera, so it cannot be cut off.
    */
   private readonly requiredBefore = computed(
-    () =>
-      !this.viewOnly() && (this.admittedRequired() ?? this.videoRequired()),
+    () => !this.viewOnly() && (this.admittedRequired() ?? this.videoRequired()),
   );
   /**
    * Only a call the host marks `group` cuts anyone off; a call of unknown
@@ -1222,10 +1221,15 @@ export class MeetingRoomComponent {
   private readonly groupRequiredBefore = computed(
     () => this.requiredBefore() && this.groupCall(),
   );
-  /** The camera test runs: a video-required call, joined (never while it comes back). */
+  /**
+   * The camera test runs: a video-required call, joined (never while it
+   * comes back), and never for a viewer, even one that became one mid-call:
+   * it sends no camera, so it cannot be cut off.
+   */
   private readonly watchingCamera = computed(
     () =>
       this.entryRequired() &&
+      !this.sendBlocked() &&
       this.view() === 'call' &&
       this.adapter().connection().status === 'joined' &&
       !this.rejoining(),
@@ -1240,6 +1244,7 @@ export class MeetingRoomComponent {
     () =>
       this.cutOff() &&
       this.entryRequired() &&
+      !this.sendBlocked() &&
       this.groupCall() &&
       this.view() === 'call',
   );
@@ -1488,9 +1493,19 @@ export class MeetingRoomComponent {
       const receive = !(
         this.cutOff() &&
         this.entryRequired() &&
-        this.groupCall()
+        this.groupCall() &&
+        !this.sendBlocked()
       );
       untracked(() => a.setReceiving?.(receive));
+    });
+    // A participant who becomes a viewer mid-call is no longer cut off, and
+    // a camera start they pressed before is dropped: they send nothing.
+    effect(() => {
+      if (!this.sendBlocked()) return;
+      untracked(() => {
+        this.cutOff.set(false);
+        if (this.cameraStart() !== 'idle') this.endCameraStart();
+      });
     });
 
     // The network took the call: bring it back (one loop at a time).
@@ -2181,6 +2196,8 @@ export class MeetingRoomComponent {
     }
     /** What the screen before this press said of video required. */
     const pageRequired = this.requiredBefore();
+    /** The same, whatever the role: a viewer at the press may join as a participant. */
+    const pageRequiredAnyRole = this.admittedRequired() ?? this.videoRequired();
     const gen = ++this.entrySeq;
     this.entryOwner = gen;
     /** This entry still owns the room's state (not cut off, not replaced). */
@@ -2287,9 +2304,11 @@ export class MeetingRoomComponent {
         let joinError = false;
         // Read now: a change made while this entry waited for it counts.
         const viewOnly = this.viewOnly();
-        // The role this join sends decides: a viewer is never cut off,
-        // even when it became one while an earlier try was leaving.
-        if (viewOnly) this.entryRequired.set(false);
+        // The role this join sends decides, both ways: a viewer is never
+        // cut off, even when it became one while an earlier try was
+        // leaving, and a viewer at the press that joins as a participant
+        // has the call's requirement.
+        this.entryRequired.set(!viewOnly && (admitted ?? pageRequiredAnyRole));
         this.joinedViewOnly.set(viewOnly);
         const { mic: micOn, camera: cameraOn } = this.entryMedia(rejoin);
         if (this.entryRequired() && this.groupCall() && !cameraOn) {
@@ -2537,7 +2556,7 @@ export class MeetingRoomComponent {
    * `MEETING_CAMERA_START_TIMEOUT_MS`, says so and the person may press again.
    */
   protected turnCameraOn(): void {
-    if (this.cameraStart() === 'starting') return;
+    if (this.sendBlocked() || this.cameraStart() === 'starting') return;
     this.cameraStart.set('starting');
     this.cameraStartFailure.set(undefined);
     clearTimeout(this.cameraStartTimer);

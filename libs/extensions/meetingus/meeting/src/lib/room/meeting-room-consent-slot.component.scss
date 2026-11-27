@@ -42,7 +42,7 @@
      column: as wide as the stage allows, so a long line (German, Russian)
      wraps to two or three lines and never climbs above the stage. */
   :host-context(sneat-meeting-room[data-view='call']):has(
-    > :not([data-shows])
+    > :not([data-shows], [hidden], [data-empty])
   ) {
     width: 100%;
   }
@@ -90,7 +90,7 @@
      stage's foot, legible on the video, clear of the tiles' names. */
   :host-context(sneat-meeting-room[data-view='call'])
     ::ng-deep
-    > :not([data-shows]) {
+    > :not([data-shows], [hidden], [data-empty]) {
     align-self: flex-end;
     max-width: min(36rem, calc(100% - 20px));
     box-sizing: border-box;
@@ -110,4 +110,17 @@
     --smr-surface: rgb(0 0 0 / 0.7);
     --smr-line: rgb(255 255 255 / 0.35);
   }
+}
+/* Nothing in the slot to see: out of sight and out of the layout, never
+   display: none (the consent's empty status lines stay announced). Here,
+   so the room needs no theme file for it; over the views' own looks. */
+:host:not(:has(> :not([hidden], [data-empty]))) {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0 !important;
 }

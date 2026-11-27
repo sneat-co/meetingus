@@ -181,23 +181,8 @@ sneat-meeting-room p.notice .icon {
 }
 /* Before joining, the stage is the top of the consent card under it. */
 sneat-meeting-room[data-view='invite']
-  .main:has(> .consent > :not([hidden]))
+  .main:has(> .consent > :not([hidden], [data-empty]))
   > .stage {
   border-bottom: 0;
   border-radius: var(--smr-radius, 12px) var(--smr-radius, 12px) 0 0;
-}
-
-/* Nothing in the consent slot to see: out of sight and out of the layout,
-   never display: none, so the consent's empty status lines stay in the
-   accessibility tree and announce their words when filled. Here, not in
-   the component, to keep its stylesheet inside the budget. */
-sneat-meeting-room .consent:not(:has(> :not([hidden], [data-empty]))) {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  border: 0;
 }
