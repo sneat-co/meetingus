@@ -2374,6 +2374,9 @@ export class MeetingRoomComponent {
         let joinError = false;
         // Read now: a change made while this entry waited for it counts.
         const viewOnly = this.viewOnly();
+        // The role this join sends decides: a viewer is never cut off,
+        // even when it became one while an earlier try was leaving.
+        if (viewOnly) this.entryRequired.set(false);
         this.joinedViewOnly.set(viewOnly);
         const { mic: micOn, camera: cameraOn } = this.entryMedia(rejoin);
         if (this.entryRequired() && this.groupCall() && !cameraOn) {

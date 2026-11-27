@@ -725,9 +725,13 @@ export class MeetingConsentClient {
   }
 
   /** Maps the current view again (for example once the host's names arrived). */
-  remap(): Promise<void> {
+  async remap(): Promise<void> {
     const v = this.viewSig();
-    return v ? this.map(v) : Promise.resolve();
+    if (!v) return;
+    await this.map(v);
+    // Names change nothing the server said: a state shown as unknown after
+    // failed reads stays unknown until a read confirms it.
+    if (this.stale) this.unknown();
   }
 
   /**
