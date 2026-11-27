@@ -57,7 +57,6 @@ import { MeetingSpinnerComponent } from './meeting-spinner.component';
 import { MeetingRoomConsentSlotComponent } from './meeting-room-consent-slot.component';
 import { watchRoomMotion } from './meeting-room-motion';
 import { MeetingRoomCameraNoticeComponent } from './meeting-room-camera-notice.component';
-import { MeetingRoomCheckComponent } from './meeting-room-check.component';
 
 let nextId = 0;
 
@@ -284,7 +283,6 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
     MeetingRoomPeopleComponent,
     MeetingRoomRosterComponent,
     MeetingRoomCameraNoticeComponent,
-    MeetingRoomCheckComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
@@ -359,32 +357,8 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
           @if (view() === 'invite') {
             <div class="overlay" data-testid="invite">
               @if (previewOn()) {
-                <!-- With the setup check under it, the whole picture, no
-                     taller than a third of the window (Join stays on the
-                     screen): narrower rather than cropped. -->
-                <div
-                  class="preview"
-                  [style.width]="checkShown() ? previewWidth : null"
-                  [style.align-self]="checkShown() ? 'center' : null"
-                >
+                <div class="preview">
                   <div #preview class="feed" data-testid="preview"></div>
-                  @if (checkShown() && !checkMedia().camera) {
-                    <!-- The camera stays on for the check only: dimmed, it
-                         says the call starts without it. -->
-                    <p
-                      class="waiting"
-                      style="background: rgb(0 0 0 / 0.62)"
-                      data-testid="preview-off"
-                    >
-                      <svg
-                        class="icon big"
-                        aria-hidden="true"
-                        focusable="false"
-                      >
-                        <use href="#smr-cam-off" />
-                      </svg>
-                    </p>
-                  }
                   @if (previewPending()) {
                     <p class="waiting" data-testid="preview-waiting">
                       <sneat-meeting-spinner />
@@ -434,26 +408,6 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
                     {{ n.detail }}
                   </p>
                 }
-              }
-              @if (checkShown()) {
-                <sneat-meeting-room-check
-                  [labels]="text()"
-                  [open]="previewOn()"
-                  [pictureShown]="previewOn() && !previewPending()"
-                  [level]="micLevel()"
-                  [levelSupported]="!!adapter().micLevel"
-                  [mic]="checkMedia().mic"
-                  [camera]="checkMedia().camera"
-                  [devices]="devices()"
-                  [busy]="requesting()"
-                  [toggleLabel]="checkToggleLabel()"
-                  [primary]="actions().primary?.kind === 'opens-later'"
-                  [cameraOffNote]="cameraOffNote()"
-                  (toggle)="togglePreview()"
-                  (micChange)="choose({ mic: $event })"
-                  (cameraChange)="choose({ camera: $event })"
-                  (selectDevice)="selectDevice($event.kind, $event.id)"
-                />
               }
               <sneat-meeting-room-actions
                 [buttons]="buttons()"
@@ -746,14 +700,6 @@ export class MeetingRoomComponent {
   protected readonly sendBlocked = computed(
     () => this.viewOnly() || this.joinedViewOnly(),
   );
-  /**
-   * The setup check before joining: "Check your camera and mic", with a
-   * short why, then the preview, Camera and Microphone switches (what the
-   * call starts with), the microphone's level, the device pickers and a
-   * test sound. On by default where the adapter can preview; `false`
-   * keeps the plain "Check camera" button.
-   */
-  readonly setupCheck = input(true);
   /** How long "Check camera" may wait for the picture before it gives up. */
   readonly previewTimeoutMs = input(20000);
   /** The small touches, each on unless set to `false` here (see `IMeetingRoomDelight`). */
@@ -1129,7 +1075,7 @@ export class MeetingRoomComponent {
         primary: false,
       });
     }
-    if (this.view() === 'invite' && this.canPreview() && !this.checkShown()) {
+    if (this.view() === 'invite' && this.canPreview()) {
       list.push({
         kind: 'preview',
         label: this.previewOn()
@@ -1395,35 +1341,6 @@ export class MeetingRoomComponent {
   protected readonly micOn = computed(() => this.shownMedia().mic);
   protected readonly cameraOn = computed(() => this.shownMedia().camera);
   protected readonly devices = computed(() => this.adapter().devices());
-  /** The setup check replaces the plain "Check camera" in the invitation. */
-  protected readonly checkShown = computed(
-    () =>
-      this.setupCheck() &&
-      !this.viewOnly() &&
-      !!this.adapter().preview &&
-      this.view() === 'invite',
-  );
-  /** What the next entry starts with, as the check's switches show it. */
-  protected readonly previewWidth =
-    'min(calc(100% + 32px), calc(max(160px, 32dvh) * 16 / 9))';
-  protected readonly checkMedia = computed(() => this.entryMedia());
-  protected readonly micLevel = computed(() => this.adapter().micLevel?.());
-  protected readonly checkToggleLabel = computed(() => {
-    const t = this.text();
-    if (this.previewOn()) return t.hideCheck;
-    const blocked = this.previewError()?.reason;
-    return blocked === 'timeout' || blocked === 'no-camera'
-      ? t.checkCameraAgain
-      : t.checkSetup;
-  });
-  /**
-   * Under the check's camera switch when it is off. Seam for video-required
-   * groups (sneat-apps#3572): there, the words the call uses for joining
-   * with the camera off (`videoRequiredCameraOff` with `joinAnywayNote`).
-   */
-  protected readonly cameraOffNote = computed(
-    () => this.text().checkJoinCameraOff,
-  );
 
   constructor() {
     const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
@@ -2195,11 +2112,7 @@ export class MeetingRoomComponent {
       this.previewFailed(ac, { reason: 'timeout' });
     }, this.previewTimeoutMs());
     try {
-      await adapter.preview(
-        box,
-        ac.signal,
-        this.setupCheck() ? { microphone: true } : undefined,
-      );
+      await adapter.preview(box, ac.signal);
       if (!ac.signal.aborted) this.previewPending.set(false);
     } catch (e) {
       if (!ac.signal.aborted) this.previewFailed(ac, failureFromRejection(e));
@@ -2671,10 +2584,9 @@ export class MeetingRoomComponent {
    * The one recorder of the person's microphone and camera choice, which
    * `entryMedia` reads. Every control that sets them goes through it: the
    * in-call Mute and Stop video (and their Unmute / Start video), "Join
-   * without camera", the setup check's Camera and Microphone switches, and
-   * a provider's own controls (`drawsOwnControls`).
+   * without camera", and a provider's own controls (`drawsOwnControls`).
    */
-  protected choose(media: { mic?: boolean; camera?: boolean }): void {
+  private choose(media: { mic?: boolean; camera?: boolean }): void {
     if (media.mic !== undefined) {
       this.chosenMic.set(media.mic);
       if (this.rejoining()) this.heldMic.set(media.mic);

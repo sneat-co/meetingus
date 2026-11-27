@@ -14,7 +14,6 @@ import type {
   IMeetingJoinRequest,
   IMeetingMediaDevices,
   IMeetingMediaParticipant,
-  IMeetingPreviewOptions,
   MeetingConnectionQuality,
   MeetingConnectionState,
   MeetingDeviceKind,
@@ -58,17 +57,14 @@ export type DailyCallPort = Pick<
   | 'off'
 > &
   // Optional: a host's own port (a fake, an older daily-js) may leave them
-  // out; the roster count check then logs nothing, `setReceiving(false)`
-  // only stops playing (it cannot stop receiving), and the setup check
-  // shows no microphone level.
+  // out; the roster count check then logs nothing, and `setReceiving(false)`
+  // only stops playing (it cannot stop receiving).
   Partial<
     Pick<
       DailyCall,
       | 'participantCounts'
       | 'updateParticipants'
       | 'setSubscribeToTracksAutomatically'
-      | 'startLocalAudioLevelObserver'
-      | 'stopLocalAudioLevelObserver'
     >
   >;
 
@@ -237,9 +233,6 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
   readonly cameraSending = this.sending.asReadonly();
   /** Why the camera last stopped or would not start in the call. */
   readonly cameraProblem = this.camProblem.asReadonly();
-  private readonly level = signal<number | undefined>(undefined);
-  /** Daily's local audio level, while a preview with the microphone runs. */
-  readonly micLevel = this.level.asReadonly();
   /** The room's people strip stays: it carries the flags and pinning. */
   readonly drawsParticipantNames = false;
   readonly drawsOwnControls = false;
@@ -279,21 +272,10 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     if (this.destroyed) throw new Error('adapter destroyed');
     // Synchronously, before any await: the preview kept for this join.
     let kept = this.takeHeld();
-    this.level.set(undefined);
     // A viewer never inherits a preview's live camera: let it go.
     if (kept && request.viewOnly === true) {
       void this.release(kept);
       kept = undefined;
-    }
-    if (kept) {
-      const held = kept;
-      held.call.stopLocalAudioLevelObserver?.();
-      // A setup check's microphone: muted before the call, when it starts muted.
-      if (held.wanted.audio && !request.startMicOn) {
-        this.safely('setLocalAudio', held, () =>
-          held.call.setLocalAudio(false),
-        );
-      }
     }
     const stray = this.previewSession;
     this.previewSession = undefined;
@@ -391,7 +373,6 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     const sessions = [this.session, this.previewSession, this.takeHeld()];
     this.session = undefined;
     this.previewSession = undefined;
-    this.level.set(undefined);
     await Promise.all(
       sessions.map((s) => (s ? this.release(s) : Promise.resolve())),
     );
@@ -408,7 +389,6 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     }
     this.session = undefined;
     this.previewSession = undefined;
-    this.level.set(undefined);
     this.afterCall();
   }
 
@@ -510,12 +490,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
     if (this.session) this.refresh(this.session);
   }
 
-  async preview(
-    container: HTMLElement,
-    signal: AbortSignal,
-    options?: IMeetingPreviewOptions,
-  ): Promise<void> {
-    const withMic = !!options?.microphone;
+  async preview(container: HTMLElement, signal: AbortSignal): Promise<void> {
     if (this.destroyed) throw new Error('adapter destroyed');
     if (signal.aborted) return;
     if (this.session) throw { reason: 'other' } satisfies IMeetingFailure;
@@ -536,7 +511,7 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       return;
     }
     s.mode = 'preview';
-    s.wanted = { video: true, audio: withMic };
+    s.wanted = { video: true, audio: false };
     this.previewSession = s;
     signal.addEventListener(
       'abort',
@@ -549,23 +524,13 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
         void s.gone.then(resolve);
         const options: DailyCallOptions = {
           startVideoOff: false,
-          startAudioOff: !withMic,
+          startAudioOff: true,
         };
         if (this.chosen.camera) options.videoSource = this.chosen.camera;
-        if (withMic && this.chosen.microphone) {
-          options.audioSource = this.chosen.microphone;
-        }
         s.call.startCamera(options).then(
           () => {
             this.refresh(s);
             void this.refreshDevices(s);
-            if (withMic && !s.closed) {
-              s.call
-                .startLocalAudioLevelObserver?.(100)
-                ?.catch((e: unknown) =>
-                  this.log('startLocalAudioLevelObserver', e, s),
-                );
-            }
           },
           (e: unknown) => {
             this.log('startCamera', e, s);
@@ -584,7 +549,6 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
       });
     } catch (failure) {
       s.previewWait = undefined;
-      if (this.previewSession === s) this.level.set(undefined);
       if (this.previewSession === s) this.previewSession = undefined;
       await this.release(s);
       if (signal.aborted) return;
@@ -603,7 +567,6 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
   ): void {
     if (s.stage.root.parentNode === container) container.replaceChildren();
     if (this.previewSession !== s) return;
-    this.level.set(undefined);
     this.previewSession = undefined;
     // Kept only once the picture showed: never `join` over a camera starting.
     if (reason === 'join' && !this.destroyed && !s.previewWait && !s.closed) {
@@ -725,9 +688,6 @@ export class DailyRoomAdapter implements MeetingMediaAdapter {
   private wire(s: ISession): void {
     const refresh = () => this.refresh(s);
     this.on(s, 'joined-meeting', () => this.markJoined(s));
-    this.on(s, 'local-audio-level', (e) => {
-      if (s === this.previewSession) this.level.set(e.audioLevel);
-    });
     this.on(s, 'participant-joined', refresh);
     this.on(s, 'participant-updated', refresh);
     this.on(s, 'participant-left', (e) => {

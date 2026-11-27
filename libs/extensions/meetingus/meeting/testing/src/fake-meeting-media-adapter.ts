@@ -5,7 +5,6 @@ import {
   IMeetingJoinRequest,
   IMeetingMediaDevices,
   IMeetingMediaParticipant,
-  IMeetingPreviewOptions,
   MEETING_MEDIA_ROOT_CLASS,
   MeetingConnectionQuality,
   MeetingConnectionState,
@@ -24,10 +23,10 @@ export type RecordedJoinRequest = Omit<IMeetingJoinRequest, 'credential'> & {
  * An in-memory adapter for tests and demos: nothing is captured or sent.
  * Script it from the test: `failNextJoinWith`, `setParticipants`, `speak`,
  * `dropConnection` / `restoreConnection`, `kick`, `setConnectionQuality`,
- * `failNextPreviewWith`, `holdNextPreview`, `keepPreviewForJoin`,
- * `setMicLevel`, and for a video-required room `interruptCamera` /
- * `resumeCamera`, `holdNextCameraStart`, `failNextCameraStartWith`,
- * `loseCamera` (it records `setReceiving` in `receiving`). It follows the adapter contract: `join` and
+ * `failNextPreviewWith`, `holdNextPreview`, `keepPreviewForJoin`, and for a
+ * video-required room `interruptCamera` / `resumeCamera`,
+ * `holdNextCameraStart`, `failNextCameraStartWith`, `loseCamera` (it
+ * records `setReceiving` in `receiving`). It follows the adapter contract: `join` and
  * `preview` after `destroy` reject.
  *
  * In the call it draws nothing but an empty root element (class
@@ -80,11 +79,6 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
   readonly receiving = this.receivingState.asReadonly();
   /** Every `setMicOn` / `setCameraOn` / `setReceiving` call, oldest first. */
   readonly mediaCalls: string[] = [];
-  private readonly level = signal<number | undefined>(undefined);
-  /** Scripted with `setMicLevel`; only while a preview with the microphone shows. */
-  readonly micLevel = this.level.asReadonly();
-  /** The options of the latest `preview` call. */
-  lastPreviewOptions: IMeetingPreviewOptions | undefined;
   drawsParticipantNames = false;
   drawsOwnControls = false;
 
@@ -193,26 +187,9 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     return () => release();
   }
 
-  /**
-   * The microphone's level (0 to 1) for the setup check's bar. Shown only
-   * while a preview started with `{ microphone: true }` is up; let go with
-   * it (back to `undefined`).
-   */
-  setMicLevel(level: number | undefined): void {
-    if (this.previewMic && this.previewActive) this.level.set(level);
-    this.pendingLevel = level;
-  }
-  private previewMic = false;
-  private pendingLevel: number | undefined;
-
-  async preview(
-    container: HTMLElement,
-    signal: AbortSignal,
-    options?: IMeetingPreviewOptions,
-  ): Promise<void> {
+  async preview(container: HTMLElement, signal: AbortSignal): Promise<void> {
     if (this.destroyed) throw new Error('adapter destroyed');
     this.previewCount++;
-    this.lastPreviewOptions = options;
     signal.addEventListener(
       'abort',
       () => this.previewAbortReasons.push(signal.reason),
@@ -252,14 +229,10 @@ export class FakeMeetingMediaAdapter implements MeetingMediaAdapter {
     root.append(svg);
     container.replaceChildren(root);
     this.previewActive = true;
-    this.previewMic = !!options?.microphone;
-    if (this.previewMic) this.level.set(this.pendingLevel ?? 0);
     signal.addEventListener(
       'abort',
       () => {
         container.replaceChildren();
-        this.previewMic = false;
-        this.level.set(undefined);
         if (this.keepPreviewForJoin && signal.reason === 'join') {
           this.previewHeldForJoin = true;
           // The contract: tracks kept for 'join' are let go when no `join`

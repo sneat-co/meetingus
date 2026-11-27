@@ -48,36 +48,3 @@ select:focus-visible {
   outline: 3px solid currentColor;
   outline-offset: 2px;
 }
-/* Quiet (the setup check): no panel of its own, the pickers recede
-   behind the check's switches. */
-:host(.quiet) {
-  padding: 0;
-  border: 0;
-  background: none;
-  box-shadow: none;
-}
-:host(.quiet) select {
-  min-height: 44px;
-  padding-right: 34px;
-  background-color: color-mix(in srgb, var(--smr-surface) 30%, transparent);
-  background-size: 4px 4px;
-  background-position:
-    calc(100% - 18px) 50%,
-    calc(100% - 14px) 50%;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  color: var(--smr-text, inherit);
-  font-size: 0.9375rem;
-  transition: background-color 150ms ease-out;
-}
-:host(.quiet) select:is(:hover, :active) {
-  background-color: color-mix(in srgb, var(--smr-surface) 60%, transparent);
-}
-:host(.quiet) select:focus-visible {
-  outline: 2px solid var(--smr-accent, currentColor);
-}
-@media (prefers-reduced-motion: reduce) {
-  select {
-    transition: none;
-  }
-}
