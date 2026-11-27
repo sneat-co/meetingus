@@ -47,6 +47,17 @@ for (const [kind, w, h, extra] of SIZES) {
     const slow = page.locator('[data-testid="joining-slow"]');
     await expect(slow).toBeAttached();
     await expect(slow).toHaveCSS('visibility', 'hidden');
+    // Joining changes the view, and the column slides to its new place
+    // (meeting-room-motion.ts): measure where it lands, not mid-slide.
+    // The spinner turns forever, so only finite animations are awaited.
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+          .map((a) => a.finished.catch(() => undefined)),
+      ),
+    );
     const before = {
       words: await box(page, '[data-testid="joining"] > p'),
       slow: await box(page, '[data-testid="joining-slow"]'),
