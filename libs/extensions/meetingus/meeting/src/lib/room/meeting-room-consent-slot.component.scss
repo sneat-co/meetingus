@@ -98,11 +98,15 @@
     font-size: 0.8125rem;
     font-weight: 600;
   }
-  /* A notice with no prompt (a "no" being retried): a line over the
-     stage's foot, legible on the video, clear of the tiles' names. */
+  /* A notice with no prompt (a "no" being retried), or one beside the
+     "Decide later" chip: a line over the stage's foot, legible on the
+     video, clear of the tiles' names. */
   :host-context(sneat-meeting-room[data-view='call'])
     ::ng-deep
-    > :not([data-shows], [hidden], [data-empty]) {
+    > :is(
+      :not([data-shows], [hidden], [data-empty]),
+      [data-shows='chip']:has(> .notice:not(.blank))
+    ) {
     align-self: flex-end;
     max-width: min(36rem, calc(100% - 20px));
     box-sizing: border-box;

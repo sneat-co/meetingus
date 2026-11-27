@@ -421,6 +421,21 @@ describe('MeetingRoomComponent: video required', () => {
       expect(room().getAttribute('data-state')).toBe('joined');
     });
 
+    it("Z's held participant entry is not used once Z becomes a viewer: a viewer's is asked for", async () => {
+      setup((h) => {
+        h.videoRequired.set(false);
+        h.admitted = true;
+      });
+      await press('entry');
+      expect(host.entryCalls).toBe(1);
+      expect(adapter.joinRequests.length).toBe(0);
+      host.viewOnly.set(true);
+      await tick();
+      await press('entry');
+      expect(host.entryCalls).toBe(2);
+      expect(adapter.joinRequests[0]).toMatchObject({ viewOnly: true });
+    });
+
     it("AC video-required-entry: Z's held entry is asked for again only when it expired meanwhile", async () => {
       setup((h) => {
         h.videoRequired.set(false);

@@ -1378,6 +1378,8 @@ export class MeetingRoomComponent {
       untracked(() => {
         this.stopPreview();
         this.previewError.set(undefined);
+        // A participant's held admission is not a viewer's: ask again.
+        this.heldEntry = undefined;
       });
     });
 
@@ -1534,7 +1536,12 @@ export class MeetingRoomComponent {
     });
     // The host refused entry (`[refusal]`): recovery stops, its ending shows.
     effect(() => {
-      if (this.refusal()) untracked(() => this.rejoinAbort?.abort('refused'));
+      if (!this.refusal()) return;
+      untracked(() => {
+        this.rejoinAbort?.abort('refused');
+        // An admission held before the refusal is never used after it.
+        this.heldEntry = undefined;
+      });
     });
 
     // Dev mode: say which control words will not fit on a phone (the short
@@ -2256,7 +2263,10 @@ export class MeetingRoomComponent {
           // The entry admitted before the joining notice's press, if any:
           // used as it is (an expired one fails its join, and the retry
           // below asks for a fresh entry).
-          const held = attempt === 0 && !rejoin ? this.heldEntry : undefined;
+          const held =
+            attempt === 0 && !rejoin && !this.viewOnly()
+              ? this.heldEntry
+              : undefined;
           this.heldEntry = undefined;
           entry = held
             ? held
