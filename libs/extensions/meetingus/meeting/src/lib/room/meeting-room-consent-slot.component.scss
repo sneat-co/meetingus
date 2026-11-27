@@ -38,11 +38,15 @@
     --smc-max-w: none;
     --smc-size: 0.875rem;
   }
-  /* A notice alone lies over the video, not in the prompt's narrow
-     column: as wide as the stage allows, so a long line (German, Russian)
-     wraps to two or three lines and never climbs above the stage. */
+  /* A notice alone (or beside the "Decide later" chip) lies over the
+     video, not in the prompt's narrow column: as wide as the stage allows,
+     so a long line (German, Russian) wraps to two or three lines and never
+     climbs above the stage. */
   :host-context(sneat-meeting-room[data-view='call']):has(
-    > :not([data-shows], [hidden], [data-empty])
+    > :is(
+      :not([data-shows], [hidden], [data-empty]),
+      [data-shows='chip']:has(> .notice:not(.blank))
+    )
   ) {
     width: 100%;
   }
@@ -88,6 +92,13 @@
       align-self: flex-start;
     }
   }
+  /* A problem has no text of its own to shrink: with a result over it,
+     it scrolls inside the stage. */
+  :host-context(sneat-meeting-room[data-view='call'])
+    ::ng-deep
+    > [data-shows='problem']:not([data-flow]) {
+    overflow-y: auto;
+  }
   /* "Scroll for more", the one hint: over the text's foot. */
   :host ::ng-deep section .more {
     position: absolute;
@@ -113,6 +124,8 @@
     margin: 10px;
     padding: 8px 14px;
     border-radius: var(--smr-radius, 12px);
+    max-height: calc(var(--smr-stage-h) - 20px);
+    overflow-y: auto;
     background: rgb(0 0 0 / 0.75);
     --smr-text: #fff;
   }
