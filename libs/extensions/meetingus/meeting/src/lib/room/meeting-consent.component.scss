@@ -7,8 +7,30 @@
   color: var(--smr-text, inherit);
   text-align: start;
 }
-:host([hidden]) {
-  display: none;
+/* Nothing to show: out of sight and out of the layout, but still in the
+   accessibility tree, so its empty status lines announce their words. */
+:host([data-empty]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+/* An empty status line takes no room (not even a flex gap), but stays in
+   the accessibility tree: never display: none. */
+.notice.blank,
+.problem.blank {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 section {
   display: flex;
@@ -165,7 +187,7 @@ ul {
   padding: 0;
   background: none;
 }
-:host > .notice + * {
+:host > .notice:not(.blank) + * {
   margin-top: 8px;
 }
 button:disabled {
@@ -179,4 +201,17 @@ button:focus-visible {
 /* The title takes focus only to be read out; it is not a control. */
 h2:focus {
   outline: none;
+}
+/* Closes the result line it follows: a plain text control, never a card. */
+.dismiss {
+  display: inline-block;
+  margin: 4px 0 8px;
+  padding: 6px 12px;
+  border: 1px solid currentColor;
+  border-radius: var(--smr-radius, 12px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }

@@ -227,6 +227,16 @@ p {
 sneat-meeting-room-people {
   order: 2;
 }
-:host ::ng-deep .consent:not(:has(> :not([hidden]))) {
-  display: none;
+/* Nothing in the slot to see: out of sight and out of the layout, never
+   display: none, so the consent's empty status lines stay in the
+   accessibility tree and announce their words when filled. */
+:host ::ng-deep .consent:not(:has(> :not([hidden], [data-empty]))) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
 }

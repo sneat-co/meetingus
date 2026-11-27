@@ -257,7 +257,7 @@ function check(want: Shows): Record<string, string> {
   const shows = host?.getAttribute('data-shows') ?? '';
   out['shows'] = !host
     ? 'no consent element'
-    : host.hidden
+    : host.hidden || host.hasAttribute('data-empty')
       ? 'the consent element is hidden'
       : shows !== (want === 'notice' ? '' : want)
         ? `shows "${shows}", not "${want}"`
@@ -296,8 +296,11 @@ function check(want: Shows): Record<string, string> {
   }
   if (!sec) {
     // The chip or a problem line: never over the controls.
+    // The first line with words (the empty status lines are always there).
     const shown =
-      host && !host.hidden ? (host.firstElementChild ?? host) : null;
+      host && !host.hidden && !host.hasAttribute('data-empty')
+        ? ([...host.children].find((c) => c.textContent?.trim()) ?? host)
+        : null;
     if (call && ctl && shown)
       out['overControls'] = over(R(shown), R(ctl))
         ? 'consent over the controls'

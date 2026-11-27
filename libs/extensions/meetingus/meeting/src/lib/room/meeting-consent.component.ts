@@ -27,6 +27,7 @@ import {
   IMeetingConsentWithdrawal,
   MeetingConsentNotice,
   consentChoiceResult,
+  consentDismissLabel,
   consentNoticeText,
   consentDisclosureRef,
   consentFactsProblem,
@@ -39,6 +40,14 @@ import {
 } from './meeting-consent';
 
 let nextId = 0;
+
+/**
+ * How long the status lines stay empty after the element first renders.
+ * A live region that appears already filled is not announced by every
+ * screen reader (NVDA in particular): it must be in the accessibility tree,
+ * empty, before its text arrives (WCAG ARIA22).
+ */
+export const MEETING_CONSENT_STATUS_PRIME_MS = 100;
 
 /** What a request is: a new one resets "Decide later" and the busy press. */
 function requestKey(r: IMeetingConsentRequest | undefined): string {
@@ -73,25 +82,59 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '[attr.lang]': 'labels().locale',
-    '[attr.hidden]': 'shown() || noticeText() ? null : ""',
+    // Never [hidden] (that would take the status lines out of the
+    // accessibility tree): with nothing to show it is visually hidden.
+    '[attr.data-empty]': 'shown() || noticeText() || resultText() ? null : ""',
     '[attr.data-shows]': 'shown()',
     '[attr.data-flow]': 'flow() ? "" : null',
     '(keydown.escape)': 'escape()',
     '(window:resize)': 'measure()',
   },
   template: `
-    @if (noticeText() && shown() !== 'prompt') {
-      <p class="notice" role="status" data-testid="consent-notice">
-        {{ noticeText() }}
-      </p>
+    <!-- Always there, empty until it has words: announced when filled. -->
+    <p
+      class="notice"
+      role="status"
+      data-status="notice"
+      [class.blank]="!noticeSaid()"
+      [attr.data-testid]="noticeSaid() ? 'consent-notice' : null"
+    >
+      {{ noticeSaid() }}
+    </p>
+    <!-- A result (a failure, a refusal): stays until the person closes it. -->
+    <p
+      class="notice result"
+      role="status"
+      data-status="result"
+      tabindex="-1"
+      [id]="id + '-r'"
+      [class.blank]="!resultSaid()"
+      [attr.data-testid]="resultSaid() ? 'consent-result' : null"
+    >
+      {{ resultSaid() }}
+    </p>
+    @if (resultSaid()) {
+      <button
+        type="button"
+        class="quiet dismiss"
+        data-testid="consent-result-dismiss"
+        [attr.aria-describedby]="id + '-r'"
+        (click)="dismissResult()"
+      >
+        {{ dismissLabel() }}
+      </button>
     }
+    <!-- Its own status; the room's live region leaves it out (one announcement). -->
+    <p
+      class="problem"
+      role="status"
+      data-status="problem"
+      [class.blank]="!problemSaid()"
+      [attr.data-testid]="problemSaid() ? 'consent-problem' : null"
+    >
+      {{ problemSaid() }}
+    </p>
     @switch (shown()) {
-      @case ('problem') {
-        <!-- Not a live region: the room's live region says it (one announcement). -->
-        <p class="problem" data-testid="consent-problem">
-          {{ problemText() }}
-        </p>
-      }
       @case ('chip') {
         <button
           type="button"
@@ -156,11 +199,15 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
               }
             </div>
             <div class="foot">
-              @if (noticeText()) {
-                <p class="notice" role="status" data-testid="consent-notice">
-                  {{ noticeText() }}
-                </p>
-              }
+              <p
+                class="notice"
+                role="status"
+                data-status="foot-notice"
+                [class.blank]="!footNoticeSaid()"
+                [attr.data-testid]="footNoticeSaid() ? 'consent-notice' : null"
+              >
+                {{ footNoticeSaid() }}
+              </p>
               <div
                 class="choices"
                 role="group"
@@ -244,10 +291,18 @@ export class MeetingConsentComponent {
    *  (`en-GB`) as `locale` so the day reads the viewer's way too. */
   readonly hourCycle = input<'h12' | 'h23' | undefined>(undefined);
   /**
-   * What the person is told about their last press (`MeetingConsentClient.notice`):
-   * shown in the prompt's foot, or alone when the prompt is closed.
+   * What a running retry says now (`MeetingConsentClient.notice`): shown in
+   * the prompt's foot, or alone when the prompt is closed.
    */
   readonly notice = input<MeetingConsentNotice | undefined>(undefined);
+  /**
+   * A failure or refusal the person has not closed yet
+   * (`MeetingConsentClient.result`): its own line, beside the retry's,
+   * with a close control (`resultDismissed`).
+   */
+  readonly result = input<MeetingConsentNotice | undefined>(undefined);
+  /** The result line was closed: the host calls `MeetingConsentClient.dismissResult()`. */
+  readonly resultDismissed = output<void>();
   /** An answer is on its way or being retried (`MeetingConsentClient.pending`): no choice can be pressed. */
   readonly pending = input(false);
   /** A "yes" or a "no" to the request, with the wording's identity as it came. */
@@ -290,6 +345,54 @@ export class MeetingConsentComponent {
     const n = this.notice();
     return n ? consentNoticeText(n, this.labels(), this.state().recording) : '';
   });
+
+  /**
+   * The result was closed. When it was the last one its OK goes away: the
+   * keyboard moves to the prompt's title, or to the result line, never to
+   * the page. With a next result the same OK keeps it.
+   */
+  protected dismissResult(): void {
+    this.resultDismissed.emit();
+    afterNextRender(
+      () => {
+        const doc = this.host.ownerDocument;
+        const active = doc.activeElement;
+        // Still on a control here (the next result's OK), or the host moved it.
+        if (active && active !== doc.body) return;
+        const to =
+          this.host.querySelector<HTMLElement>('h2[tabindex="-1"]') ??
+          this.host.querySelector<HTMLElement>('[data-status="result"]');
+        to?.focus();
+      },
+      { injector: this.injector },
+    );
+  }
+
+  protected readonly resultText = computed(() => {
+    const n = this.result();
+    return n ? consentNoticeText(n, this.labels(), this.state().recording) : '';
+  });
+  protected readonly dismissLabel = computed(() =>
+    consentDismissLabel(this.labels()),
+  );
+
+  /** The status lines have been in the page, empty, long enough to be announced when filled. */
+  private readonly primed = signal(false);
+  /** The same for the prompt's foot line, which is new each time the prompt opens. */
+  private readonly footPrimed = signal(false);
+  /** The notice line outside the prompt (the prompt's foot has its own). */
+  protected readonly noticeSaid = computed(() =>
+    this.primed() && this.shown() !== 'prompt' ? this.noticeText() : '',
+  );
+  protected readonly footNoticeSaid = computed(() =>
+    this.primed() && this.footPrimed() ? this.noticeText() : '',
+  );
+  protected readonly resultSaid = computed(() =>
+    this.primed() ? this.resultText() : '',
+  );
+  protected readonly problemSaid = computed(() =>
+    this.primed() && this.shown() === 'problem' ? this.problemText() : '',
+  );
 
   protected readonly problem = computed(() => {
     const r = this.state().request;
@@ -347,7 +450,35 @@ export class MeetingConsentComponent {
 
   constructor() {
     let busyTimer: ReturnType<typeof setTimeout> | undefined;
-    inject(DestroyRef).onDestroy(() => clearTimeout(busyTimer));
+    let primeTimer: ReturnType<typeof setTimeout> | undefined;
+    let footTimer: ReturnType<typeof setTimeout> | undefined;
+    inject(DestroyRef).onDestroy(() => {
+      clearTimeout(busyTimer);
+      clearTimeout(primeTimer);
+      clearTimeout(footTimer);
+    });
+    // The foot's status line is created with the prompt: empty first each
+    // time it opens, then its words (never inserted already filled).
+    effect(() => {
+      const open = this.shown() === 'prompt';
+      untracked(() => {
+        clearTimeout(footTimer);
+        this.footPrimed.set(false);
+        if (open) {
+          footTimer = setTimeout(
+            () => this.footPrimed.set(true),
+            MEETING_CONSENT_STATUS_PRIME_MS,
+          );
+        }
+      });
+    });
+    // The status lines render empty first and get their words after.
+    afterNextRender(() => {
+      primeTimer = setTimeout(
+        () => this.primed.set(true),
+        MEETING_CONSENT_STATUS_PRIME_MS,
+      );
+    });
     // The buttons stay disabled until the server's answer arrives: the
     // person's own answer changes, or the request does. Anything else (the
     // recording state, someone else's answer) leaves them disabled. A
@@ -358,7 +489,7 @@ export class MeetingConsentComponent {
     let last: string | undefined;
     effect(() => {
       const s = this.state();
-      const key = `${requestKey(s.request)}#${s.mine ?? 'needed'}#${this.notice() ?? ''}`;
+      const key = `${requestKey(s.request)}#${s.mine ?? 'needed'}#${this.notice() ?? ''}#${this.result() ?? ''}`;
       if (key === last) return;
       const newRequest =
         last !== undefined && last.split('#')[0] !== key.split('#')[0];
