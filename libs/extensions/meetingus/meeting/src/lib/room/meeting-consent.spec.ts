@@ -1221,7 +1221,9 @@ describe('F2: a "can\'t be shown" line beside the recording pill', () => {
             problem === 'wording'
               ? set.wordingMismatchCapturing
               : set.requestUnavailableCapturing;
-          expect(room?.spoken).toContain(bare);
+          // The line is its own status (#8): the room's live region
+          // neither repeats it nor says "stays off".
+          expect(room?.spoken).not.toContain(bare);
           expect(room?.spoken).not.toContain(off);
         });
       }
