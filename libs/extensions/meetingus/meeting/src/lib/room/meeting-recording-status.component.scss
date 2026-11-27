@@ -17,6 +17,11 @@ p {
   flex: 1 1 100%;
   font-weight: 600;
 }
+/* After this person's No: settled, nothing waits on them. Regular weight,
+   no alarm colour. */
+.status.calm {
+  font-weight: 400;
+}
 /* The answer and its change in one row: withdrawing is a button as large
    as the answer was. */
 .mine {

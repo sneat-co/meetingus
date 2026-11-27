@@ -280,8 +280,25 @@ export interface IMeetingConsentLabels {
   /** After "Not this call": record this call after all. */
   recordThisCallToo: string;
   keepAnswer: string;
-  /** Asked, not recording: refused and unanswered alike, no count. */
+  /**
+   * Asked, not recording: refused and unanswered alike, no count. Said to a
+   * viewer who said yes or has not answered yet.
+   */
   waiting: string;
+  /**
+   * Asked, not recording, said to a viewer whose own answer keeps this call
+   * unrecorded (a no, "Not this call", a withdrawal): never "waiting for
+   * everyone", as if recording could still start. Just "Not recording.":
+   * the viewer's answer is the line below it ("You said no to…").
+   * Optional: English when left out.
+   */
+  waitingSaidNo?: string;
+  /**
+   * As `waitingSaidNo`, when the viewer's answer has no line of its own (a
+   * request that cannot be shown, or none): "Not recording. You said no."
+   * Optional: English when left out.
+   */
+  waitingSaidNoAlone?: string;
   /** Recording, said to a viewer whose yes covers this call. */
   recording: string;
   /** Recording, said to anyone else (never "everyone here agreed" to someone who has not). */
@@ -432,6 +449,8 @@ export const MEETING_CONSENT_LABELS_EN: Required<IMeetingConsentLabels> = {
   recordThisCallToo: 'Yes, record this call too',
   keepAnswer: 'Keep my answer',
   waiting: 'Not recording. Waiting for everyone to agree.',
+  waitingSaidNo: 'Not recording.',
+  waitingSaidNoAlone: 'Not recording. You said no.',
   recording: 'This call is being recorded. Everyone here agreed.',
   recordingNeutral: 'This call is being recorded.',
   starting: 'Recording is starting…',
@@ -581,6 +600,8 @@ export const MEETING_CONSENT_LABELS_DE: Required<IMeetingConsentLabels> = {
   recordThisCallToo: 'Ja, auch dieses Treffen aufnehmen',
   keepAnswer: 'Antwort behalten',
   waiting: 'Keine Aufnahme. Wir warten, bis alle zustimmen.',
+  waitingSaidNo: 'Keine Aufnahme.',
+  waitingSaidNoAlone: 'Keine Aufnahme. Du hast abgelehnt.',
   recording: 'Dieses Treffen wird aufgenommen. Alle hier haben zugestimmt.',
   recordingNeutral: 'Dieses Treffen wird aufgenommen.',
   starting: 'Die Aufnahme startet…',
@@ -720,6 +741,8 @@ export const MEETING_CONSENT_LABELS_RU: Required<IMeetingConsentLabels> = {
   recordThisCallToo: 'Да, записать и эту встречу',
   keepAnswer: 'Оставить ответ',
   waiting: 'Запись не идёт. Ждём согласия всех.',
+  waitingSaidNo: 'Запись не идёт.',
+  waitingSaidNoAlone: 'Запись не идёт. Вы отказались.',
   recording: 'Эта встреча записывается. Все участники согласились.',
   recordingNeutral: 'Эта встреча записывается.',
   starting: 'Запись начинается…',
@@ -821,6 +844,8 @@ type MeetingConsentOptionalWord =
   | 'noticeElsewhereRefused'
   | 'noticeDismiss'
   | 'recordingNeutral'
+  | 'waitingSaidNo'
+  | 'waitingSaidNoAlone'
   | 'unknown'
   | 'recordingMayBeOn';
 
@@ -1162,6 +1187,34 @@ export function consentChoiceResult(
   }
 }
 
+/** The viewer's own answer keeps this call unrecorded, whatever others say. */
+function mineKeepsCallOff(mine: MeetingConsentMine | undefined): boolean {
+  switch (mine) {
+    case 'no':
+    case 'no-series':
+    case 'no-call':
+    case 'series-except-call':
+    case 'withdrawn':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * The recording line is "Not recording." (`waitingSaidNo`, the answer's own
+ * line below says why) or, when the answer has no line, "Not recording. You
+ * said no." (`waitingSaidNoAlone`): asked and known off (`waiting`), and the
+ * viewer's own answer keeps this call unrecorded. Shown in a calm style:
+ * nothing is pending on them.
+ */
+export function consentSaidNo(state: IMeetingConsentState): boolean {
+  return (
+    consentRecordingState(state.recording) === 'waiting' &&
+    mineKeepsCallOff(state.mine)
+  );
+}
+
 /** The recording line under the call: one sentence, or '' when there is nothing to say. */
 export function consentStatusText(
   state: IMeetingConsentState,
@@ -1169,7 +1222,12 @@ export function consentStatusText(
 ): string {
   switch (consentRecordingState(state.recording)) {
     case 'waiting':
-      return l.waiting;
+      // Known off. After this viewer's no, never "waiting for everyone";
+      // "You said no." only when their answer has no line of its own.
+      if (!consentSaidNo(state)) return l.waiting;
+      return consentMineText(state, l)
+        ? word(l, 'waitingSaidNo')
+        : word(l, 'waitingSaidNoAlone');
     case 'starting':
       return l.starting;
     case 'recording':

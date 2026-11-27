@@ -551,6 +551,41 @@ describe('MeetingConsentComponent', () => {
     expect(root().textContent).not.toMatch(/\d+ (has|have) not/);
   });
 
+  // Room UX audit F3.
+  it('after this person said no: "Not recording." above their answer, calm, never "waiting for everyone"', async () => {
+    await set({ mine: 'no', recording: 'waiting' });
+    const line = must('recording-line');
+    expect(line.textContent?.trim()).toBe('Not recording.');
+    expect(text('recording-mine')).toBe(
+      "You said no to recording this group's calls.",
+    );
+    expect(line.classList.contains('calm')).toBe(true);
+    expect(line.getAttribute('data-tone')).toBe('calm');
+    expect(root().textContent).not.toContain('Waiting for everyone');
+    // The line itself is not a live region: the room's one region says it.
+    expect(line.closest('[aria-live]')).toBeNull();
+    // The answer's own line cannot show: the status says "You said no." itself.
+    await set({
+      mine: 'no',
+      recording: 'waiting',
+      request: { ...consentRequest('series'), unverified: true },
+    });
+    expect(text('recording-line')).toBe('Not recording. You said no.');
+    expect(el('recording-mine')).toBeNull();
+    expect(must('recording-line').classList.contains('calm')).toBe(true);
+    // A yes (or no answer yet) with others pending keeps the waiting line.
+    await set({ mine: 'series', recording: 'waiting' });
+    expect(must('recording-line').classList.contains('calm')).toBe(false);
+    expect(must('recording-line').hasAttribute('data-tone')).toBe(false);
+    expect(text('recording-line')).toBe(
+      'Not recording. Waiting for everyone to agree.',
+    );
+    // Capture on despite the no (e.g. not saved yet): never an "off" line.
+    await set({ mine: 'no', recording: 'recording' });
+    expect(text('recording-line')).toBe('This call is being recorded.');
+    expect(must('recording-line').classList.contains('calm')).toBe(false);
+  });
+
   it('"Change my answer" is a full button beside the answer; "Not this call" is told apart from a full withdrawal', async () => {
     await set({ mine: 'series', recording: 'recording' });
     const change = must('consent-change');

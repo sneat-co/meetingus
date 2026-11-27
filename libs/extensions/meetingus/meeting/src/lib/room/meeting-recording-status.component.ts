@@ -11,6 +11,7 @@ import {
   consentControl,
   consentMineText,
   consentProblem,
+  consentSaidNo,
   consentStatusText,
   consentText,
 } from './meeting-consent';
@@ -38,7 +39,14 @@ import { MeetingSpinnerComponent } from './meeting-spinner.component';
   template: `
     @if (status()) {
       <!-- No dot of its own: the room's pill is the one indicator. -->
-      <p class="status" data-testid="recording-line">{{ status() }}</p>
+      <p
+        class="status"
+        [class.calm]="calm()"
+        [attr.data-tone]="calm() ? 'calm' : null"
+        data-testid="recording-line"
+      >
+        {{ status() }}
+      </p>
     }
     @if (mine()) {
       <div class="mine">
@@ -103,6 +111,8 @@ export class MeetingRecordingStatusComponent {
       ? ''
       : consentStatusText(this.state(), this.labels());
   });
+  /** "You said no.": a settled answer, nothing pending, so not bold. */
+  protected readonly calm = computed(() => consentSaidNo(this.state()));
   protected readonly mine = computed(() =>
     consentMineText(this.state(), this.labels()),
   );

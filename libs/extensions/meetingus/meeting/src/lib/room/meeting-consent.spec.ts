@@ -23,6 +23,7 @@ import {
   consentProblem,
   consentProblemText,
   consentPrompt,
+  consentSaidNo,
   consentStatusText,
   consentText,
   consentWordingMatches,
@@ -1018,4 +1019,212 @@ describe('round 4: "off" words only when recording is known off', () => {
       L.decideLaterNoteCapturing,
     );
   });
+});
+
+// Room UX audit F3: after this person's No, the line no longer says
+// "Waiting for everyone to agree." (as if recording could still start).
+describe('F3: the recording line after this person said no', () => {
+  // The audit's answers: yes_all, yes_call, no, none.
+  const ANSWERS: [string, MeetingConsentMine | undefined][] = [
+    ['yes_all', 'series'],
+    ['yes_call', 'call'],
+    ['no', 'no'],
+    ['none', 'needed'],
+    ['none (left out)', undefined],
+  ];
+  // Every other way this person's answer keeps this call unrecorded.
+  const OTHER_NO: MeetingConsentMine[] = [
+    'no-series',
+    'no-call',
+    'series-except-call',
+    'withdrawn',
+  ];
+  const saidNo = (m: MeetingConsentMine | undefined) =>
+    m === 'no' || (m !== undefined && OTHER_NO.includes(m));
+  const RECORDING: MeetingConsentRecordingState[] = [
+    'off',
+    'waiting',
+    'recording',
+    'unknown',
+  ];
+  const expected = (
+    set: Required<IMeetingConsentLabels>,
+    mine: MeetingConsentMine | undefined,
+    recording: MeetingConsentRecordingState,
+  ): string => {
+    switch (recording) {
+      case 'waiting':
+        return saidNo(mine) ? set.waitingSaidNo : set.waiting;
+      case 'recording':
+        return mine === 'series' || mine === 'call'
+          ? set.recording
+          : set.recordingNeutral;
+      case 'unknown':
+        return set.unknown;
+      default:
+        return '';
+    }
+  };
+
+  it('ships the said-no lines in English, German and Russian', () => {
+    expect(SETS.map(([, set]) => set.waitingSaidNo)).toEqual([
+      'Not recording.',
+      'Keine Aufnahme.',
+      'Запись не идёт.',
+    ]);
+    expect(SETS.map(([, set]) => set.waitingSaidNoAlone)).toEqual([
+      'Not recording. You said no.',
+      'Keine Aufnahme. Du hast abgelehnt.',
+      'Запись не идёт. Вы отказались.',
+    ]);
+  });
+
+  // The short "Not recording." leans on the answer's own line below it.
+  it('every said-no answer has its own line whenever its request can be shown', () => {
+    for (const [lang, set] of SETS) {
+      for (const scope of ['series', 'call'] as const) {
+        const request = consentRequest(scope, consentDisclosure(lang));
+        for (const mine of ['no', ...OTHER_NO] as MeetingConsentMine[]) {
+          const s = state({ mine, recording: 'waiting', request });
+          expect(consentMineText(s, set), `${lang} ${scope} ${mine}`).not.toBe(
+            '',
+          );
+          expect(consentStatusText(s, set)).toBe(set.waitingSaidNo);
+        }
+      }
+    }
+  });
+
+  // No line of its own (a request that cannot be shown, or none): the
+  // status says "You said no." itself.
+  it('without the answer\'s own line: "Not recording. You said no."', () => {
+    for (const [lang, set] of SETS) {
+      const other = lang === 'en' ? 'de' : 'en';
+      const REQUESTS = {
+        none: undefined,
+        wording: consentRequest('series', consentDisclosure(other)),
+        unverified: {
+          ...consentRequest('series', consentDisclosure(lang)),
+          unverified: true,
+        },
+      };
+      for (const [why, request] of Object.entries(REQUESTS)) {
+        for (const mine of ['no', ...OTHER_NO] as MeetingConsentMine[]) {
+          const s = state({ mine, recording: 'waiting', request });
+          const text = consentStatusText(s, set);
+          // A "Not this call" is a yes in force: its line always reads
+          // beside a request (taking it back never depends on the wording).
+          const alone = !consentMineText(s, set);
+          expect(alone, `${lang} ${why} ${mine}`).toBe(
+            !request || mine !== 'series-except-call',
+          );
+          expect(text, `${lang} ${why} ${mine}`).toBe(
+            alone ? set.waitingSaidNoAlone : set.waitingSaidNo,
+          );
+          expect(consentSaidNo(s)).toBe(true);
+          expect(meetingConsentRecording(s, set)?.spoken).toBe(text);
+        }
+      }
+    }
+  });
+
+  for (const [lang, set] of SETS) {
+    for (const [answer, mine] of [
+      ...ANSWERS,
+      ...OTHER_NO.map((m) => [m, m] as [string, MeetingConsentMine]),
+    ]) {
+      for (const recording of RECORDING) {
+        it(`${lang}, ${answer}, ${recording}`, () => {
+          const s = state({
+            mine,
+            recording,
+            request: consentRequest('series', consentDisclosure(lang)),
+          });
+          const text = consentStatusText(s, set);
+          expect(text).toBe(expected(set, mine, recording));
+          expect(consentSaidNo(s)).toBe(
+            recording === 'waiting' && saidNo(mine),
+          );
+          // "Waiting for everyone to agree" never follows this person's No.
+          if (saidNo(mine)) expect(text).not.toBe(set.waiting);
+          // Words that say recording is off only when it is known off.
+          if (recording === 'recording' || recording === 'unknown') {
+            expect(text).not.toBe(set.waiting);
+            expect(text).not.toBe(set.waitingSaidNo);
+            expect(text).not.toBe(set.waitingSaidNoAlone);
+          }
+          // Screen readers hear the line the screen shows, once, with no
+          // pill while nothing is captured (a request still to answer is
+          // said instead, by the prompt's own announcement).
+          const room = meetingConsentRecording(
+            state({ mine, recording, request: s.request }),
+            set,
+          );
+          if (mine !== 'needed' && mine !== undefined) {
+            expect(room?.spoken ?? '').toBe(text);
+          }
+          expect(room?.state ?? 'off').toBe(
+            recording === 'recording' || recording === 'unknown'
+              ? recording
+              : 'off',
+          );
+        });
+      }
+    }
+  }
+
+  it('a set of its own without the newer words gets the safe English ones', () => {
+    const { waitingSaidNo, waitingSaidNoAlone, ...rest } = L;
+    void [waitingSaidNo, waitingSaidNoAlone];
+    const old: IMeetingConsentLabels = rest;
+    expect(
+      consentStatusText(state({ mine: 'no', recording: 'waiting' }), old),
+    ).toBe('Not recording.');
+    expect(
+      consentStatusText(
+        state({ mine: 'no', recording: 'waiting', request: undefined }),
+        old,
+      ),
+    ).toBe('Not recording. You said no.');
+    expect(
+      consentStatusText(state({ mine: 'series', recording: 'waiting' }), old),
+    ).toBe(L.waiting);
+  });
+});
+
+// Room UX audit F2: the pill says "Recording" while a line says "Recording
+// stays off." Fixed by #3573; held here for every language and problem.
+describe('F2: a "can\'t be shown" line beside the recording pill', () => {
+  const PROBLEM_REQUESTS = {
+    wording: consentRequest('series', consentDisclosure('de')),
+    unverified: { ...consentRequest('series'), unverified: true },
+  } as const;
+  for (const [lang, set] of SETS) {
+    for (const [problem, request] of Object.entries(PROBLEM_REQUESTS)) {
+      for (const recording of ['recording', 'unknown'] as const) {
+        it(`${lang}, ${problem}, ${recording}: no "stays off" while the pill is red`, () => {
+          // A German disclosure is the wrong wording only for a non-German set.
+          const r =
+            problem === 'wording' && lang === 'de'
+              ? consentRequest('series', consentDisclosure('en'))
+              : request;
+          const room = meetingConsentRecording(
+            state({ mine: 'needed', recording, request: r }),
+            set,
+          );
+          expect(room?.state).toBe(recording);
+          const off =
+            problem === 'wording'
+              ? set.wordingMismatch
+              : set.requestUnavailable;
+          const bare =
+            problem === 'wording'
+              ? set.wordingMismatchCapturing
+              : set.requestUnavailableCapturing;
+          expect(room?.spoken).toContain(bare);
+          expect(room?.spoken).not.toContain(off);
+        });
+      }
+    }
+  }
 });
