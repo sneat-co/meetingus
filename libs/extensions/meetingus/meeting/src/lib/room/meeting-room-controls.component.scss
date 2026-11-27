@@ -54,6 +54,34 @@ button {
 .short {
   display: none;
 }
+/* The peek: the true icon, the other state's on its back; one flip there
+   and on round to the front, transform only (the button never moves). */
+.flip {
+  display: grid;
+  transform-style: preserve-3d;
+}
+.flip svg {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+}
+.back {
+  rotate: y 180deg;
+}
+.peek .flip {
+  animation: smr-peek 0.6s cubic-bezier(0.45, 0, 0.2, 1);
+}
+@keyframes smr-peek {
+  0% {
+    transform: perspective(160px) rotateY(0);
+  }
+  38%,
+  58% {
+    transform: perspective(160px) rotateY(180deg);
+  }
+  100% {
+    transform: perspective(160px) rotateY(360deg);
+  }
+}
 svg {
   width: 22px;
   height: 22px;
@@ -155,6 +183,9 @@ sneat-meeting-room-settings {
 @media (prefers-reduced-motion: reduce) {
   button {
     transition: none;
+  }
+  .peek .flip {
+    animation: none;
   }
   :host-context(sneat-meeting-room[data-motion]) {
     .smr-sheet-in,

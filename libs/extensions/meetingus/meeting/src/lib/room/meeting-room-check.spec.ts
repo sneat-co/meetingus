@@ -1,6 +1,6 @@
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { FakeMeetingMediaAdapter } from '@sneat/ext-meeting/testing';
+import { FakeMeetingMediaAdapter } from '@sneat/extension-meetingus-ui/testing';
 import { MEETING_MEDIA_ADAPTER_FACTORY } from './meeting-media-adapter';
 import {
   IMeetingRoomLabels,

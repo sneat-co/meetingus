@@ -1,4 +1,4 @@
-import { DailyRoomAdapter } from '@sneat/ext-meeting/daily';
+import { DailyRoomAdapter } from '@sneat/extension-meetingus-ui/daily';
 import { IMeetingJoinRequest } from './meeting-media-adapter';
 import { FakeDaily } from './fake-daily.test';
 

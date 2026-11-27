@@ -567,6 +567,7 @@ const NOT_IN_CALL = ['idle', 'left', 'failed'];
           }
           <sneat-meeting-room-controls
             [labels]="text()"
+            [peek]="effects().controlPeek"
             [micOn]="micOn()"
             [cameraOn]="cameraOn()"
             [devices]="devices()"
@@ -955,6 +956,7 @@ export class MeetingRoomComponent {
     joiningPeople: true,
     connectionHint: true,
     recordingPulse: true,
+    controlPeek: true,
     ...this.delight(),
   }));
   private readonly clock = computed(() => this.now() ?? this.ticked());
