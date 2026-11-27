@@ -186,3 +186,15 @@ sneat-meeting-room[data-view='invite']
   border-bottom: 0;
   border-radius: var(--smr-radius, 12px) var(--smr-radius, 12px) 0 0;
 }
+/* The camera check's picture fades in, settling to its size. */
+@media (prefers-reduced-motion: no-preference) {
+  sneat-meeting-room .preview {
+    animation: smr-reveal 0.45s cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+}
+@keyframes smr-reveal {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}

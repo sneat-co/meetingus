@@ -128,6 +128,9 @@ export const DAILY_METHODS_USED = new Set([
   'off',
   'updateParticipants',
   'setSubscribeToTracksAutomatically',
+  // The setup check's microphone level (optional on the port).
+  'startLocalAudioLevelObserver',
+  'stopLocalAudioLevelObserver',
 ]);
 
 export class FakeDailyCall {
@@ -203,6 +206,24 @@ export class FakeDailyCall {
     for (const r of this.remotes.values())
       out[r.session_id] = this.remoteParticipant(r);
     return out;
+  }
+
+  /** The local audio level observer runs (the setup check). */
+  levelObserver = false;
+
+  async startLocalAudioLevelObserver(interval?: number) {
+    this.alive();
+    void interval;
+    this.levelObserver = true;
+  }
+
+  stopLocalAudioLevelObserver() {
+    this.levelObserver = false;
+  }
+
+  /** Daily's `local-audio-level` event, as its observer sends it. */
+  emitAudioLevel(audioLevel: number) {
+    if (this.levelObserver) this.emit('local-audio-level', { audioLevel });
   }
 
   async startCamera(options: DailyCallOptions = {}) {

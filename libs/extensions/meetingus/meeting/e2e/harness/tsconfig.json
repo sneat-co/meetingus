@@ -19,6 +19,7 @@
     "qualify.ts",
     "endings.ts",
     "video-required.ts",
+    "check.ts",
     "../../src/lib/room/fake-daily.test.ts"
   ],
   "include": [

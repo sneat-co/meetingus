@@ -45,7 +45,7 @@ Angular and CSS, no UI kit.
 
 A provider-neutral room surface for a small group call: before entry it is an
 invitation inside the stage (who is here, one Start or Join button, and
-"Check camera" when the adapter can preview), in the call it is the stage,
+the setup check, "Check your camera and mic", when the adapter can preview), in the call it is the stage,
 one row of Mute / Stop video / Settings / Exit and the people, and after a
 failure it is a calm notice with the next action and "Back to session". The
 call itself is carried by an adapter (`MeetingMediaAdapter`).
@@ -99,8 +99,11 @@ them readable; set both for a light panel, at 4.5:1 or more), `-tiles`,
 `-tile` and `-tile-color` (Daily's tile grid: the gutters and an empty cell,
 each tile, and its initials; default `#000`, `#202124`, `#e8eaed`), `-off`
 and `-off-contrast` (the filled "off" state of Mute and Stop video), `-panel`
-(the opaque Settings panel and list of people), `-radius`, `-gap`; each falls
-back to Ionic's variable. Ionic's dark palette
+(the opaque Settings panel and list of people), `-radius`, `-gap`, and `-ok`
+(the setup check's "Working" and "All set", and the level bar's end; default
+a soft green `#5ee3a1` meant for the dark stage: a host with a light stage
+sets its own, e.g. a deep violet); each falls back to Ionic's variable (`-ok`
+to its default). Ionic's dark palette
 is used as it is; the room's own dark defaults follow `color-scheme` where the
 browser has `light-dark()` (Safari 17.5+), and `data-theme="dark"` /
 `class="dark"` / `class="ion-palette-dark"` in every browser (Safari 16 too).
@@ -238,9 +241,10 @@ that each entry reads:
 | In-call Stop video / Start video                                                                | the camera choice                                      |
 | "Join without camera" (offered after the camera check is denied, finds no camera, or times out) | camera off                                             |
 | A provider's own controls (`drawsOwnControls`)                                                  | a change of its microphone or camera while in the call |
+| The setup check's Camera and Microphone switches (before joining)                               | the camera / microphone choice                         |
 
-The room has no microphone or camera switch before the first entry: the
-host's `startMicOn` / `startCameraOn` apply until a choice is made. A
+Before the first entry the only switches are the setup check's: until the
+person turns one, the host's `startMicOn` / `startCameraOn` apply. A
 browser that denies the camera or microphone does not record a choice (it
 is not the person's): the next entry asks again, and the browser decides.
 While an entry is on its way, the buttons show what it will start with.
@@ -333,11 +337,62 @@ the entry is asked for, the pressed button stays busy with its own words
 (never a dead "Join without camera"). With `allowAudioOnly` `false` Join
 stays the primary button.
 
+Setup check (`setupCheck`, on by default where the adapter has `preview`;
+`[setupCheck]="false"` keeps the plain "Check camera" button): the
+invitation says "Check your camera and mic", why in a sentence ("Takes 20
+seconds. A muted or wrong microphone is much easier to fix before you
+join.") and how often it goes wrong, with its source ("In a 2021 survey of
+Zoom users, 7 in 10 had said “You’re on mute.”": Zoom's own survey of
+nearly 1,700 of its users, November 2021,
+https://www.zoom.com/en/resources/zoom-user-survey/; a host that would
+rather not cite it sets `checkSetupFact` to `''`). Nothing is asked of the
+browser until "Start check" is pressed. Then the preview shows (your own
+picture mirrored, no taller than a third of the window so Join stays on
+screen) with, under it, one row each for the camera, the microphone and
+the speakers: Camera and Microphone switches that are the call's own start
+choice (they go through the choice recorder above, so the call starts as
+they say, "You'll join muted." / "You'll join with your camera off." under
+a switch that is off; the picture stays on, dimmed, for the check only),
+the microphone's live level bar (the adapter's `micLevel`), the device
+pickers of Settings (a single device is named too, so a wrong one is seen),
+and "Play test sound" (a short chime made in the browser, on the chosen
+speakers where the browser can route it; `MEETING_TEST_SOUND` replaces it).
+"Working" shows beside the camera once its picture shows and beside the
+microphone once the level moves; after 8 s of silence the microphone says
+"No sound yet. Say something, or pick another microphone.". When both were
+seen, "All set. Your camera and mic work." appears with a tick that draws
+itself, in a line that kept its place from the start, so nothing moves.
+The check works during the countdown before `opensAt` and stays (without
+its toggle) while the entry is asked for. Motion: the picture fades in, the
+rows rise in one after another, the level bar follows the voice, the tick
+draws; all of it stops under `prefers-reduced-motion`. The check's
+success colour is `--sneat-meeting-room-ok` (default a soft green for the
+dark stage). Its tracks, switches and pickers take their tints from the
+stage's own tokens (`--smr-text`, `--smr-surface`, `--smr-line`), so a host
+with a light stage (a gradient in `--sneat-meeting-room-stage`, dark
+`--sneat-meeting-room-stage-color`, and light `--smr-surface` /
+`--smr-line` / `--smr-panel` on `.stage`) gets a readable check too. During
+the countdown before `opensAt`, "Start check" is the primary button (there
+is nothing to join yet); once the room opens, Join is. "All set" says what
+the call starts with when a switch is off ("All set. Your camera and mic
+work. You'll join muted, with your camera off."; label `checkJoinBothOff`).
+The picture is never cropped: the check shows the camera's whole frame
+(`object-fit: contain`), narrower rather than shorter when the window is
+low. For video-required groups (sneat-apps#3572) the note under the
+camera switch is the seam where the call's own camera-off words go.
+
+Labels of the check (optional, English by default; German and Russian
+shipped as `MEETING_ROOM_CHECK_LABELS_DE` and `_RU`): `checkSetupTitle`,
+`checkSetupWhy`, `checkSetupFact`, `checkSetup`, `hideCheck`,
+`checkWorking`, `checkMicSay`, `checkMicQuiet`, `checkJoinMuted`,
+`checkJoinCameraOff`, `checkJoinBothOff`, `playTestSound`, `playingTestSound`, `testSoundHint`,
+`checkAllSet`, `micLevel`, `switchOn`, `switchOff`.
+
 Microphone and camera at entry: both on by default (`startMicOn`,
 `startCameraOn`), as in a real room: people see and hear you as you come
-in. The room itself has no switches before joining; a host that offers
-"join muted" or "join without camera" binds those two inputs to its own
-controls (in `roomPrejoin`). "Join without camera" turns only the camera
+in. The setup check's switches change them for this room; a host with
+`setupCheck` off that offers "join muted" or "join without camera" binds
+those two inputs to its own controls (in `roomPrejoin`). "Join without camera" turns only the camera
 off, and Mute and Stop video work from the first second of the call.
 
 `IMeetingRoomEntry.issuedAt` (epoch ms, a `Date` or ISO string; optional)
@@ -373,7 +428,14 @@ another one (Hide, `'timeout'`, the room gone, the entry refused, failed,
 timed out or cancelled, a host refusal, a call that starts with the camera
 off or "Join without camera") and means let go now. A
 `preview` may stay pending while a permission prompt is open; the room waits
-and aborts it on timeout. Optional: `connectionQuality`, a
+and aborts it on timeout. The setup check calls `preview(container, signal,
+{ microphone: true })`: start the microphone too, only to measure it, and
+report its loudness (0 to 1, a few times a second) as the optional
+`micLevel` signal while the preview runs (`undefined` otherwise); a
+preview kept for `'join'` gives the call the microphone as `startMicOn`
+says, muted before the call starts when it starts muted. An adapter
+without `micLevel` may ignore the option: the check then shows no level
+bar and says All set on the picture alone. Optional: `connectionQuality`, a
 signal of `'good' | 'poor'`; report `poor` only once it has lasted a few
 seconds.
 `FakeMeetingMediaAdapter` for tests and demos is in
@@ -529,7 +591,10 @@ versions, so keep it current). Nothing of it is in the main entry or in
 `@sneat/extension-meetingus-ui/testing`; the daily entry imports its types only and loads
 the code with `import()` on the first "Check camera" or join, so a page that
 never starts a call never downloads it (about 71 KB gzipped, plus the call
-machine bundle daily-js then fetches from Daily's CDN). An ESLint rule and a
+machine bundle daily-js then fetches from Daily's CDN). For the setup
+check its preview starts the microphone with the camera and reports Daily's
+local audio level observer (`startLocalAudioLevelObserver`, 100 ms) as
+`micLevel`. An ESLint rule and a
 spec (`daily-entry-boundary.spec.ts`) keep it that way. Daily allows one call
 object per page: the adapter creates one per preview or call, destroys it
 when that ends, and waits for the previous one to be gone before the next.

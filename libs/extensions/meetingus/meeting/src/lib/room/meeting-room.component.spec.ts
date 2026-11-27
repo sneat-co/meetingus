@@ -58,6 +58,7 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       [labels]="labels()"
       [delight]="delight()"
       [previewTimeoutMs]="previewTimeoutMs()"
+      [setupCheck]="setupCheck()"
       [rejoinWithinMs]="rejoinWithinMs()"
       (entered)="events.push('entered')"
       (cancelled)="events.push('cancelled:' + $event.stage)"
@@ -97,6 +98,7 @@ class HostComponent {
   readonly recordingAction = signal('');
   readonly delight = signal<IMeetingRoomDelight>({});
   readonly previewTimeoutMs = signal(20000);
+  readonly setupCheck = signal(true);
   readonly rejoinWithinMs = signal(MEETING_REJOIN_WITHIN_MS);
   readonly events: string[] = [];
   entryCalls = 0;
@@ -2544,6 +2546,9 @@ describe('MeetingRoomComponent', () => {
 
   describe('camera check before joining', () => {
     it('never asks for the camera until Check camera is pressed', async () => {
+      // The plain "Check camera" (setupCheck off); the check: meeting-room-check.spec.ts.
+      host.setupCheck.set(false);
+      fixture.detectChanges();
       await settle();
       expect(adapter.previewCount).toBe(0);
       const check = q('[data-testid="preview-toggle"]');
@@ -2925,6 +2930,9 @@ describe('MeetingRoomComponent', () => {
     });
 
     it('gives up on a preview that never shows, and says so', async () => {
+      // The plain "Check camera" (setupCheck off); the check: meeting-room-check.spec.ts.
+      host.setupCheck.set(false);
+      fixture.detectChanges();
       vi.useFakeTimers();
       host.previewTimeoutMs.set(5000);
       fixture.detectChanges();
@@ -3108,6 +3116,9 @@ describe('MeetingRoomComponent', () => {
     });
 
     it('offers to join without camera when the check finds it blocked, if audio only is allowed', async () => {
+      // The plain "Check camera" (setupCheck off); the check: meeting-room-check.spec.ts.
+      host.setupCheck.set(false);
+      fixture.detectChanges();
       adapter.failNextPreviewWith('permission-denied-camera');
       await click('preview-toggle');
       await settle();
@@ -3128,6 +3139,9 @@ describe('MeetingRoomComponent', () => {
     });
 
     it('offers two ways on when there is no camera: without it, or check again', async () => {
+      // The plain "Check camera" (setupCheck off); the check: meeting-room-check.spec.ts.
+      host.setupCheck.set(false);
+      fixture.detectChanges();
       adapter.failNextPreviewWith('no-camera');
       await click('preview-toggle');
       await settle();

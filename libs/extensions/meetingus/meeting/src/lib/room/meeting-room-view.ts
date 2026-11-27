@@ -139,6 +139,47 @@ export interface IMeetingRoomLabels {
   checkCameraAgain?: string;
   /** Pre-join: the camera check gave up waiting for the camera. */
   previewTimeout?: string;
+  /*
+   * The setup check before joining ("Check your camera and mic", the
+   * `setupCheck` input). English only in the main set; German and Russian
+   * are shipped as `MEETING_ROOM_CHECK_LABELS_DE` and `_RU`.
+   */
+  /** The invitation to check, over its reasons. */
+  checkSetupTitle?: string;
+  /** Why it is worth it, in a sentence or two. */
+  checkSetupWhy?: string;
+  /**
+   * How often it goes wrong, with its source ('' shows nothing). The
+   * English default cites Zoom's 2021 user survey (see the README).
+   */
+  checkSetupFact?: string;
+  /** The button that starts the check (camera and microphone). */
+  checkSetup?: string;
+  /** The button that ends the check. */
+  hideCheck?: string;
+  /** Beside the camera or microphone once it has been seen or heard. */
+  checkWorking?: string;
+  /** Beside the microphone until its level moved. */
+  checkMicSay?: string;
+  /** Beside the microphone when nothing was heard for a while. */
+  checkMicQuiet?: string;
+  /** Under the microphone switch when it is off. */
+  checkJoinMuted?: string;
+  /** Under the camera switch when it is off. */
+  checkJoinCameraOff?: string;
+  /** After All set when both switches are off. */
+  checkJoinBothOff?: string;
+  playTestSound?: string;
+  playingTestSound?: string;
+  /** Under the test sound once it has played. */
+  testSoundHint?: string;
+  /** Picture and microphone level both seen. */
+  checkAllSet?: string;
+  /** The name of the level bar. */
+  micLevel?: string;
+  /** The state words of the Camera and Microphone switches. */
+  switchOn?: string;
+  switchOff?: string;
   /** After the call: it is over (the room closed or its time ran out). */
   callEnded?: string;
   /** After the call: this person is out of it, and nobody can say why yet. */
@@ -250,6 +291,79 @@ export const MEETING_ROOM_SHORT_LABELS_RU: Required<IMeetingRoomShortLabels> = {
   startVideoShort: 'Камера',
   settingsShort: 'Настройки',
   exitShort: 'Выйти',
+};
+
+/** The words of the setup check before joining (`setupCheck`). */
+export type IMeetingRoomCheckLabels = Pick<
+  IMeetingRoomLabels,
+  | 'checkSetupTitle'
+  | 'checkSetupWhy'
+  | 'checkSetupFact'
+  | 'checkSetup'
+  | 'hideCheck'
+  | 'checkWorking'
+  | 'checkMicSay'
+  | 'checkMicQuiet'
+  | 'checkJoinMuted'
+  | 'checkJoinCameraOff'
+  | 'checkJoinBothOff'
+  | 'playTestSound'
+  | 'playingTestSound'
+  | 'testSoundHint'
+  | 'checkAllSet'
+  | 'micLevel'
+  | 'switchOn'
+  | 'switchOff'
+>;
+
+/** Recommended German words for the setup check (`du`, as the entry words). */
+export const MEETING_ROOM_CHECK_LABELS_DE: Required<IMeetingRoomCheckLabels> = {
+  checkSetupTitle: 'Teste Kamera und Mikrofon',
+  checkSetupWhy:
+    'Dauert 20 Sekunden. Ein stummgeschaltetes oder falsches Mikrofon lässt sich vor dem Beitritt viel leichter beheben.',
+  checkSetupFact:
+    'In einer Umfrage unter Zoom-Nutzern (2021) hatten 7 von 10 schon „Du bist stummgeschaltet“ gesagt.',
+  checkSetup: 'Test starten',
+  hideCheck: 'Test ausblenden',
+  checkWorking: 'Funktioniert',
+  checkMicSay: 'Sag etwas',
+  checkMicQuiet: 'Noch kein Ton. Sag etwas oder wähle ein anderes Mikrofon.',
+  checkJoinMuted: 'Du trittst stummgeschaltet bei.',
+  checkJoinCameraOff: 'Du trittst mit ausgeschalteter Kamera bei.',
+  checkJoinBothOff:
+    'Du trittst stummgeschaltet und mit ausgeschalteter Kamera bei.',
+  playTestSound: 'Testton abspielen',
+  playingTestSound: 'Wird abgespielt…',
+  testSoundHint: 'Nichts gehört? Mach lauter oder wähle andere Lautsprecher.',
+  checkAllSet: 'Alles bereit. Kamera und Mikrofon funktionieren.',
+  micLevel: 'Mikrofonpegel',
+  switchOn: 'An',
+  switchOff: 'Aus',
+};
+
+/** Recommended Russian words for the setup check (`вы`, as the entry words). */
+export const MEETING_ROOM_CHECK_LABELS_RU: Required<IMeetingRoomCheckLabels> = {
+  checkSetupTitle: 'Проверьте камеру и микрофон',
+  checkSetupWhy:
+    'Это займёт 20 секунд. Выключенный или не тот микрофон гораздо проще исправить до входа.',
+  checkSetupFact:
+    'В опросе пользователей Zoom (2021) 7 из 10 говорили «У вас выключен микрофон».',
+  checkSetup: 'Начать проверку',
+  hideCheck: 'Скрыть проверку',
+  checkWorking: 'Работает',
+  checkMicSay: 'Скажите что-нибудь',
+  checkMicQuiet:
+    'Звука пока нет. Скажите что-нибудь или выберите другой микрофон.',
+  checkJoinMuted: 'Вы войдёте с выключенным микрофоном.',
+  checkJoinCameraOff: 'Вы войдёте с выключенной камерой.',
+  checkJoinBothOff: 'Вы войдёте с выключенными микрофоном и камерой.',
+  playTestSound: 'Тестовый звук',
+  playingTestSound: 'Играет…',
+  testSoundHint: 'Не слышно? Сделайте громче или выберите другие динамики.',
+  checkAllSet: 'Всё готово. Камера и микрофон работают.',
+  micLevel: 'Уровень микрофона',
+  switchOn: 'Вкл.',
+  switchOff: 'Выкл.',
 };
 
 /** The words of a call that is coming back after the network went away, or is slow to join. */
@@ -394,6 +508,26 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   joinWithoutCamera: 'Join without camera',
   checkCameraAgain: 'Check camera again',
   previewTimeout: 'The camera did not start.',
+  checkSetupTitle: 'Check your camera and mic',
+  checkSetupWhy:
+    'Takes 20 seconds. A muted or wrong microphone is much easier to fix before you join.',
+  checkSetupFact:
+    'In a 2021 survey of Zoom users, 7 in 10 had said “You’re on mute.”',
+  checkSetup: 'Start check',
+  hideCheck: 'Hide check',
+  checkWorking: 'Working',
+  checkMicSay: 'Say something',
+  checkMicQuiet: 'No sound yet. Say something, or pick another microphone.',
+  checkJoinMuted: 'You’ll join muted.',
+  checkJoinCameraOff: 'You’ll join with your camera off.',
+  checkJoinBothOff: 'You’ll join muted, with your camera off.',
+  playTestSound: 'Play test sound',
+  playingTestSound: 'Playing…',
+  testSoundHint: 'Didn’t hear it? Turn the volume up or pick other speakers.',
+  checkAllSet: 'All set. Your camera and mic work.',
+  micLevel: 'Microphone level',
+  switchOn: 'On',
+  switchOff: 'Off',
   callEnded: 'The call has ended.',
   callEndedForYou: "You're no longer in the call.",
   removedFromCall: 'You were removed from this call.',
