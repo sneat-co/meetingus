@@ -15,7 +15,9 @@ on:
   pull_request:
     paths-ignore: ['backend/**', '.github/workflows/backend-ci.yml']
   push:
-    branches: [main]
+    # Integration branches merge several PRs without a PR run on the merged
+    # state; a push run is the only CI that sees two PRs together.
+    branches: [main, 'integration/**']
     paths-ignore: ['backend/**', '.github/workflows/backend-ci.yml']
 
 permissions:

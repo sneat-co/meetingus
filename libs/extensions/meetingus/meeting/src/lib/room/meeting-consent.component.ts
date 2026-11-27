@@ -25,12 +25,17 @@ import {
   IMeetingConsentRequest,
   IMeetingConsentState,
   IMeetingConsentWithdrawal,
+  MeetingConsentNotice,
   consentChoiceResult,
+  consentNoticeText,
   consentDisclosureRef,
   consentFactsProblem,
+  consentDecideLaterNote,
   consentProblem,
+  consentProblemText,
   consentPrompt,
   consentText,
+  consentYesInForce,
 } from './meeting-consent';
 
 let nextId = 0;
@@ -68,21 +73,23 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '[attr.lang]': 'labels().locale',
-    '[attr.hidden]': 'shown() ? null : ""',
+    '[attr.hidden]': 'shown() || noticeText() ? null : ""',
     '[attr.data-shows]': 'shown()',
     '[attr.data-flow]': 'flow() ? "" : null',
     '(keydown.escape)': 'escape()',
     '(window:resize)': 'measure()',
   },
   template: `
+    @if (noticeText() && shown() !== 'prompt') {
+      <p class="notice" role="status" data-testid="consent-notice">
+        {{ noticeText() }}
+      </p>
+    }
     @switch (shown()) {
       @case ('problem') {
-        <p class="problem" role="status" data-testid="consent-problem">
-          {{
-            problem() === 'facts'
-              ? labels().requestUnavailable
-              : labels().wordingMismatch
-          }}
+        <!-- Not a live region: the room's live region says it (one announcement). -->
+        <p class="problem" data-testid="consent-problem">
+          {{ problemText() }}
         </p>
       }
       @case ('chip') {
@@ -149,6 +156,11 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
               }
             </div>
             <div class="foot">
+              @if (noticeText()) {
+                <p class="notice" role="status" data-testid="consent-notice">
+                  {{ noticeText() }}
+                </p>
+              }
               <div
                 class="choices"
                 role="group"
@@ -161,7 +173,9 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
                     [attr.data-testid]="'consent-' + c.id"
                     [attr.aria-describedby]="c.note ? id + '-' + c.id : null"
                     [attr.aria-busy]="busy() === c.id ? 'true' : null"
-                    [disabled]="!!busy()"
+                    [disabled]="
+                      !!busy() || (pending() && c.id !== 'withdraw-series')
+                    "
                     (click)="choose(c)"
                   >
                     <span class="c">{{ c.label }}</span>
@@ -185,7 +199,7 @@ function requestKey(r: IMeetingConsentRequest | undefined): string {
                   @if (p.mode === 'ask') {
                     <span class="c">{{ labels().decideLater }}</span>
                     <span class="n" [id]="id + '-later'">{{
-                      labels().decideLaterNote
+                      decideLaterNote()
                     }}</span>
                   } @else {
                     <span class="c">{{ labels().keepAnswer }}</span>
@@ -229,6 +243,13 @@ export class MeetingConsentComponent {
    *  "7:00 PM"); left out, the locale's is used. Pass a full locale
    *  (`en-GB`) as `locale` so the day reads the viewer's way too. */
   readonly hourCycle = input<'h12' | 'h23' | undefined>(undefined);
+  /**
+   * What the person is told about their last press (`MeetingConsentClient.notice`):
+   * shown in the prompt's foot, or alone when the prompt is closed.
+   */
+  readonly notice = input<MeetingConsentNotice | undefined>(undefined);
+  /** An answer is on its way or being retried (`MeetingConsentClient.pending`): no choice can be pressed. */
+  readonly pending = input(false);
   /** A "yes" or a "no" to the request, with the wording's identity as it came. */
   readonly answered = output<IMeetingConsentAnswer>();
   /** A "yes" taken back: the host stops recording at once; the person stays. */
@@ -265,28 +286,60 @@ export class MeetingConsentComponent {
   /** Where the keyboard was before the prompt took it. */
   private returnTo: HTMLElement | undefined;
 
+  protected readonly noticeText = computed(() => {
+    const n = this.notice();
+    return n ? consentNoticeText(n, this.labels(), this.state().recording) : '';
+  });
+
   protected readonly problem = computed(() => {
     const r = this.state().request;
     return r ? consentProblem(r, this.labels()) : undefined;
   });
 
+  /** "Recording stays off until you answer." only while recording is known to be off. */
+  protected readonly decideLaterNote = computed(() =>
+    consentDecideLaterNote(this.labels(), this.state().recording),
+  );
+
+  /** "Recording stays off." only while recording is known to be off. */
+  protected readonly problemText = computed(() => {
+    const p = this.problem();
+    return p
+      ? consentProblemText(p, this.labels(), this.state().recording)
+      : '';
+  });
+
   protected readonly prompt = computed(() => {
     const s = this.state();
-    if (!s.request || this.problem()) return undefined;
-    const t = consentText(s.request, {
-      timeZone: this.timeZone(),
-      locale: this.locale() ?? this.labels().locale ?? this.localeId,
-      hourCycle: this.hourCycle(),
-    });
-    return consentPrompt(s, this.changing(), this.labels(), t, this.inCall());
+    if (!s.request) return undefined;
+    // A request that cannot be shown never takes back a yes in force: only
+    // the withdrawal is offered (it does not depend on the wording).
+    const problem = !!this.problem();
+    if (problem && !consentYesInForce(s.mine)) return undefined;
+    const request = problem ? { ...s.request, withdrawOnly: true } : s.request;
+    const t = consentText(
+      request,
+      {
+        timeZone: this.timeZone(),
+        locale: this.locale() ?? this.labels().locale ?? this.localeId,
+        hourCycle: this.hourCycle(),
+      },
+      this.labels(),
+    );
+    return consentPrompt(
+      problem ? { ...s, request } : s,
+      this.changing(),
+      this.labels(),
+      t,
+      this.inCall(),
+    );
   });
 
   /** What the element shows: the problem, the prompt, its chip, or nothing. */
   protected readonly shown = computed(() => {
     const s = this.state();
     if (!s.request) return undefined;
-    if (this.problem())
-      return (s.mine ?? 'needed') === 'needed' ? 'problem' : undefined;
+    if (this.problem() && (s.mine ?? 'needed') === 'needed') return 'problem';
     const p = this.prompt();
     if (!p) return undefined;
     return p.mode === 'ask' && this.deferred() ? 'chip' : 'prompt';
@@ -300,10 +353,12 @@ export class MeetingConsentComponent {
     // recording state, someone else's answer) leaves them disabled. A
     // 15 s guard gives them back if no answer ever comes.
     // The first request is the one the host's `deferred` already speaks of.
+    // A new notice (the press was refused, failed or is being retried) gives
+    // them back too: the person reads it and decides again.
     let last: string | undefined;
     effect(() => {
       const s = this.state();
-      const key = `${requestKey(s.request)}#${s.mine ?? 'needed'}`;
+      const key = `${requestKey(s.request)}#${s.mine ?? 'needed'}#${this.notice() ?? ''}`;
       if (key === last) return;
       const newRequest =
         last !== undefined && last.split('#')[0] !== key.split('#')[0];
@@ -328,6 +383,7 @@ export class MeetingConsentComponent {
       if (!r || !why || key === reported) return;
       reported = key;
       const l = untracked(() => this.labels());
+      if (why === 'unverified') return;
       if (why === 'facts') {
         if (isDevMode()) {
           console.error(
@@ -343,11 +399,25 @@ export class MeetingConsentComponent {
     });
     // Whether the text overflows its box (only in the wide call's column).
     let observer: ResizeObserver | undefined;
-    inject(DestroyRef).onDestroy(() => observer?.disconnect());
+    // measure() changes what the observer watches (data-flow, the compact
+    // class, max-height, the text's signals): run inside the callback, WebKit
+    // reports "ResizeObserver loop completed with undelivered notifications".
+    // The callback only asks for one measure in the next frame.
+    let frame = 0;
+    const view = this.host.ownerDocument.defaultView;
+    const unschedule = () => {
+      if (frame) view?.cancelAnimationFrame(frame);
+      frame = 0;
+    };
+    inject(DestroyRef).onDestroy(() => {
+      observer?.disconnect();
+      unschedule();
+    });
     effect(() => {
       const el = this.text()?.nativeElement;
       observer?.disconnect();
       observer = undefined;
+      unschedule();
       if (!el) {
         untracked(() => {
           this.scrolls.set(false);
@@ -360,7 +430,13 @@ export class MeetingConsentComponent {
         return;
       }
       if (typeof ResizeObserver !== 'undefined') {
-        observer = new ResizeObserver(() => this.measure());
+        observer = new ResizeObserver(() => {
+          if (frame || !view) return;
+          frame = view.requestAnimationFrame(() => {
+            frame = 0;
+            this.measure();
+          });
+        });
         observer.observe(el);
         const panel = this.panel()?.nativeElement;
         if (panel) observer.observe(panel);

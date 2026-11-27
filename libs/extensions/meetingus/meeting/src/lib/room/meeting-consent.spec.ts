@@ -15,10 +15,13 @@ import {
   MeetingConsentRecordingState,
   consentChoiceResult,
   consentControl,
+  consentDecideLaterNote,
   consentFactsProblem,
   consentLabelsFor,
   consentMineText,
+  consentNoticeText,
   consentProblem,
+  consentProblemText,
   consentPrompt,
   consentStatusText,
   consentText,
@@ -28,7 +31,7 @@ import {
 } from './meeting-consent';
 
 const L = MEETING_CONSENT_LABELS_EN;
-const SETS: [string, IMeetingConsentLabels][] = [
+const SETS: [string, Required<IMeetingConsentLabels>][] = [
   ['en', MEETING_CONSENT_LABELS_EN],
   ['de', MEETING_CONSENT_LABELS_DE],
   ['ru', MEETING_CONSENT_LABELS_RU],
@@ -442,16 +445,13 @@ describe('what each answer and state says', () => {
       'You took back your agreement to recording.',
     );
     expect(said('needed')).toBe('');
-    // A wording this app cannot show says no answer either.
-    expect(
-      consentMineText(
-        state({
-          mine: 'series',
-          request: consentRequest('series', consentDisclosure('de')),
-        }),
-        L,
-      ),
-    ).toBe('');
+    // A wording this app cannot show: a yes in force still reads (it can be
+    // taken back); a no says nothing.
+    const de = consentRequest('series', consentDisclosure('de'));
+    expect(consentMineText(state({ mine: 'series', request: de }), L)).toBe(
+      'You agreed to the recording of all calls.',
+    );
+    expect(consentMineText(state({ mine: 'no', request: de }), L)).toBe('');
   });
 
   it('refused and unanswered are one neutral state, with no count or name, in every language', () => {
@@ -487,17 +487,20 @@ describe('what each answer and state says', () => {
     expect(c('off')).toBe('start');
     expect(c('failed')).toBe('start');
     expect(c('waiting')).toBeUndefined();
-    expect(c('unknown')).toBe('stopping');
+    // Not known: assume it records. Stop (harmless if it does not), never Start.
+    expect(c('unknown')).toBe('stop');
+    expect(c('unknown', false)).toBeUndefined();
   });
 });
 
 describe('meetingConsentRecording (the room’s one source of truth)', () => {
-  it('shows the pill only while capture is or may be on; an unknown stop is "stopping"', () => {
+  it('shows the pill only while capture is or may be on; unknown is its own state, never "stopping"', () => {
     const r = (recording: MeetingConsentRecordingState) =>
       meetingConsentRecording(state({ recording, mine: 'series' }), L)?.state;
     expect(r('recording')).toBe('recording');
     expect(r('starting')).toBe('starting');
-    expect(r('unknown')).toBe('stopping');
+    expect(r('stopping')).toBe('stopping');
+    expect(r('unknown')).toBe('unknown');
     expect(r('waiting')).toBe('off');
     expect(r('failed')).toBe('off');
     expect(
@@ -520,5 +523,479 @@ describe('meetingConsentRecording (the room’s one source of truth)', () => {
 
   it('uses the facts only from the disclosure', () => {
     expect(t(series)).toMatchObject({ ...CONSENT_FACTS, askedBy: 'Maria' });
+  });
+});
+
+describe('what the server says that the view model mirrors', () => {
+  it('a no keeps its own scope, whatever is asked now', () => {
+    expect(
+      consentMineText(state({ mine: 'no-series', request: call }), L),
+    ).toBe("You said no to recording this group's calls.");
+    expect(
+      consentMineText(state({ mine: 'no-call', request: series }), L),
+    ).toBe('You said no to recording this call.');
+    for (const mine of ['no-series', 'no-call'] as const) {
+      const p = consentPrompt(state({ mine }), true, L, t(series));
+      expect(p?.mode).toBe('change');
+      expect(p?.choices.map((c) => c.id)).toEqual(['series', 'call']);
+      expect(p?.points.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('withdrawOnly: only taking a yes back, never a yes', () => {
+    const r = { ...series, withdrawOnly: true };
+    const ids = (mine: MeetingConsentMine) =>
+      consentPrompt(state({ mine, request: r }), true, L, t(r))?.choices.map(
+        (c) => c.id,
+      );
+    expect(ids('series')).toEqual(['withdraw-call', 'withdraw-series']);
+    expect(ids('series-except-call')).toEqual(['withdraw-series']);
+    expect(ids('call')).toEqual(['withdraw-call']);
+    expect(ids('no-series')).toBeUndefined();
+    expect(ids('withdrawn')).toBeUndefined();
+  });
+
+  it('unverified comes first: the request is not shown, in every language', () => {
+    for (const [, set] of SETS) {
+      const r = {
+        ...consentRequest('series', consentDisclosure(set.locale)),
+        unverified: true,
+      };
+      expect(consentProblem(r, set)).toBe('unverified');
+      expect(meetingConsentRecording(state({ request: r }), set)?.spoken).toBe(
+        set.requestUnavailable,
+      );
+      expect(consentMineText(state({ request: r, mine: 'no' }), set)).toBe('');
+      expect(consentMineText(state({ request: r, mine: 'series' }), set)).toBe(
+        set.yourAnswerSeries,
+      );
+    }
+  });
+
+  it('an unknown asker reads neutrally in every language, never as an id', () => {
+    const r = { ...series, askedBy: '' };
+    expect(SETS.map(([, set]) => consentText(r, time, set).askedBy)).toEqual([
+      'Someone in this group',
+      'Jemand aus dieser Gruppe',
+      'Один из участников группы',
+    ]);
+    const o = { ...oneToOne('series'), askedBy: '  ' };
+    expect(SETS.map(([, set]) => consentText(o, time, set).askedBy)).toEqual([
+      'The other person',
+      'Die andere Person',
+      'Ваш собеседник',
+    ]);
+    // A known name is kept.
+    expect(consentText(series, time, L).askedBy).toBe(series.askedBy);
+  });
+});
+
+describe('a "no" or a withdrawal still being retried', () => {
+  const ON: MeetingConsentRecordingState[] = [
+    'starting',
+    'recording',
+    'stopping',
+    'unknown',
+  ];
+  const OFF: MeetingConsentRecordingState[] = ['off', 'waiting', 'failed'];
+
+  it('never says recording stays off while capture is or may be on', () => {
+    for (const [, set] of SETS) {
+      for (const r of ON) {
+        expect(consentNoticeText('retrying', set, r)).toBe(
+          set.noticeRetryingWithdrawal,
+        );
+      }
+    }
+    expect(consentNoticeText('retrying', L, 'recording')).toBe(
+      'Not saved yet — retrying. Recording stops as soon as this is saved.',
+    );
+  });
+
+  it('says recording stays off only while nothing is captured', () => {
+    for (const [, set] of SETS) {
+      for (const r of OFF) {
+        expect(consentNoticeText('retrying', set, r)).toBe(set.noticeRetrying);
+      }
+    }
+    expect(consentNoticeText('retrying', L, 'off')).toBe(
+      'Not saved yet — retrying. Recording stays off.',
+    );
+  });
+
+  it('has distinct, non-empty words in every language', () => {
+    for (const [, set] of SETS) {
+      expect(set.noticeRetryingWithdrawal.trim()).not.toBe('');
+      expect(set.noticeRetryingWithdrawal).not.toBe(set.noticeRetrying);
+    }
+  });
+
+  it('leaves every other notice alone whatever is recording', () => {
+    expect(consentNoticeText('changed', L, 'recording')).toBe(L.noticeChanged);
+    expect(consentNoticeText('not_saved', L, 'recording')).toBe(
+      L.noticeNotSaved,
+    );
+  });
+});
+
+// Review of #3569.
+describe('fails closed', () => {
+  it('M1: a recording value it does not know keeps the pill and offers no Start', () => {
+    const s = state({
+      mine: 'series',
+      recording: 'paused' as MeetingConsentRecordingState,
+      canControlRecording: true,
+    });
+    expect(meetingConsentRecording(s, L)?.state).toBe('unknown');
+    expect(consentControl(s)).toBe('stop');
+    expect(consentStatusText(s, L)).toBe(L.unknown);
+  });
+
+  it('M2: the withdrawal notice says recording stops whatever the state says', () => {
+    for (const [, set] of SETS) {
+      for (const r of ['off', 'waiting', undefined] as const) {
+        expect(consentNoticeText('retrying_withdrawal', set, r)).toBe(
+          set.noticeRetryingWithdrawal,
+        );
+      }
+    }
+  });
+
+  it('M3: a yes in force with a request that cannot be shown still reads as an answer that can change', () => {
+    for (const r of [
+      { ...series, unverified: true },
+      { ...series, disclosure: { ...series.disclosure, facts: {} } },
+      {
+        ...series,
+        disclosure: { ...series.disclosure, wordingId: 'another-wording' },
+      },
+    ] as IMeetingConsentRequest[]) {
+      expect(consentProblem(r, L)).toBeDefined();
+      const s = state({ mine: 'series', request: r, recording: 'recording' });
+      expect(consentMineText(s, L)).toBe(L.yourAnswerSeries);
+      const p = consentPrompt(
+        { ...s, request: { ...r, withdrawOnly: true } },
+        true,
+        L,
+        consentText(r),
+      );
+      expect(p?.choices.map((c) => c.id)).toEqual([
+        'withdraw-call',
+        'withdraw-series',
+      ]);
+    }
+    // No yes in force: nothing to take back, the problem line stays.
+    const no = state({
+      mine: 'no-series',
+      request: { ...series, unverified: true },
+    });
+    expect(consentMineText(no, L)).toBe('');
+  });
+
+  it('m2: the German limit says the most there can be, and withdrawing a call says stop', () => {
+    expect(MEETING_CONSENT_LABELS_DE.askLimit).not.toContain('die meisten');
+    expect(MEETING_CONSENT_LABELS_DE.withdrawCall).toMatch(/nicht mehr/);
+    expect(MEETING_CONSENT_LABELS_RU.withdrawCall).toMatch(/больше не/);
+  });
+
+  it('m3: a viewer who has not agreed never reads "Everyone here agreed"', () => {
+    for (const [, set] of SETS) {
+      for (const mine of [
+        'needed',
+        'no-series',
+        'no-call',
+        'withdrawn',
+        'series-except-call',
+        undefined,
+      ] as const) {
+        const s = state({ mine, recording: 'recording' });
+        expect(consentStatusText(s, set)).toBe(set.recordingNeutral);
+      }
+      for (const mine of ['series', 'call'] as const) {
+        expect(
+          consentStatusText(state({ mine, recording: 'recording' }), set),
+        ).toBe(set.recording);
+      }
+    }
+  });
+
+  it('m3: joining mid-recording, the screen reader hears that recording is on, then the request', () => {
+    const s = state({
+      mine: 'needed',
+      request: series,
+      recording: 'recording',
+    });
+    const said = meetingConsentRecording(s, L)?.spoken ?? '';
+    expect(said.startsWith(L.recordingNeutral)).toBe(true);
+    expect(said).toContain(
+      L.promptAnnouncement(L.seriesTitle(consentText(series))),
+    );
+    // Not capturing: the request alone, as before.
+    const waiting = state({
+      mine: 'needed',
+      request: series,
+      recording: 'waiting',
+    });
+    expect(meetingConsentRecording(waiting, L)?.spoken).toBe(
+      L.promptAnnouncement(L.seriesTitle(consentText(series))),
+    );
+  });
+
+  it('m4: an ask that is not allowed has its own words, without "try again"', () => {
+    for (const [, set] of SETS) {
+      expect(consentNoticeText('ask_not_allowed', set)).toBe(set.askNotAllowed);
+    }
+    expect(L.askNotAllowed).not.toMatch(/try again/i);
+  });
+});
+
+// Review of #3573 (round 3).
+describe('unknown recording: "may be on", never "stopping"', () => {
+  it('the pill says "Recording may be on" and the line says to assume it is, in every language', () => {
+    for (const [, set] of SETS) {
+      const s = state({ mine: 'series', recording: 'unknown' });
+      const rec = meetingConsentRecording(s, set);
+      expect(rec?.state).toBe('unknown');
+      expect(rec?.label).toBe(set.recordingMayBeOn);
+      expect(rec?.spoken).toBe(set.unknown);
+      expect(consentStatusText(s, set)).toBe(set.unknown);
+      for (const w of [set.unknown, set.recordingMayBeOn]) {
+        expect(w.trim()).not.toBe('');
+        expect(w).not.toBe(set.stopping);
+        expect(w).not.toBe(set.recordingNeutral);
+      }
+    }
+    const s = state({ mine: 'series', recording: 'unknown' });
+    expect(meetingConsentRecording(s, L)?.label).toBe('Recording may be on');
+    expect(consentStatusText(s, L)).toBe(
+      "We can't confirm whether this call is being recorded. Assume it is.",
+    );
+    expect(MEETING_CONSENT_LABELS_EN.unknown).not.toMatch(/stopping/i);
+  });
+
+  it('the screen reader hears the same line, then a request that is needed', () => {
+    const s = state({ mine: 'needed', request: series, recording: 'unknown' });
+    expect(meetingConsentRecording(s, L)?.spoken).toBe(
+      `${L.unknown} ${L.promptAnnouncement(L.seriesTitle(consentText(series)))}`,
+    );
+  });
+
+  it('only unknown carries its own pill word; other states use the room’s', () => {
+    for (const recording of [
+      'starting',
+      'recording',
+      'stopping',
+      'waiting',
+      'failed',
+    ] as const) {
+      expect(
+        meetingConsentRecording(state({ mine: 'series', recording }), L)?.label,
+      ).toBeUndefined();
+    }
+  });
+});
+
+describe('the "can\'t be shown" line says "stays off" only when recording is known to be off', () => {
+  const ON: MeetingConsentRecordingState[] = [
+    'starting',
+    'recording',
+    'stopping',
+    'unknown',
+  ];
+  const OFF: MeetingConsentRecordingState[] = ['off', 'waiting', 'failed'];
+  const PROBLEMS = ['wording', 'facts', 'unverified'] as const;
+  const plain = (p: (typeof PROBLEMS)[number], set: IMeetingConsentLabels) =>
+    p === 'wording' ? set.wordingMismatch : set.requestUnavailable;
+  const bare = (p: (typeof PROBLEMS)[number], set: IMeetingConsentLabels) =>
+    p === 'wording'
+      ? set.wordingMismatchCapturing
+      : set.requestUnavailableCapturing;
+
+  it('while capture is or may be on: nothing about recording (the pill carries it)', () => {
+    for (const [, set] of SETS) {
+      for (const p of PROBLEMS) {
+        for (const r of ON) {
+          const text = consentProblemText(p, set, r);
+          expect(text, `${set.locale} ${p} ${r}`).toBe(bare(p, set));
+          expect(text).not.toBe(plain(p, set));
+          expect(plain(p, set).startsWith(text.replace(/\.$/, ''))).toBe(true);
+        }
+      }
+    }
+    expect(consentProblemText('wording', L, 'recording')).toBe(
+      "We can't show the recording request in this version of the app.",
+    );
+    expect(consentProblemText('unverified', L, 'unknown')).toBe(
+      "The recording request can't be shown right now.",
+    );
+  });
+
+  it('while recording is known to be off: "Recording stays off."', () => {
+    for (const [, set] of SETS) {
+      for (const p of PROBLEMS) {
+        for (const r of OFF) {
+          expect(consentProblemText(p, set, r), `${set.locale} ${p} ${r}`).toBe(
+            plain(p, set),
+          );
+        }
+      }
+    }
+    expect(consentProblemText('wording', L, 'off')).toBe(
+      "We can't show the recording request in this version of the app. Recording stays off.",
+    );
+    expect(consentProblemText('facts', L, 'waiting')).toBe(
+      "The recording request can't be shown right now. Recording stays off.",
+    );
+  });
+
+  it('a recording value it does not know fails closed: no "stays off"', () => {
+    expect(
+      consentProblemText(
+        'wording',
+        L,
+        'paused' as MeetingConsentRecordingState,
+      ),
+    ).toBe(L.wordingMismatchCapturing);
+  });
+
+  it('the screen reader hears the same words as the line', () => {
+    const r = { ...series, unverified: true };
+    for (const [, set] of SETS) {
+      for (const rec of [...ON, ...OFF]) {
+        const said =
+          meetingConsentRecording(state({ request: r, recording: rec }), set)
+            ?.spoken ?? '';
+        expect(said.endsWith(consentProblemText('unverified', set, rec))).toBe(
+          true,
+        );
+        if (ON.includes(rec)) {
+          expect(said).not.toContain(set.requestUnavailable);
+        }
+      }
+    }
+    expect(
+      meetingConsentRecording(state({ request: r, recording: 'unknown' }), L)
+        ?.spoken,
+    ).toBe(
+      "We can't confirm whether this call is being recorded. Assume it is. The recording request can't be shown right now.",
+    );
+  });
+});
+
+// Review of #3573 (round 4).
+describe('round 4: "off" words only when recording is known off', () => {
+  const ON: (MeetingConsentRecordingState | undefined)[] = [
+    'starting',
+    'recording',
+    'stopping',
+    'unknown',
+    'paused' as MeetingConsentRecordingState,
+    // m1: no state given is not "known off".
+    undefined,
+  ];
+  const OFF: MeetingConsentRecordingState[] = ['off', 'waiting', 'failed'];
+
+  it('B1: "unavailable" says recording stays off only when it is known off', () => {
+    for (const [, set] of SETS) {
+      for (const r of ON) {
+        const t = consentNoticeText('unavailable', set, r);
+        expect(t, `${set.locale} ${r}`).toBe(set.noticeUnavailableCapturing);
+        expect(t).not.toBe(set.noticeUnavailable);
+      }
+      for (const r of OFF) {
+        expect(consentNoticeText('unavailable', set, r)).toBe(
+          set.noticeUnavailable,
+        );
+      }
+    }
+    expect(consentNoticeText('unavailable', L, 'recording')).toBe(
+      'Your answer was not saved: recording consent is not available right now.',
+    );
+    expect(consentNoticeText('unavailable', L, 'off')).toBe(
+      'Your answer was not saved: recording consent is not available right now. Recording stays off.',
+    );
+  });
+
+  it('m1: with no state given, "retrying" and "unavailable" take the safe words', () => {
+    expect(consentNoticeText('retrying', L)).toBe(L.noticeRetryingWithdrawal);
+    expect(consentNoticeText('unavailable', L)).toBe(
+      L.noticeUnavailableCapturing,
+    );
+  });
+
+  it('B2: "Decide later" says recording stays off only when it is known off', () => {
+    for (const [, set] of SETS) {
+      for (const r of ON) {
+        const t = consentDecideLaterNote(set, r);
+        expect(t, `${set.locale} ${r}`).toBe(set.decideLaterNoteCapturing);
+        expect(t).not.toBe(set.decideLaterNote);
+      }
+      for (const r of OFF) {
+        expect(consentDecideLaterNote(set, r)).toBe(set.decideLaterNote);
+      }
+    }
+    expect(consentDecideLaterNote(L, 'recording')).toBe(
+      'Not answering counts as no.',
+    );
+    expect(consentDecideLaterNote(L, 'waiting')).toBe(
+      'Recording stays off until you answer.',
+    );
+  });
+
+  it('m2: "Assume it is" in every language', () => {
+    expect(SETS.map(([, set]) => set.unknown)).toEqual([
+      "We can't confirm whether this call is being recorded. Assume it is.",
+      'Wir können nicht bestätigen, ob dieses Treffen aufgenommen wird. Geh davon aus, dass es so ist.',
+      'Мы не можем подтвердить, записывается ли эта встреча. Считайте, что записывается.',
+    ]);
+    expect(SETS.map(([, set]) => set.recordingMayBeOn)).toEqual([
+      'Recording may be on',
+      'Aufnahme läuft möglicherweise',
+      'Возможно, идёт запись',
+    ]);
+  });
+
+  it('m3: a set of its own without the newer words gets the safe English ones', () => {
+    const {
+      wordingMismatchCapturing,
+      requestUnavailableCapturing,
+      recordingNeutral,
+      unknown,
+      recordingMayBeOn,
+      askNotAllowed,
+      noticeUnavailableCapturing,
+      decideLaterNoteCapturing,
+      ...rest
+    } = L;
+    void [
+      wordingMismatchCapturing,
+      requestUnavailableCapturing,
+      recordingNeutral,
+      unknown,
+      recordingMayBeOn,
+      askNotAllowed,
+      noticeUnavailableCapturing,
+      decideLaterNoteCapturing,
+    ];
+    const old: IMeetingConsentLabels = rest;
+    const u = state({ mine: 'series', recording: 'unknown' });
+    expect(consentStatusText(u, old)).toBe(L.unknown);
+    expect(meetingConsentRecording(u, old)?.label).toBe(L.recordingMayBeOn);
+    expect(
+      consentStatusText(state({ mine: 'no', recording: 'recording' }), old),
+    ).toBe(L.recordingNeutral);
+    expect(consentProblemText('wording', old, 'recording')).toBe(
+      L.wordingMismatchCapturing,
+    );
+    expect(consentProblemText('facts', old, 'unknown')).toBe(
+      L.requestUnavailableCapturing,
+    );
+    expect(consentNoticeText('unavailable', old, 'recording')).toBe(
+      L.noticeUnavailableCapturing,
+    );
+    expect(consentNoticeText('ask_not_allowed', old)).toBe(L.askNotAllowed);
+    expect(consentDecideLaterNote(old, 'recording')).toBe(
+      L.decideLaterNoteCapturing,
+    );
   });
 });

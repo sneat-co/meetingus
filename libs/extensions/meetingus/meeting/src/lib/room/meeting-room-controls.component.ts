@@ -21,8 +21,8 @@ let nextId = 0;
 
 /**
  * The one row of Mute, Stop video, Settings and Exit, and the device panel
- * Settings opens (upward over the stage on wide screens, inline under the
- * row on phones; never over the row itself). Internal to the room.
+ * Settings opens (upward over the lower part of the stage at every width,
+ * so nothing moves; never over the row itself). Internal to the room.
  */
 @Component({
   selector: 'sneat-meeting-room-controls',
@@ -67,6 +67,8 @@ let nextId = 0;
       <!-- The panel follows its button: Settings, the pickers, then Exit. -->
       @if (c.kind === 'settings' && settingsOpen()) {
         <sneat-meeting-room-settings
+          animate.enter="smr-sheet-in"
+          animate.leave="smr-sheet-out"
           [id]="panelId"
           [devices]="devices()"
           [labels]="labels()"
@@ -89,6 +91,12 @@ export class MeetingRoomControlsComponent {
     speakers: [],
   });
   readonly ownControls = input(false);
+  /**
+   * A cut-off device of a video-required call: no Mute and no Stop video
+   * (Turn camera on, over the stage, is the way back), and Settings always,
+   * to pick a working camera.
+   */
+  readonly cutOff = input(false);
   /** A viewer: only Exit (no mic, camera or device choice). */
   readonly viewOnly = input(false);
   readonly exiting = input(false);
@@ -148,7 +156,7 @@ export class MeetingRoomControlsComponent {
             : `${short}, ${full}`,
     });
     const list = [];
-    if (!this.ownControls() && !this.viewOnly()) {
+    if (!this.ownControls() && !this.cutOff() && !this.viewOnly()) {
       list.push(
         mic
           ? button(
@@ -188,7 +196,7 @@ export class MeetingRoomControlsComponent {
             ),
       );
     }
-    if (this.hasDeviceChoice() && !this.viewOnly()) {
+    if ((this.hasDeviceChoice() || this.cutOff()) && !this.viewOnly()) {
       list.push(
         button(
           'settings',
@@ -224,18 +232,28 @@ export class MeetingRoomControlsComponent {
   protected toggleSettings(): void {
     this.settingsOpen.update((open) => !open);
     if (!this.settingsOpen()) return;
-    // On a phone the panel opens under the row: bring it into view.
+    // The panel opens over the stage, above the row: as tall as the screen
+    // above the row allows (it scrolls past that), and the keyboard goes
+    // to its first picker without scrolling the page.
     afterNextRender(
       () => {
-        const panel = this.host.querySelector('sneat-meeting-room-settings');
-        if (typeof panel?.scrollIntoView !== 'function') return;
-        const reduce =
-          typeof matchMedia === 'function' &&
-          matchMedia('(prefers-reduced-motion: reduce)').matches;
-        panel.scrollIntoView({
-          block: 'nearest',
-          behavior: reduce ? 'auto' : 'smooth',
-        });
+        const panel = this.host.querySelector<HTMLElement>(
+          'sneat-meeting-room-settings',
+        );
+        if (!panel) return;
+        const roomTop =
+          this.host.closest('sneat-meeting-room')?.getBoundingClientRect()
+            .top ?? 0;
+        // From 8 px under the room's top (or the screen's) to 8 px over the row.
+        const room =
+          this.host.getBoundingClientRect().top - 16 - Math.max(0, roomTop);
+        panel.style.setProperty(
+          '--smr-settings-max',
+          `${Math.max(120, Math.floor(room))}px`,
+        );
+        panel
+          .querySelector<HTMLElement>('select')
+          ?.focus({ preventScroll: true });
       },
       { injector: this.injector },
     );

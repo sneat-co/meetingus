@@ -18,9 +18,13 @@
 // reconnecting); `__checks(n)` makes the next n `room_enter` answers
 // `checking_devices` (a departed device slot not yet freed);
 // `__nextJoin(name, times)` makes the next joins fail with one.
+// walk=<steps>: a scripted walk for a manual look (see walk.ts).
+// me=<name>: the host's name for you (as an app passes the account name
+// through `participantName`); left out, its only name for you is "You".
 import '../../styles/meeting-room-theme.css';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
+import { walk } from './walk';
 import { DailyRoomAdapter } from '@sneat/extension-meetingus-ui/daily';
 import {
   IMeetingRoomEnterResponse,
@@ -48,7 +52,11 @@ document.body.style.cssText =
 const COLOURS = ['#2f5d8a', '#7a4b8f', '#3d7a55', '#8a5a2f'];
 let painted = 0;
 
-/** A live video track: a calm colour with the person's initials. */
+/**
+ * A live video track: a calm colour with the person's initials, or for your
+ * own camera (`name` empty) a plain disc, as text in a mirrored self-view
+ * reads backwards and would look like a defect in the screenshots.
+ */
 function canvasTrack(name: string): MediaStreamTrack {
   const c = document.createElement('canvas');
   c.width = 640;
@@ -62,7 +70,12 @@ function canvasTrack(name: string): MediaStreamTrack {
     g.font = '600 96px system-ui,sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(name, c.width / 2, c.height / 2);
+    if (name) g.fillText(name, c.width / 2, c.height / 2);
+    else {
+      g.beginPath();
+      g.arc(c.width / 2, c.height / 2, 90, 0, 2 * Math.PI);
+      g.fill();
+    }
   };
   paint();
   setInterval(paint, 500);
@@ -86,7 +99,7 @@ function silentTrack(): MediaStreamTrack {
 const daily = new FakeDaily();
 daily.makeTrack = (kind, remote?: IRemote) =>
   (kind === 'video'
-    ? canvasTrack(initials(remote?.user_name ?? 'Sam Hughes'))
+    ? canvasTrack(remote ? initials(remote.user_name ?? '') : '')
     : silentTrack()) as unknown as FakeTrack;
 daily.waiting = [
   { session_id: 'r1', user_id: 'r1', user_name: 'Maria Kowalska' },
@@ -102,6 +115,7 @@ function initials(name: string): string {
     .toUpperCase();
 }
 
+const me = q.get('me') ?? '';
 const explain = q.get('explain') as MeetingEndingExplanation | 'hang' | null;
 const enter = q.get('enter');
 
@@ -175,7 +189,8 @@ w.__nextJoin = (name, times = 1) => (failing = { name, left: times });
         new DailyRoomAdapter({
           load: async () => daily,
           logger: { logError: () => undefined },
-          participantName: (p) => p.providerName || 'You',
+          participantName: (p) =>
+            p.providerName || (p.isLocal ? me || 'You' : ''),
         }),
     },
   ],
@@ -239,3 +254,4 @@ class EndingsComponent {
 }
 
 bootstrapApplication(EndingsComponent).catch((e: unknown) => console.error(e));
+void walk(q.get('walk'));

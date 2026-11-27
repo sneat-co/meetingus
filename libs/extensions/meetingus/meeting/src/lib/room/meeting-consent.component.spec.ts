@@ -13,6 +13,7 @@ import {
   IMeetingConsentState,
   IMeetingConsentWithdrawal,
   MEETING_CONSENT_LABELS_EN,
+  MeetingConsentNotice,
 } from './meeting-consent';
 import { MeetingConsentComponent } from './meeting-consent.component';
 import { MeetingRecordingStatusComponent } from './meeting-recording-status.component';
@@ -30,6 +31,8 @@ import { MeetingRecordingStatusComponent } from './meeting-recording-status.comp
       timeZone="UTC"
       locale="en-GB"
       hourCycle="h23"
+      [notice]="notice()"
+      [pending]="pending()"
       (answered)="answers.push($event)"
       (withdrawn)="withdrawals.push($event)"
       (privacy)="privacyOpened = privacyOpened + 1"
@@ -50,6 +53,8 @@ class HostComponent {
   readonly inCall = signal(true);
   readonly changing = signal(false);
   readonly deferred = signal(false);
+  readonly notice = signal<MeetingConsentNotice | undefined>(undefined);
+  readonly pending = signal(false);
   readonly answers: IMeetingConsentAnswer[] = [];
   readonly withdrawals: IMeetingConsentWithdrawal[] = [];
   readonly mismatches: unknown[] = [];
@@ -627,6 +632,111 @@ describe('MeetingConsentComponent', () => {
     expect(must('recording-control').hasAttribute('disabled')).toBe(true);
   });
 
+  // Review of #3573 (round 3).
+  it('recording unknown: says to assume it is, and offers Stop (never Start) to who may', async () => {
+    await set({
+      mine: 'series',
+      recording: 'unknown',
+      canControlRecording: true,
+    });
+    expect(text('recording-line')).toBe(
+      "We can't confirm whether this call is being recorded. Assume it is.",
+    );
+    const stop = must('recording-control');
+    expect(stop.getAttribute('data-control')).toBe('stop');
+    expect(stop.textContent?.trim()).toBe('Stop recording');
+    expect(stop.hasAttribute('disabled')).toBe(false);
+    expect(root().textContent).not.toMatch(/stopping|start recording/i);
+    stop.click();
+    expect(host.stopped).toBe(1);
+    expect(host.started).toBe(0);
+    // "Change my answer" stays: a withdrawal is always one press away.
+    expect(el('consent-change')).not.toBeNull();
+  });
+
+  it('keyboard focus stays on Stop when recording turns unknown', async () => {
+    await set({
+      mine: 'series',
+      recording: 'recording',
+      canControlRecording: true,
+    });
+    const stop = must('recording-control');
+    stop.focus();
+    await set({
+      mine: 'series',
+      recording: 'unknown',
+      canControlRecording: true,
+    });
+    expect(must('recording-control')).toBe(stop);
+    expect(document.activeElement).toBe(stop);
+  });
+
+  // Review of #3573 (round 4).
+  it('B2: "Decide later" says recording stays off only when it is known off', async () => {
+    const cases: [IMeetingConsentState['recording'], string][] = [
+      ['off', 'Recording stays off until you answer.'],
+      ['waiting', 'Recording stays off until you answer.'],
+      ['failed', 'Recording stays off until you answer.'],
+      ['starting', 'Not answering counts as no.'],
+      ['recording', 'Not answering counts as no.'],
+      ['stopping', 'Not answering counts as no.'],
+      ['unknown', 'Not answering counts as no.'],
+    ];
+    for (const [recording, note] of cases) {
+      await set({ mine: 'needed', recording });
+      const later = must('consent-later');
+      expect(later.querySelector('.n')?.textContent?.trim(), recording).toBe(
+        note,
+      );
+    }
+  });
+
+  it('B1: a refused answer says "stays off" only when recording is known off', async () => {
+    host.notice.set('unavailable');
+    await set({ mine: 'series', recording: 'unknown' });
+    expect(text('consent-notice')).toBe(
+      'Your answer was not saved: recording consent is not available right now.',
+    );
+    await set({ mine: 'series', recording: 'off' });
+    expect(text('consent-notice')).toBe(
+      'Your answer was not saved: recording consent is not available right now. Recording stays off.',
+    );
+  });
+
+  it('m4: the problem line is said once, by the room’s live region, not by its own status role', async () => {
+    await set({ request: { ...consentRequest('series'), unverified: true } });
+    expect(must('consent-problem').getAttribute('role')).toBeNull();
+    expect(must('consent-problem').hasAttribute('aria-live')).toBe(false);
+  });
+
+  it('the "can’t be shown" line says "Recording stays off." only when it is known to be off', async () => {
+    const wording = consentRequest('series', consentDisclosure('de'));
+    const unverified = { ...consentRequest('series'), unverified: true };
+    const cases: [IMeetingConsentState['recording'], boolean][] = [
+      ['off', true],
+      ['waiting', true],
+      ['failed', true],
+      ['starting', false],
+      ['recording', false],
+      ['stopping', false],
+      ['unknown', false],
+    ];
+    for (const [recording, off] of cases) {
+      await set({ request: wording, recording });
+      expect(text('consent-problem'), recording).toBe(
+        off
+          ? "We can't show the recording request in this version of the app. Recording stays off."
+          : "We can't show the recording request in this version of the app.",
+      );
+      await set({ request: unverified, recording });
+      expect(text('consent-problem'), recording).toBe(
+        off
+          ? "The recording request can't be shown right now. Recording stays off."
+          : "The recording request can't be shown right now.",
+      );
+    }
+  });
+
   it('does not take the keyboard from someone using the page', async () => {
     await set({ mine: 'series' });
     must('outside').focus();
@@ -636,5 +746,218 @@ describe('MeetingConsentComponent', () => {
     });
     await render();
     expect(document.activeElement).toBe(el('outside'));
+  });
+
+  describe('with the client (notice, pending, unverified)', () => {
+    const choices = () =>
+      Array.from(
+        root().querySelectorAll<HTMLButtonElement>(
+          'sneat-meeting-consent .choices button',
+        ),
+      );
+
+    it('says the notice in the prompt’s foot, beside the answers', async () => {
+      host.notice.set('changed');
+      await render();
+      const n = must('consent-notice');
+      expect(n.getAttribute('role')).toBe('status');
+      expect(n.closest('.foot')).not.toBeNull();
+      expect(text('consent-notice')).toBe(
+        'Your answer was not saved. The recording request changed. Please read it again.',
+      );
+      expect(
+        root().querySelectorAll('[data-testid="consent-notice"]').length,
+      ).toBe(1);
+    });
+
+    it('says the notice alone when no prompt is open', async () => {
+      await set({ mine: 'series', recording: 'off' });
+      const consent = root().querySelector(
+        'sneat-meeting-consent',
+      ) as HTMLElement;
+      expect(consent.hidden).toBe(true);
+      host.notice.set('retrying');
+      await render();
+      expect(consent.hidden).toBe(false);
+      expect(el('consent')).toBeNull();
+      expect(text('consent-notice')).toBe(
+        'Not saved yet — retrying. Recording stays off.',
+      );
+      host.notice.set(undefined);
+      await render();
+      expect(consent.hidden).toBe(true);
+    });
+
+    it('a withdrawal retried while the call records says recording stops once saved', async () => {
+      await set({ mine: 'series', recording: 'recording' });
+      host.notice.set('retrying');
+      await render();
+      expect(text('consent-notice')).toBe(
+        'Not saved yet — retrying. Recording stops as soon as this is saved.',
+      );
+      await set({ mine: 'withdrawn', recording: 'stopping' });
+      await render();
+      expect(text('consent-notice')).toBe(
+        'Not saved yet — retrying. Recording stops as soon as this is saved.',
+      );
+      await set({ mine: 'withdrawn', recording: 'off' });
+      await render();
+      expect(text('consent-notice')).toBe(
+        'Not saved yet — retrying. Recording stays off.',
+      );
+    });
+
+    it('pending: no answer can be pressed, but the way out stays (m5)', async () => {
+      host.pending.set(true);
+      await render();
+      expect(choices().length).toBe(4);
+      expect(
+        choices()
+          .filter((b) => !b.classList.contains('quiet'))
+          .every((b) => b.disabled),
+      ).toBe(true);
+      expect(must('consent-later').hasAttribute('disabled')).toBe(false);
+      host.pending.set(false);
+      await render();
+      expect(choices().some((b) => b.disabled)).toBe(false);
+    });
+
+    it('pending: withdrawing from every call can replace a "no" to one call (m5)', async () => {
+      await set({ mine: 'series', recording: 'recording' });
+      host.changing.set(true);
+      host.pending.set(true);
+      await render();
+      expect(must('consent-withdraw-series').hasAttribute('disabled')).toBe(
+        false,
+      );
+      expect(must('consent-withdraw-call').hasAttribute('disabled')).toBe(true);
+      expect(must('consent-keep').hasAttribute('disabled')).toBe(false);
+    });
+
+    it('a yes in force with a request that cannot be shown can still be taken back (M3)', async () => {
+      await set({
+        mine: 'series',
+        recording: 'recording',
+        request: { ...consentRequest('series'), unverified: true },
+      });
+      // "Change my answer" is there.
+      must('consent-change').click();
+      await render();
+      expect(host.changing()).toBe(true);
+      expect(choices().map((b) => b.dataset['testid'])).toEqual([
+        'consent-withdraw-call',
+        'consent-withdraw-series',
+        'consent-keep',
+      ]);
+      must('consent-withdraw-series').click();
+      await render();
+      expect(host.withdrawals.length).toBe(1);
+      expect(host.withdrawals[0].scope).toEqual({ kind: 'series' });
+    });
+
+    it('a new notice gives the buttons back after a press', async () => {
+      must('consent-series').click();
+      await render();
+      expect(choices().every((b) => b.disabled)).toBe(true);
+      host.notice.set('changed');
+      await render();
+      expect(choices().some((b) => b.disabled)).toBe(false);
+    });
+
+    it('an unverified request: "can’t be shown right now", no answer, no mismatch report', async () => {
+      const error = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+      await set({ request: { ...consentRequest('series'), unverified: true } });
+      expect(el('consent')).toBeNull();
+      expect(text('consent-problem')).toBe(
+        "The recording request can't be shown right now. Recording stays off.",
+      );
+      expect(choices().length).toBe(0);
+      expect(host.mismatches).toEqual([]);
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it('an unknown asker is named neutrally', async () => {
+      await set({ request: { ...consentRequest('series'), askedBy: '' } });
+      expect(must('consent').querySelector('.body')?.textContent?.trim()).toBe(
+        'Someone in this group has asked to record the calls of Morning builders.',
+      );
+    });
+  });
+});
+
+// WebKit reports "ResizeObserver loop completed with undelivered
+// notifications" when the observer's own callback changes what it observes
+// (measure() toggles data-flow, the compact class and max-height, and sets
+// signals that re-render the text). The callback only schedules one
+// measure for the next animation frame.
+describe('MeetingConsentComponent text measure', () => {
+  const callbacks: (() => void)[] = [];
+  const frames = new Map<number, FrameRequestCallback>();
+  let next = 0;
+  const flushFrames = () => {
+    const due = [...frames.values()];
+    frames.clear();
+    due.forEach((f) => f(0));
+  };
+
+  beforeEach(() => {
+    callbacks.length = 0;
+    frames.clear();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          callbacks.push(cb);
+        }
+        observe(): void {
+          /* the test calls the callback itself */
+        }
+        disconnect(): void {
+          /* nothing to stop */
+        }
+      },
+    );
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => {
+      frames.set(++next, f);
+      return next;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      frames.delete(id);
+    });
+  });
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('measures in the next frame, once, never inside the observer callback', async () => {
+    TestBed.configureTestingModule({});
+    const fixture = TestBed.createComponent(HostComponent);
+    document.body.appendChild(fixture.nativeElement);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const consent = fixture.debugElement.children
+      .map((d) => d.componentInstance)
+      .find((c) => c instanceof MeetingConsentComponent) as unknown as {
+      measure: () => void;
+    };
+    expect(consent).toBeDefined();
+    expect(callbacks.length).toBeGreaterThan(0);
+    const measure = vi.spyOn(consent, 'measure');
+    const observed = callbacks[callbacks.length - 1];
+    observed();
+    observed();
+    expect(measure).not.toHaveBeenCalled();
+    flushFrames();
+    expect(measure).toHaveBeenCalledTimes(1);
+    observed();
+    fixture.nativeElement.remove();
+    fixture.destroy();
+    flushFrames();
+    expect(measure).toHaveBeenCalledTimes(1);
   });
 });

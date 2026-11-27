@@ -38,6 +38,14 @@
     --smc-max-w: none;
     --smc-size: 0.875rem;
   }
+  /* A notice alone lies over the video, not in the prompt's narrow
+     column: as wide as the stage allows, so a long line (German, Russian)
+     wraps to two or three lines and never climbs above the stage. */
+  :host-context(sneat-meeting-room[data-view='call']):has(
+    > :not([data-shows])
+  ) {
+    width: 100%;
+  }
   /* A wide invitation: the prompt fits the window (its text scrolls). */
   :host-context(sneat-meeting-room[data-view='invite']) {
     --smc-fit: 1;
@@ -51,13 +59,22 @@
     box-sizing: border-box;
     height: 100%;
     padding: 18px 18px 14px;
-    border-left: 1px solid rgb(255 255 255 / 0.14);
+    /* Its own surface over the stage, dark unless the host sets one
+       (--sneat-meeting-room-stage-panel[-color]): a light stage's dark
+       words never land on the dark panel. */
+    --smr-stage-panel: var(--sneat-meeting-room-stage-panel, #14151a);
+    --smr-stage-panel-text: var(
+      --sneat-meeting-room-stage-panel-color,
+      #e9eaee
+    );
+    --smr-text: var(--smr-stage-panel-text);
+    --smr-surface: color-mix(in srgb, var(--smr-text) 10%, transparent);
+    --smr-line: color-mix(in srgb, var(--smr-text) 28%, transparent);
+    --smc-fade: var(--smr-stage-panel);
+    border-left: 1px solid var(--smr-line);
     border-radius: 0 var(--smr-radius, 12px) var(--smr-radius, 12px) 0;
-    background: #14151a;
-    --smr-text: var(--smr-stage-text, #e9eaee);
-    --smr-surface: rgb(255 255 255 / 0.1);
-    --smr-line: rgb(255 255 255 / 0.28);
-    --smc-fade: #14151a;
+    background: var(--smr-stage-panel);
+    color: var(--smr-text);
   }
   /* "Scroll for more", the one hint: over the text's foot. */
   :host ::ng-deep section .more {
@@ -68,6 +85,20 @@
     background: linear-gradient(transparent, var(--smc-fade) 60%);
     font-size: 0.8125rem;
     font-weight: 600;
+  }
+  /* A notice with no prompt (a "no" being retried): a line over the
+     stage's foot, legible on the video, clear of the tiles' names. */
+  :host-context(sneat-meeting-room[data-view='call'])
+    ::ng-deep
+    > :not([data-shows]) {
+    align-self: flex-end;
+    max-width: min(36rem, calc(100% - 20px));
+    box-sizing: border-box;
+    margin: 10px;
+    padding: 8px 14px;
+    border-radius: var(--smr-radius, 12px);
+    background: rgb(0 0 0 / 0.75);
+    --smr-text: #fff;
   }
   /* The tiles' names sit bottom left; the chip keeps clear of them. */
   :host-context(sneat-meeting-room[data-view='call'])
