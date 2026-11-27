@@ -604,10 +604,27 @@ export class MeetingConsentClient {
   /** The viewer's latest view as the server sent it; `undefined` before the first and after a reason. */
   readonly view: Signal<IMeetingConsentView | undefined> =
     this.viewSig.asReadonly();
-  /** The consent component's and the status line's `state`; `undefined` without a view. */
-  readonly state: Signal<IMeetingConsentState | undefined> = computed(() =>
-    withPending(this.stateSig(), this.pendingChoiceSig()),
-  );
+  /**
+   * The consent component's and the status line's `state`; `undefined`
+   * without a view, unless a notice, a result or a press is still to be
+   * shown: a refusal that also took the view (a meeting gone, `not_found`)
+   * must still say what happened, so the component gets a state with
+   * nothing to answer, recording unknown, and no control.
+   */
+  readonly state: Signal<IMeetingConsentState | undefined> = computed(() => {
+    const known = this.stateSig();
+    const pending = this.pendingChoiceSig();
+    if (
+      known ||
+      !(this.liveNoticeSig() || this.resultsSig().length || pending)
+    ) {
+      return withPending(known, pending);
+    }
+    return withPending(
+      { recording: 'unknown', canControlRecording: false },
+      pending,
+    );
+  });
   /** Why the last read or press brought no view (`not_found`, `consent_unavailable`, a transport reason). */
   readonly error: Signal<IMeetingConsentClientError | undefined> =
     this.errorSig.asReadonly();

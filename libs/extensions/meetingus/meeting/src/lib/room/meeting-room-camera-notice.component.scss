@@ -44,3 +44,19 @@ p {
   stroke-width: 1.8;
   stroke-linecap: round;
 }
+/* Wide calls: the open consent column covers the stage's right side; the
+   notice (and its Turn camera on) stays clear of it, as the video does. */
+@container sneat-meeting-room (min-width: 601px) {
+  :host-context(
+    sneat-meeting-room[data-view='call']
+      .main:has(
+        > .consent
+          > :is([data-shows='prompt'], [data-shows='problem']):not([data-flow])
+      )
+  ) {
+    right: var(--smr-consent-w);
+    &[data-mode='one-to-one'] {
+      right: calc(var(--smr-consent-w) + 8px);
+    }
+  }
+}

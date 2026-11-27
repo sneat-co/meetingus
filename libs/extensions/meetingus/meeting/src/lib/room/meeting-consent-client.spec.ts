@@ -1545,6 +1545,26 @@ describe('MeetingConsentClient', () => {
       expect(client.result()).toBe('gone');
     });
 
+    it('a not_found refusal that takes the view still leaves the "gone" notice a state to show in', async () => {
+      await startWith(yesView());
+      const done = client.answer(press('withdraw-series'));
+      answers[0].answer.resolve({
+        outcome: 'refused',
+        reason: 'not_found',
+        view: { reason: 'not_found' },
+      } as unknown as IMeetingConsentAnswerResponse);
+      expect(await done).toBe('refused');
+      expect(client.result()).toBe('gone');
+      expect(client.view()).toBeUndefined();
+      // Nothing to answer, recording unknown, no control: the notice shows.
+      expect(client.state()).toEqual({
+        recording: 'unknown',
+        canControlRecording: false,
+      });
+      client.dismissResult();
+      expect(client.state()).toBeUndefined();
+    });
+
     it('F4 the "gone" notice says the answer was not saved, and nothing about recording', () => {
       expect(consentNoticeText('gone', MEETING_CONSENT_LABELS_EN)).toBe(
         'Your answer was not saved: this meeting is no longer available.',
