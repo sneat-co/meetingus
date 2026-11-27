@@ -54,6 +54,34 @@ button {
 .short {
   display: none;
 }
+/* The peek: the true icon, the other state's on its back; one flip there
+   and on round to the front, transform only (the button never moves). */
+.flip {
+  display: grid;
+  transform-style: preserve-3d;
+}
+.flip svg {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+}
+.back {
+  rotate: y 180deg;
+}
+.peek .flip {
+  animation: smr-peek 0.6s cubic-bezier(0.45, 0, 0.2, 1);
+}
+@keyframes smr-peek {
+  0% {
+    transform: perspective(160px) rotateY(0);
+  }
+  38%,
+  58% {
+    transform: perspective(160px) rotateY(180deg);
+  }
+  100% {
+    transform: perspective(160px) rotateY(360deg);
+  }
+}
 svg {
   width: 22px;
   height: 22px;
@@ -92,6 +120,9 @@ button:focus-visible {
 .exit:focus-visible {
   outline-color: var(--smr-danger, #c5221f);
 }
+/* Over the stage's lower part at every width: opening it never moves the
+   row or squeezes the video. Never above the screen: it scrolls instead
+   (--smr-settings-max, measured as it opens). */
 sneat-meeting-room-settings {
   position: absolute;
   z-index: 3;
@@ -99,6 +130,9 @@ sneat-meeting-room-settings {
   left: 50%;
   /* As wide as the call's column (the container is the call area). */
   width: 100cqi;
+  max-height: var(--smr-settings-max, none);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   translate: -50%;
 }
 /* Phones: four equal buttons; short words when the label set has them. */
@@ -129,15 +163,34 @@ sneat-meeting-room-settings {
   .has-short .short {
     display: inline;
   }
-  sneat-meeting-room-settings {
-    position: static;
-    flex: 1 1 100%;
-    order: 1;
-    translate: none;
+}
+/* The sheet rises from the row as it opens and sinks back as it closes
+   (the room's [delight] layoutTransition; none under reduced motion). */
+:host-context(sneat-meeting-room[data-motion]) {
+  .smr-sheet-in {
+    animation: smr-sheet 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .smr-sheet-out {
+    animation: smr-sheet 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) reverse both;
+  }
+}
+@keyframes smr-sheet {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   button {
     transition: none;
+  }
+  .peek .flip {
+    animation: none;
+  }
+  :host-context(sneat-meeting-room[data-motion]) {
+    .smr-sheet-in,
+    .smr-sheet-out {
+      animation: none;
+    }
   }
 }

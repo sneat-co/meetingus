@@ -56,13 +56,24 @@ export interface IMeetingConsentRequest {
   readonly requestId?: string;
   /** `series`: all the group's calls; `call`: this one call. */
   readonly scope: 'series' | 'call';
-  /** Display name of who asked (from the host's names, never an id). */
+  /** Display name of who asked (from the host's names, never an id); '' when unknown: the labels' neutral `askedByUnknown` is said. */
   readonly askedBy: string;
   /** The call the prompt is about (opaque id). */
   readonly occurrenceId: string;
   /** Its scheduled start, as the server sent it. */
   readonly occurrenceStart: string;
   readonly disclosure: IMeetingConsentDisclosure;
+  /**
+   * What would be shown is not what the server hashed (the client
+   * recomputes the disclosure hash): the request is not shown and nothing
+   * can be answered ("can't be shown right now").
+   */
+  readonly unverified?: boolean;
+  /**
+   * No request is open (the viewer's yes stands): only taking it back is
+   * offered, never a yes.
+   */
+  readonly withdrawOnly?: boolean;
 }
 
 /** The viewer's own effective answer, as the server holds it. */
@@ -75,8 +86,12 @@ export type MeetingConsentMine =
   | 'call'
   /** Yes to the series, but not this call (a "Not this call"). */
   | 'series-except-call'
-  /** No: to the series (`scope: none`) or to this call. */
+  /** No, by the request's scope: to the series (`scope: none`) or to this call. */
   | 'no'
+  /** No to every call of the series (the server's `no_series`), whatever is asked now. */
+  | 'no-series'
+  /** No to this call (the server's `no_call`), whatever is asked now. */
+  | 'no-call'
   /** A series yes taken back: no call is recorded from now on. */
   | 'withdrawn';
 
@@ -91,10 +106,51 @@ export type MeetingConsentRecordingState =
   | 'starting'
   | 'recording'
   | 'stopping'
-  /** Stop not confirmed: shown as stopping until it is. */
+  /**
+   * Not known: a stop not confirmed, a value this app does not know, or the
+   * server not answering. Capture may be on: the red pill says "Recording
+   * may be on" and the line says to assume it is (never "stopping"); no
+   * Start and no Stop.
+   */
   | 'unknown'
   /** A start failed: nothing is being recorded. */
   | 'failed';
+
+const RECORDING_STATES: readonly MeetingConsentRecordingState[] = [
+  'off',
+  'waiting',
+  'starting',
+  'recording',
+  'stopping',
+  'unknown',
+  'failed',
+];
+
+/**
+ * Fails closed: any value outside the known states, or none, is `unknown`
+ * (capture may be on), never `off`.
+ */
+export function consentRecordingState(
+  v: unknown,
+): MeetingConsentRecordingState {
+  return RECORDING_STATES.includes(v as MeetingConsentRecordingState)
+    ? (v as MeetingConsentRecordingState)
+    : 'unknown';
+}
+
+/** Capture is, or may be, on: the pill shows. */
+function capturing(r: MeetingConsentRecordingState): boolean {
+  return (
+    r === 'starting' || r === 'recording' || r === 'stopping' || r === 'unknown'
+  );
+}
+
+/** The viewer's yes is in force for some call: they can always take it back. */
+export function consentYesInForce(
+  mine: MeetingConsentMine | undefined,
+): boolean {
+  return mine === 'series' || mine === 'call' || mine === 'series-except-call';
+}
 
 export interface IMeetingConsentState {
   readonly request?: IMeetingConsentRequest;
@@ -125,10 +181,58 @@ export interface IMeetingConsentLabels {
   locale: string;
   /** Shown on the prompt while the wording is a draft; '' hides it. */
   draftNotice: string;
-  /** Shown instead of a request in a wording this set is not. */
+  /** Shown instead of a request in a wording this set is not, while recording is known to be off: ends "Recording stays off." */
   wordingMismatch: string;
-  /** Shown instead of a request whose disclosure lacks a fact. */
+  /** `wordingMismatch` while the call is, or may be, recording (`starting`, `recording`, `stopping`, `unknown`): nothing about recording, the pill carries it. Optional: English when left out. */
+  wordingMismatchCapturing?: string;
+  /** Shown instead of a request whose disclosure lacks a fact, or that is not what the server hashed, while recording is known to be off: ends "Recording stays off." */
   requestUnavailable: string;
+  /** `requestUnavailable` while the call is, or may be, recording: nothing about recording, the pill carries it. Optional: English when left out. */
+  requestUnavailableCapturing?: string;
+  /** Who asked, when the host has no name for them (never an id). */
+  askedByUnknown: (t: IMeetingConsentFacts) => string;
+  /** An answer refused because the request changed (`stale_disclosure`, `state_changed`): NOT saved. */
+  noticeChanged: string;
+  /** A "no" or a withdrawal not stored yet while nothing is being captured: the client keeps retrying it. */
+  noticeRetrying: string;
+  /**
+   * A withdrawal (or a "no") not stored yet while the call is, or may be,
+   * recording (`starting`, `recording`, `stopping`, `unknown`): never
+   * "Recording stays off", since capture goes on until the server stores it.
+   */
+  noticeRetryingWithdrawal: string;
+  /**
+   * `noticeRetrying` when this browser could not keep the answer (private
+   * mode, a full quota, storage cleared): closing the page would lose it.
+   * Optional: English when left out.
+   */
+  noticeRetryingUnkept?: string;
+  /** `noticeRetryingWithdrawal` when this browser could not keep it. Optional: English when left out. */
+  noticeRetryingWithdrawalUnkept?: string;
+  /** Not saved, and retrying cannot help: the meeting is not there (a `not_found` refusal). Nothing about recording. Optional: English when left out. */
+  noticeGone?: string;
+  /** A "no" or a withdrawal made in another call, kept on this device, is not saved there yet: it is being sent again. Nothing about recording. Optional: English when left out. */
+  noticeElsewhereNotSaved?: string;
+  /** A "no" or a withdrawal made in another call was refused there for good: not saved and not sent again. Nothing about recording. Optional: English when left out. */
+  noticeElsewhereRefused?: string;
+  /** The control that closes a result line (`result`), once read. Optional: English when left out. */
+  noticeDismiss?: string;
+  /** An answer that could not be saved (no answer from the server, or refused). */
+  noticeNotSaved: string;
+  /** An answer refused because consent is not available right now, while recording is known to be off: ends "Recording stays off." */
+  noticeUnavailable: string;
+  /** `noticeUnavailable` while the call is, or may be, recording: nothing about recording. Optional: English when left out. */
+  noticeUnavailableCapturing?: string;
+  /** Too many answers or requests in a short time (429). */
+  noticeTooMany: string;
+  /** Asking refused: someone else's request is open. */
+  askOpen: string;
+  /** Asking refused: the person holds the most open single-call requests. */
+  askLimit: string;
+  /** Asking failed or was refused for another reason. */
+  askNotSent: string;
+  /** Asking refused: the viewer may not ask now (no right, not connected, a cancelled meeting). Trying again does not help. */
+  askNotAllowed?: string;
   seriesTitle: (t: IMeetingConsentText) => string;
   callTitle: string;
   changeTitle: string;
@@ -145,8 +249,10 @@ export interface IMeetingConsentLabels {
   yesCall: string;
   /** Closes the prompt without answering (counts as not agreed). */
   decideLater: string;
-  /** Under "Decide later": what putting it off means. */
+  /** Under "Decide later": what putting it off means, while recording is known to be off ("Recording stays off until you answer."). */
   decideLaterNote: string;
+  /** Under "Decide later" while the call is, or may be, recording: nothing about recording being off. Optional: English when left out. */
+  decideLaterNoteCapturing?: string;
   /** On the text's foot while more of it is below (a scroll hint). */
   scrollForMore: string;
   /** The chip that re-opens a prompt put off: "Recording request · Answer". */
@@ -174,11 +280,35 @@ export interface IMeetingConsentLabels {
   /** After "Not this call": record this call after all. */
   recordThisCallToo: string;
   keepAnswer: string;
-  /** Asked, not recording: refused and unanswered alike, no count. */
+  /**
+   * Asked, not recording: refused and unanswered alike, no count. Said to a
+   * viewer who said yes or has not answered yet.
+   */
   waiting: string;
+  /**
+   * Asked, not recording, said to a viewer whose own answer keeps this call
+   * unrecorded (a no, "Not this call", a withdrawal): never "waiting for
+   * everyone", as if recording could still start. Just "Not recording.":
+   * the viewer's answer is the line below it ("You said no to…").
+   * Optional: English when left out.
+   */
+  waitingSaidNo?: string;
+  /**
+   * As `waitingSaidNo`, when the viewer's answer has no line of its own (a
+   * request that cannot be shown, or none): "Not recording. You said no."
+   * Optional: English when left out.
+   */
+  waitingSaidNoAlone?: string;
+  /** Recording, said to a viewer whose yes covers this call. */
   recording: string;
+  /** Recording, said to anyone else (never "everyone here agreed" to someone who has not). */
+  recordingNeutral?: string;
   starting: string;
   stopping: string;
+  /** Not known whether capture is on (`unknown`): assume it is. Never "stopping". Optional: English when left out. */
+  unknown?: string;
+  /** The room's pill while `unknown`: "Recording may be on" (red, as recording). Optional: English when left out. */
+  recordingMayBeOn?: string;
   failed: string;
   /** After a series withdrawal only. */
   withdrawnNote: (t: IMeetingConsentText) => string;
@@ -196,14 +326,46 @@ const by = (t: IMeetingConsentText, mentor: string, creator: string) =>
   t.approver === 'mentor' ? mentor : creator;
 
 /** English, matching consent wording draft v1 (DRAFT: not approved legal text). */
-export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
+export const MEETING_CONSENT_LABELS_EN: Required<IMeetingConsentLabels> = {
   wordingId: MEETING_CONSENT_WORDING_V1_DRAFT,
   locale: 'en',
   draftNotice: 'Draft wording, not yet reviewed',
   wordingMismatch:
     "We can't show the recording request in this version of the app. Recording stays off.",
+  wordingMismatchCapturing:
+    "We can't show the recording request in this version of the app.",
   requestUnavailable:
     "The recording request can't be shown right now. Recording stays off.",
+  requestUnavailableCapturing:
+    "The recording request can't be shown right now.",
+  askedByUnknown: (t) =>
+    t.oneToOne ? 'The other person' : 'Someone in this group',
+  noticeChanged:
+    'Your answer was not saved. The recording request changed. Please read it again.',
+  noticeRetrying: 'Not saved yet — retrying. Recording stays off.',
+  noticeRetryingWithdrawal:
+    'Not saved yet — retrying. Recording stops as soon as this is saved.',
+  noticeRetryingUnkept:
+    'Not saved yet — retrying. We could not save this on this device: stay on this page until it is sent. Recording stays off.',
+  noticeRetryingWithdrawalUnkept:
+    'Not saved yet — retrying. We could not save this on this device: stay on this page until it is sent. Recording stops as soon as this is saved.',
+  noticeGone: 'Your answer was not saved: this meeting is no longer available.',
+  noticeElsewhereNotSaved:
+    'An answer you gave in another meeting is not saved yet — retrying.',
+  noticeElsewhereRefused:
+    'An answer you gave in another meeting was not saved, and is not sent again. If that meeting is still there, please answer in it again.',
+  noticeDismiss: 'OK',
+  noticeNotSaved: 'Your answer was not saved. Please try again.',
+  noticeUnavailable:
+    'Your answer was not saved: recording consent is not available right now. Recording stays off.',
+  noticeUnavailableCapturing:
+    'Your answer was not saved: recording consent is not available right now.',
+  noticeTooMany: 'Too many tries. Please wait a moment and try again.',
+  askOpen: 'Someone else has already asked. Their request is still open.',
+  askLimit:
+    'You already have the most open requests for single calls. Wait until one of them ends.',
+  askNotSent: 'Your request was not sent. Please try again.',
+  askNotAllowed: "You can't ask to record this call right now.",
   seriesTitle: (t) =>
     t.oneToOne ? 'Record your calls together?' : "Record this group's calls?",
   callTitle: 'Record this call?',
@@ -254,6 +416,7 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
   yesCall: 'Yes, record this call',
   decideLater: 'Decide later',
   decideLaterNote: 'Recording stays off until you answer.',
+  decideLaterNoteCapturing: 'Not answering counts as no.',
   scrollForMore: 'Scroll for more',
   deferredChip: 'Recording request',
   deferredAnswer: 'Answer',
@@ -286,9 +449,15 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
   recordThisCallToo: 'Yes, record this call too',
   keepAnswer: 'Keep my answer',
   waiting: 'Not recording. Waiting for everyone to agree.',
+  waitingSaidNo: 'Not recording.',
+  waitingSaidNoAlone: 'Not recording. You said no.',
   recording: 'This call is being recorded. Everyone here agreed.',
+  recordingNeutral: 'This call is being recorded.',
   starting: 'Recording is starting…',
   stopping: 'Stopping…',
+  unknown:
+    "We can't confirm whether this call is being recorded. Assume it is.",
+  recordingMayBeOn: 'Recording may be on',
   failed: 'Recording could not start. Nothing is being recorded.',
   withdrawnNote: (t) =>
     `Calls you join will not be recorded from now on. Recordings already made are deleted 30 days after the call. To ask for one to be deleted sooner, email ${t.privacyEmail}.`,
@@ -299,14 +468,52 @@ export const MEETING_CONSENT_LABELS_EN: IMeetingConsentLabels = {
 };
 
 /** German translation of draft v1 (DRAFT, not reviewed). */
-export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
+export const MEETING_CONSENT_LABELS_DE: Required<IMeetingConsentLabels> = {
   wordingId: MEETING_CONSENT_WORDING_V1_DRAFT,
   locale: 'de',
   draftNotice: 'Entwurf, noch nicht geprüft',
   wordingMismatch:
     'Die Anfrage zur Aufnahme kann in dieser App-Version nicht angezeigt werden. Es wird nicht aufgenommen.',
+  wordingMismatchCapturing:
+    'Die Anfrage zur Aufnahme kann in dieser App-Version nicht angezeigt werden.',
   requestUnavailable:
     'Die Anfrage zur Aufnahme kann gerade nicht angezeigt werden. Es wird nicht aufgenommen.',
+  requestUnavailableCapturing:
+    'Die Anfrage zur Aufnahme kann gerade nicht angezeigt werden.',
+  askedByUnknown: (t) =>
+    t.oneToOne ? 'Die andere Person' : 'Jemand aus dieser Gruppe',
+  noticeChanged:
+    'Deine Antwort wurde nicht gespeichert. Die Anfrage zur Aufnahme hat sich geändert. Bitte lies sie noch einmal.',
+  noticeRetrying:
+    'Noch nicht gespeichert – wird erneut versucht. Es wird nicht aufgenommen.',
+  noticeRetryingWithdrawal:
+    'Noch nicht gespeichert – wird erneut versucht. Die Aufnahme endet, sobald das gespeichert ist.',
+  noticeRetryingUnkept:
+    'Noch nicht gespeichert – wird erneut versucht. Auf diesem Gerät konnten wir das nicht sichern: Bleib auf dieser Seite, bis es gesendet ist. Es wird nicht aufgenommen.',
+  noticeRetryingWithdrawalUnkept:
+    'Noch nicht gespeichert – wird erneut versucht. Auf diesem Gerät konnten wir das nicht sichern: Bleib auf dieser Seite, bis es gesendet ist. Die Aufnahme endet, sobald das gespeichert ist.',
+  noticeGone:
+    'Deine Antwort wurde nicht gespeichert: Dieses Treffen ist nicht mehr verfügbar.',
+  noticeElsewhereNotSaved:
+    'Eine Antwort, die du in einem anderen Treffen gegeben hast, ist noch nicht gespeichert – wird erneut versucht.',
+  noticeElsewhereRefused:
+    'Eine Antwort, die du in einem anderen Treffen gegeben hast, wurde nicht gespeichert und wird nicht erneut gesendet. Wenn es dieses Treffen noch gibt, antworte bitte dort noch einmal.',
+  noticeDismiss: 'OK',
+  noticeNotSaved:
+    'Deine Antwort wurde nicht gespeichert. Bitte versuche es noch einmal.',
+  noticeUnavailable:
+    'Deine Antwort wurde nicht gespeichert: Die Zustimmung zur Aufnahme ist gerade nicht verfügbar. Es wird nicht aufgenommen.',
+  noticeUnavailableCapturing:
+    'Deine Antwort wurde nicht gespeichert: Die Zustimmung zur Aufnahme ist gerade nicht verfügbar.',
+  noticeTooMany:
+    'Zu viele Versuche. Bitte warte einen Moment und versuche es dann noch einmal.',
+  askOpen: 'Jemand anderes hat schon gefragt. Diese Anfrage ist noch offen.',
+  askLimit:
+    'Du hast schon so viele offene Anfragen für einzelne Treffen, wie möglich sind. Warte, bis eine davon endet.',
+  askNotSent:
+    'Deine Anfrage wurde nicht gesendet. Bitte versuche es noch einmal.',
+  askNotAllowed:
+    'Du kannst gerade nicht fragen, ob dieses Treffen aufgenommen wird.',
   seriesTitle: (t) =>
     t.oneToOne
       ? 'Eure Treffen aufnehmen?'
@@ -359,6 +566,7 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
   yesCall: 'Ja, dieses Treffen aufnehmen',
   decideLater: 'Später entscheiden',
   decideLaterNote: 'Bis zu deiner Antwort wird nicht aufgenommen.',
+  decideLaterNoteCapturing: 'Keine Antwort zählt als Nein.',
   scrollForMore: 'Nach unten scrollen',
   deferredChip: 'Anfrage zur Aufnahme',
   deferredAnswer: 'Antworten',
@@ -383,7 +591,7 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
   withdrawSeries: 'Nein, meine Treffen nicht mehr aufnehmen',
   withdrawSeriesNote: (inCall) =>
     inCall ? 'Die Aufnahme endet sofort. Du bleibst im Treffen.' : '',
-  withdrawCall: 'Nein, dieses Treffen nicht aufnehmen',
+  withdrawCall: 'Nein, dieses Treffen nicht mehr aufnehmen',
   withdrawThisCall: 'Nicht dieses Treffen',
   withdrawThisCallNote: (inCall) =>
     inCall
@@ -392,9 +600,15 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
   recordThisCallToo: 'Ja, auch dieses Treffen aufnehmen',
   keepAnswer: 'Antwort behalten',
   waiting: 'Keine Aufnahme. Wir warten, bis alle zustimmen.',
+  waitingSaidNo: 'Keine Aufnahme.',
+  waitingSaidNoAlone: 'Keine Aufnahme. Du hast abgelehnt.',
   recording: 'Dieses Treffen wird aufgenommen. Alle hier haben zugestimmt.',
+  recordingNeutral: 'Dieses Treffen wird aufgenommen.',
   starting: 'Die Aufnahme startet…',
   stopping: 'Wird beendet…',
+  unknown:
+    'Wir können nicht bestätigen, ob dieses Treffen aufgenommen wird. Geh davon aus, dass es so ist.',
+  recordingMayBeOn: 'Aufnahme läuft möglicherweise',
   failed: 'Die Aufnahme konnte nicht starten. Es wird nichts aufgenommen.',
   withdrawnNote: (t) =>
     `Treffen, an denen du teilnimmst, werden ab jetzt nicht aufgenommen. Bereits gemachte Aufnahmen werden 30 Tage nach dem Treffen gelöscht. Für eine frühere Löschung schreib an ${t.privacyEmail}.`,
@@ -405,14 +619,45 @@ export const MEETING_CONSENT_LABELS_DE: IMeetingConsentLabels = {
 };
 
 /** Russian translation of draft v1 (DRAFT, not reviewed). */
-export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
+export const MEETING_CONSENT_LABELS_RU: Required<IMeetingConsentLabels> = {
   wordingId: MEETING_CONSENT_WORDING_V1_DRAFT,
   locale: 'ru',
   draftNotice: 'Черновик текста, ещё не проверен',
   wordingMismatch:
     'В этой версии приложения нельзя показать запрос на запись. Запись не ведётся.',
+  wordingMismatchCapturing:
+    'В этой версии приложения нельзя показать запрос на запись.',
   requestUnavailable:
     'Запрос на запись сейчас нельзя показать. Запись не ведётся.',
+  requestUnavailableCapturing: 'Запрос на запись сейчас нельзя показать.',
+  askedByUnknown: (t) =>
+    t.oneToOne ? 'Ваш собеседник' : 'Один из участников группы',
+  noticeChanged:
+    'Ваш ответ не сохранён. Запрос на запись изменился. Прочитайте его ещё раз.',
+  noticeRetrying: 'Пока не сохранено — пробуем ещё раз. Запись не ведётся.',
+  noticeRetryingWithdrawal:
+    'Пока не сохранено — пробуем ещё раз. Запись остановится, как только это сохранится.',
+  noticeRetryingUnkept:
+    'Пока не сохранено — пробуем ещё раз. На этом устройстве сохранить не удалось: не уходите с этой страницы, пока это не отправится. Запись не ведётся.',
+  noticeRetryingWithdrawalUnkept:
+    'Пока не сохранено — пробуем ещё раз. На этом устройстве сохранить не удалось: не уходите с этой страницы, пока это не отправится. Запись остановится, как только это сохранится.',
+  noticeGone: 'Ваш ответ не сохранён: эта встреча больше недоступна.',
+  noticeElsewhereNotSaved:
+    'Ответ, который вы дали на другой встрече, ещё не сохранён — пробуем ещё раз.',
+  noticeElsewhereRefused:
+    'Ответ, который вы дали на другой встрече, не сохранён и больше не отправляется. Если эта встреча ещё есть, ответьте в ней ещё раз.',
+  noticeDismiss: 'ОК',
+  noticeNotSaved: 'Ваш ответ не сохранён. Попробуйте ещё раз.',
+  noticeUnavailable:
+    'Ваш ответ не сохранён: согласие на запись сейчас недоступно. Запись не ведётся.',
+  noticeUnavailableCapturing:
+    'Ваш ответ не сохранён: согласие на запись сейчас недоступно.',
+  noticeTooMany: 'Слишком много попыток. Подождите немного и попробуйте снова.',
+  askOpen: 'Кто-то уже предложил запись. Этот запрос ещё открыт.',
+  askLimit:
+    'У вас уже максимум открытых запросов на отдельные встречи. Дождитесь, пока один из них закончится.',
+  askNotSent: 'Ваш запрос не отправлен. Попробуйте ещё раз.',
+  askNotAllowed: 'Сейчас вы не можете предложить запись этой встречи.',
   seriesTitle: (t) =>
     t.oneToOne ? 'Записывать ваши встречи?' : 'Записывать встречи этой группы?',
   callTitle: 'Записать эту встречу?',
@@ -462,6 +707,7 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
   yesCall: 'Да, записать эту встречу',
   decideLater: 'Решить позже',
   decideLaterNote: 'Пока вы не ответите, запись не ведётся.',
+  decideLaterNoteCapturing: 'Если не ответить, это считается отказом.',
   scrollForMore: 'Прокрутите вниз',
   deferredChip: 'Запрос на запись',
   deferredAnswer: 'Ответить',
@@ -486,7 +732,7 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
   withdrawSeries: 'Нет, больше не записывать мои встречи',
   withdrawSeriesNote: (inCall) =>
     inCall ? 'Запись сразу остановится. Вы останетесь во встрече.' : '',
-  withdrawCall: 'Нет, не записывать эту встречу',
+  withdrawCall: 'Нет, больше не записывать эту встречу',
   withdrawThisCall: 'Не эту встречу',
   withdrawThisCallNote: (inCall) =>
     inCall
@@ -495,9 +741,15 @@ export const MEETING_CONSENT_LABELS_RU: IMeetingConsentLabels = {
   recordThisCallToo: 'Да, записать и эту встречу',
   keepAnswer: 'Оставить ответ',
   waiting: 'Запись не идёт. Ждём согласия всех.',
+  waitingSaidNo: 'Запись не идёт.',
+  waitingSaidNoAlone: 'Запись не идёт. Вы отказались.',
   recording: 'Эта встреча записывается. Все участники согласились.',
+  recordingNeutral: 'Эта встреча записывается.',
   starting: 'Запись начинается…',
   stopping: 'Останавливаем…',
+  unknown:
+    'Мы не можем подтвердить, записывается ли эта встреча. Считайте, что записывается.',
+  recordingMayBeOn: 'Возможно, идёт запись',
   failed: 'Запись не удалось начать. Ничего не записывается.',
   withdrawnNote: (t) =>
     `Встречи с вашим участием больше не будут записываться. Уже сделанные записи удаляются через 30 дней после встречи. Чтобы удалить запись раньше, напишите на ${t.privacyEmail}.`,
@@ -563,14 +815,91 @@ export function consentFactsProblem(
   return undefined;
 }
 
-/** Why a request cannot be shown with these labels, if it cannot. */
+/**
+ * Why a request cannot be shown with these labels, if it cannot: a
+ * disclosure that is not what the server hashed, or none in this locale
+ * (`unverified`), a missing fact, or a wording this app does not have.
+ */
 export function consentProblem(
   request: IMeetingConsentRequest,
   l: IMeetingConsentLabels,
-): 'wording' | 'facts' | undefined {
+): 'wording' | 'facts' | 'unverified' | undefined {
+  if (request.unverified) return 'unverified';
   if (consentFactsProblem(request.disclosure)) return 'facts';
   if (!consentWordingMatches(request.disclosure, l)) return 'wording';
   return undefined;
+}
+
+/** The label words a set may leave out: English stands in. */
+type MeetingConsentOptionalWord =
+  | 'wordingMismatchCapturing'
+  | 'requestUnavailableCapturing'
+  | 'noticeUnavailableCapturing'
+  | 'decideLaterNoteCapturing'
+  | 'askNotAllowed'
+  | 'noticeRetryingUnkept'
+  | 'noticeRetryingWithdrawalUnkept'
+  | 'noticeGone'
+  | 'noticeElsewhereNotSaved'
+  | 'noticeElsewhereRefused'
+  | 'noticeDismiss'
+  | 'recordingNeutral'
+  | 'waitingSaidNo'
+  | 'waitingSaidNoAlone'
+  | 'unknown'
+  | 'recordingMayBeOn';
+
+/** A word a set may leave out (a set of its own made before it): the safe English one stands in. */
+function word(l: IMeetingConsentLabels, k: MeetingConsentOptionalWord): string {
+  return l[k] || MEETING_CONSENT_LABELS_EN[k];
+}
+
+/** The words of the control that closes a result line (English when the set lacks them). */
+export function consentDismissLabel(l: IMeetingConsentLabels): string {
+  return word(l, 'noticeDismiss');
+}
+
+/** Recording is known to be off (`off`, `waiting`, `failed`): only then may words say it is or stays off. */
+function knownOff(
+  recording: MeetingConsentRecordingState | undefined,
+): boolean {
+  return !capturing(consentRecordingState(recording));
+}
+
+/**
+ * Under "Decide later": "Recording stays off until you answer." only while
+ * recording is known to be off; otherwise words that say nothing about
+ * recording being off (`decideLaterNoteCapturing`).
+ */
+export function consentDecideLaterNote(
+  l: IMeetingConsentLabels,
+  recording: MeetingConsentRecordingState | undefined,
+): string {
+  return knownOff(recording)
+    ? l.decideLaterNote
+    : word(l, 'decideLaterNoteCapturing');
+}
+
+/**
+ * The "can't be shown" line for a `consentProblem`. It says "Recording
+ * stays off." only while recording is known to be off (`off`, `waiting`,
+ * `failed`); while capture is or may be on, nothing about recording: the
+ * pill carries the truth. A value it does not know fails closed (no "stays
+ * off").
+ */
+export function consentProblemText(
+  problem: 'wording' | 'facts' | 'unverified',
+  l: IMeetingConsentLabels,
+  recording: MeetingConsentRecordingState,
+): string {
+  const off = knownOff(recording);
+  return problem === 'wording'
+    ? off
+      ? l.wordingMismatch
+      : word(l, 'wordingMismatchCapturing')
+    : off
+      ? l.requestUnavailable
+      : word(l, 'requestUnavailableCapturing');
 }
 
 /**
@@ -606,14 +935,20 @@ export function formatConsentCallTime(
   }).format(d);
 }
 
-/** The facts the sentences need: the disclosure's facts and the request's. */
+/**
+ * The facts the sentences need: the disclosure's facts and the request's.
+ * With `l`, an unknown asker ('') reads as `l.askedByUnknown`.
+ */
 export function consentText(
   request: IMeetingConsentRequest,
   time: IMeetingConsentTimeFormat = {},
+  l?: Pick<IMeetingConsentLabels, 'askedByUnknown'>,
 ): IMeetingConsentText {
+  const facts = request.disclosure.facts;
   return {
-    ...request.disclosure.facts,
-    askedBy: request.askedBy,
+    ...facts,
+    askedBy:
+      request.askedBy.trim() || (l ? l.askedByUnknown(facts) : request.askedBy),
     callTime: formatConsentCallTime(request.occurrenceStart, time),
   };
 }
@@ -653,6 +988,10 @@ function mineSentence(
       return l.yourAnswerSeriesExceptCall;
     case 'no':
       return series ? l.yourAnswerNoSeries(t) : l.yourAnswerNoCall;
+    case 'no-series':
+      return l.yourAnswerNoSeries(t);
+    case 'no-call':
+      return l.yourAnswerNoCall;
     case 'withdrawn':
       return l.yourAnswerWithdrawn;
     default:
@@ -704,6 +1043,16 @@ export function consentPrompt(
   }
   if (!changing) return undefined;
   const change = (
+    offered: IMeetingConsentChoice[],
+    withText: boolean,
+  ): IMeetingConsentPrompt | undefined => {
+    // No open request: a yes cannot be given, only taken back.
+    const choices = r.withdrawOnly
+      ? offered.filter((c) => c.id.startsWith('withdraw-'))
+      : offered;
+    return choices.length ? changePrompt(choices, withText) : undefined;
+  };
+  const changePrompt = (
     choices: IMeetingConsentChoice[],
     withText: boolean,
   ): IMeetingConsentPrompt => ({
@@ -838,21 +1187,58 @@ export function consentChoiceResult(
   }
 }
 
+/** The viewer's own answer keeps this call unrecorded, whatever others say. */
+function mineKeepsCallOff(mine: MeetingConsentMine | undefined): boolean {
+  switch (mine) {
+    case 'no':
+    case 'no-series':
+    case 'no-call':
+    case 'series-except-call':
+    case 'withdrawn':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * The recording line is "Not recording." (`waitingSaidNo`, the answer's own
+ * line below says why) or, when the answer has no line, "Not recording. You
+ * said no." (`waitingSaidNoAlone`): asked and known off (`waiting`), and the
+ * viewer's own answer keeps this call unrecorded. Shown in a calm style:
+ * nothing is pending on them.
+ */
+export function consentSaidNo(state: IMeetingConsentState): boolean {
+  return (
+    consentRecordingState(state.recording) === 'waiting' &&
+    mineKeepsCallOff(state.mine)
+  );
+}
+
 /** The recording line under the call: one sentence, or '' when there is nothing to say. */
 export function consentStatusText(
   state: IMeetingConsentState,
   l: IMeetingConsentLabels,
 ): string {
-  switch (state.recording) {
+  switch (consentRecordingState(state.recording)) {
     case 'waiting':
-      return l.waiting;
+      // Known off. After this viewer's no, never "waiting for everyone";
+      // "You said no." only when their answer has no line of its own.
+      if (!consentSaidNo(state)) return l.waiting;
+      return consentMineText(state, l)
+        ? word(l, 'waitingSaidNo')
+        : word(l, 'waitingSaidNoAlone');
     case 'starting':
       return l.starting;
     case 'recording':
-      return l.recording;
+      // "Everyone here agreed" only to someone whose yes covers this call.
+      return state.mine === 'series' || state.mine === 'call'
+        ? l.recording
+        : word(l, 'recordingNeutral');
     case 'stopping':
-    case 'unknown':
       return l.stopping;
+    case 'unknown':
+      return word(l, 'unknown');
     case 'failed':
       return l.failed;
     default:
@@ -860,13 +1246,17 @@ export function consentStatusText(
   }
 }
 
-/** The viewer's own answer, as a sentence ('' when they have none or it cannot be shown). */
+/**
+ * The viewer's own answer, as a sentence ('' when they have none or it
+ * cannot be shown). A yes in force always reads, even beside a request
+ * that cannot be shown: taking it back never depends on the wording.
+ */
 export function consentMineText(
   state: IMeetingConsentState,
   l: IMeetingConsentLabels,
 ): string {
   const r = state.request;
-  if (!r || consentProblem(r, l)) return '';
+  if (!r || (consentProblem(r, l) && !consentYesInForce(state.mine))) return '';
   return mineSentence(state.mine, r.scope === 'series', l, consentText(r));
 }
 
@@ -875,13 +1265,16 @@ export function consentControl(
   state: IMeetingConsentState,
 ): 'start' | 'stop' | 'stopping' | 'starting' | undefined {
   if (!state.canControlRecording) return undefined;
-  switch (state.recording) {
+  switch (consentRecordingState(state.recording)) {
     case 'recording':
       return 'stop';
     case 'starting':
       return 'starting';
-    case 'stopping':
+    // Not known: act as if it records. Stop (harmless if it does not),
+    // never Start.
     case 'unknown':
+      return 'stop';
+    case 'stopping':
       return 'stopping';
     case 'waiting':
       return undefined;
@@ -894,35 +1287,132 @@ export function consentControl(
 /**
  * The room's `recording` input from the consent state: the ONE source of
  * the recording pill and of what the room says aloud. The pill shows only
- * while capture is (or may be) on: starting, recording, stopping (an
- * unconfirmed stop shows as stopping). Waiting and a failed start have no
- * pill, only their sentence, said once.
+ * while capture is (or may be) on: starting, recording, stopping, and
+ * unknown (red, "Recording may be on" in the set's language). Waiting and a
+ * failed start have no pill, only their sentence, said once.
  */
 export function meetingConsentRecording(
   state: IMeetingConsentState | undefined,
   l: IMeetingConsentLabels,
 ): IMeetingRecording | undefined {
   if (!state) return undefined;
+  const recording = consentRecordingState(state.recording);
   const r = state.request;
   const needed = !!r && (state.mine ?? 'needed') === 'needed';
-  const said =
-    needed && r
-      ? consentProblem(r, l)
-        ? consentProblem(r, l) === 'facts'
-          ? l.requestUnavailable
-          : l.wordingMismatch
-        : l.promptAnnouncement(
-            r.scope === 'series' ? l.seriesTitle(consentText(r)) : l.callTitle,
-          )
+  const problem = needed && r ? consentProblem(r, l) : undefined;
+  const asked =
+    needed && r && !problem
+      ? l.promptAnnouncement(
+          r.scope === 'series' ? l.seriesTitle(consentText(r)) : l.callTitle,
+        )
+      : '';
+  // Joining while capture is (or may be) on: that first, then the request.
+  // The "can't be shown" line is its own status (the consent component):
+  // never said here too, and with capture off it says all there is.
+  const said = asked
+    ? capturing(recording)
+      ? `${consentStatusText(state, l)} ${asked}`
+      : asked
+    : problem && !capturing(recording)
+      ? ''
       : consentStatusText(state, l);
-  switch (state.recording) {
+  switch (recording) {
     case 'starting':
     case 'recording':
-      return { state: state.recording, spoken: said };
+      return { state: recording, spoken: said };
     case 'stopping':
+      return { state: recording, spoken: said };
     case 'unknown':
-      return { state: 'stopping', spoken: said };
+      return {
+        state: recording,
+        spoken: said,
+        label: word(l, 'recordingMayBeOn'),
+      };
     default:
-      return said ? { state: 'off', spoken: said } : undefined;
+      return said || problem ? { state: 'off', spoken: said } : undefined;
+  }
+}
+
+/**
+ * What the person is told about their last press, beside the prompt
+ * (`MeetingConsentClient.notice`, the consent component's `notice`).
+ */
+export type MeetingConsentNotice =
+  /** Refused because the request changed: NOT saved; the fresh request is shown. */
+  | 'changed'
+  /** A "no" not stored yet: retried until it is. */
+  | 'retrying'
+  /** A withdrawal not stored yet: retried until it is; recording stops only once it is saved. */
+  | 'retrying_withdrawal'
+  /** `retrying`, but this browser could not keep it: stay on the page until it is sent. */
+  | 'retrying_unkept'
+  /** `retrying_withdrawal`, but this browser could not keep it. */
+  | 'retrying_withdrawal_unkept'
+  /** Not saved, and retrying cannot help: the meeting is not there (a `not_found` refusal). */
+  | 'gone'
+  /** A "no" or withdrawal kept from another call is not saved there yet: being sent again. */
+  | 'elsewhere_not_saved'
+  /** A "no" or withdrawal kept from another call was refused there for good: not sent again. */
+  | 'elsewhere_refused'
+  | 'not_saved'
+  | 'unavailable'
+  | 'too_many'
+  | 'ask_open'
+  | 'ask_limit'
+  | 'ask_not_sent'
+  /** Asking refused as not allowed (`not_allowed`): trying again does not help. */
+  | 'ask_not_allowed';
+
+/**
+ * The sentence of a notice. `retrying_withdrawal` always says recording
+ * stops once saved. Give `recording` (the state's) for `retrying` and
+ * `unavailable`: they say recording is or stays off only while it is known
+ * to be off (`off`, `waiting`, `failed`). While capture is or may be on, or
+ * no state is given, they never do.
+ */
+export function consentNoticeText(
+  notice: MeetingConsentNotice,
+  l: IMeetingConsentLabels,
+  recording?: MeetingConsentRecordingState,
+): string {
+  switch (notice) {
+    case 'changed':
+      return l.noticeChanged;
+    case 'retrying_withdrawal':
+      return l.noticeRetryingWithdrawal;
+    case 'retrying':
+      // A "no": capture on (or maybe on, or not given) means it stops once
+      // this is saved; "stays off" only when it is known off.
+      return knownOff(recording)
+        ? l.noticeRetrying
+        : l.noticeRetryingWithdrawal;
+    case 'retrying_withdrawal_unkept':
+      return word(l, 'noticeRetryingWithdrawalUnkept');
+    case 'retrying_unkept':
+      return knownOff(recording)
+        ? word(l, 'noticeRetryingUnkept')
+        : word(l, 'noticeRetryingWithdrawalUnkept');
+    case 'gone':
+      return word(l, 'noticeGone');
+    case 'elsewhere_not_saved':
+      return word(l, 'noticeElsewhereNotSaved');
+    case 'elsewhere_refused':
+      return word(l, 'noticeElsewhereRefused');
+    case 'unavailable':
+      return knownOff(recording)
+        ? l.noticeUnavailable
+        : word(l, 'noticeUnavailableCapturing');
+    case 'too_many':
+      return l.noticeTooMany;
+    case 'ask_open':
+      return l.askOpen;
+    case 'ask_limit':
+      return l.askLimit;
+    case 'ask_not_sent':
+      return l.askNotSent;
+    case 'ask_not_allowed':
+      return word(l, 'askNotAllowed');
+    default:
+      return l.noticeNotSaved;
   }
 }

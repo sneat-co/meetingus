@@ -19,7 +19,7 @@ const (
 )
 
 // fakeCurl logs each request's URL (from the --config file) to $FAKE_LOG and
-// answers {"error": $FAKE_ERR} (or {}) with HTTP 200.
+// answers {"error": $FAKE_ERR} (or {}) with HTTP $FAKE_STATUS (default 200).
 const fakeCurl = `#!/usr/bin/env bash
 cfg=""
 while [ $# -gt 0 ]; do
@@ -29,7 +29,7 @@ done
 grep '^url = ' "$cfg" >>"$FAKE_LOG"
 cat >/dev/null
 if [ -n "${FAKE_ERR:-}" ]; then printf '{"error":"%s"}' "$FAKE_ERR"; else printf '{}'; fi
-printf '\n200'
+printf '\n%s' "${FAKE_STATUS:-200}"
 `
 
 type probeRun struct {
@@ -121,6 +121,52 @@ func TestProbeRefusesNonASCIIRoomUnderUTF8(t *testing.T) {
 	}
 }
 
+// Crafted environments that undo the script's LC_ALL=C pin (sneat-work#87
+// review 6891165709): the guards spell their classes out, so a UTF-8 locale
+// still matches no non-ASCII letter.
+func TestProbeGuardsHoldWhenTheLocalePinIsUndone(t *testing.T) {
+	dir := t.TempDir()
+	bashEnv := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return "BASH_ENV=" + p
+	}
+	crafted := map[string][]string{
+		"readonly LC_ALL": {bashEnv("readonly.sh", "readonly LC_ALL=en_US.UTF-8\n")},
+		"DEBUG trap":      {bashEnv("debug.sh", "trap 'LC_ALL=en_US.UTF-8' DEBUG\n")},
+		"exported export": {"BASH_FUNC_export%%=() { :; }", "BASH_FUNC_export()=() { :; }"},
+	}
+	for name, env := range crafted {
+		for _, room := range []string{"grouptest-é", "grouptest-ａ", "grouptest-ß"} {
+			r := runProbe(t, nil, append([]string{"LC_ALL=en_US.UTF-8", "LANG=en_US.UTF-8", "CALL_ROOM=" + room, "SESSION_A=a1", "SESSION_B=b1"}, env...)...)
+			if r.code != 2 || !strings.Contains(r.out, "CALL_ROOM must match") || strings.Contains(r.log, room) {
+				t.Errorf("%s %q: exit %d, requests %q\n%s", name, room, r.code, r.log, r.out)
+			}
+		}
+		r := runProbe(t, nil, append([]string{"LC_ALL=en_US.UTF-8", "CALL_ROOM=grouptest-call-1", "SESSION_A=é1", "SESSION_B=b1"}, env...)...)
+		if r.code != 2 || !strings.Contains(r.out, "SESSION_A and SESSION_B must match") {
+			t.Errorf("%s session: exit %d\n%s", name, r.code, r.out)
+		}
+	}
+}
+
+// The guards spell every character out: no range a locale could widen.
+func TestProbeGuardsHaveNoRanges(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("testdata", "live-stream-probe.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		for _, v := range []string{"SAFE_PATH=", "ROOM_NAME=", "SESSION_ID="} {
+			if strings.HasPrefix(line, v) && (strings.Contains(line, "a-z") || strings.Contains(line, "A-Z") || strings.Contains(line, "0-9")) {
+				t.Errorf("range in %s", line)
+			}
+		}
+	}
+}
+
 // The second layer: call() itself refuses a path not built from validated
 // parts. Its function text is taken from the script and run alone.
 func TestProbeCallRefusesUnsafePath(t *testing.T) {
@@ -188,5 +234,23 @@ start_body grouptest-a null good; start_body grouptest-a '["s1"]' good+bad`
 		!strings.Contains(lines[1], `"participants":{"video":["s1"],"audio":["s1"]}`) ||
 		strings.Contains(r.out, `"endpoints"`) {
 		t.Fatal(r.out)
+	}
+}
+
+// An account-level refusal anywhere must not look like a pass: exit 1.
+func TestProbeExitsNonZeroOnAuthFailure(t *testing.T) {
+	r := runProbe(t, nil, "FAKE_STATUS=401", "FAKE_ERR=authentication-error")
+	if r.code != 1 {
+		t.Errorf("401: exit %d, want 1\n%s", r.code, r.out)
+	}
+}
+
+func TestProbeExitCodeOnSuccessAndFailedCreate(t *testing.T) {
+	if r := runProbe(t, nil); r.code != 0 {
+		t.Errorf("200: exit %d, want 0\n%s", r.code, r.out)
+	}
+	// A room that cannot be created stops the run: nothing after it is valid.
+	if r := runProbe(t, nil, "FAKE_STATUS=404", "FAKE_ERR=not-found"); r.code != 1 {
+		t.Errorf("create 404: exit %d, want 1\n%s", r.code, r.out)
 	}
 }

@@ -52,6 +52,7 @@ const SECRET = 'SECRET-ENTRY-TOKEN-123';
       [viewOnly]="viewOnly()"
       [allowAudioOnly]="allowAudioOnly()"
       [roster]="roster()"
+      [fillScreen]="fill()"
       [showBack]="showBack()"
       [entryTimeoutMs]="timeoutMs()"
       [labels]="labels()"
@@ -88,6 +89,7 @@ class HostComponent {
   readonly allowAudioOnly = signal(true);
   readonly showBack = signal(true);
   readonly roster = signal<'auto' | 'always' | 'never'>('auto');
+  readonly fill = signal(false);
   readonly timeoutMs = signal(20000);
   readonly labels = signal<IMeetingRoomLabels>(MEETING_ROOM_LABELS_EN);
   readonly agenda = signal('Opening');
@@ -229,6 +231,9 @@ describe('MeetingRoomComponent', () => {
         roomRef: 'room-1',
         startCameraOn: true,
         credential: '[redacted]',
+        // The room's word for your own tile: an adapter that draws names
+        // never makes initials of it.
+        selfLabel: 'You',
       });
       expect(el.innerHTML).not.toContain(SECRET);
       expect(JSON.stringify(adapter.joinRequests)).not.toContain(SECRET);
@@ -781,7 +786,7 @@ describe('MeetingRoomComponent', () => {
         [{ state: 'starting' }, 'Recording is starting…'],
         [{ state: 'recording' }, 'Recording'],
         [{ state: 'stopping' }, 'Recording is stopping…'],
-        [{ state: 'unknown' }, 'Recording status unknown'],
+        [{ state: 'unknown' }, 'Recording may be on'],
       ];
       expect(q('[data-testid="recording"]')).toBeNull();
       for (const [rec, text] of states) {
@@ -793,6 +798,23 @@ describe('MeetingRoomComponent', () => {
         expect(q('[data-testid="live"]')?.children[1].textContent).toBe(text);
         expect(all('[aria-live]').length).toBe(1);
       }
+      // The consent set's own pill word, with its sentence said aloud.
+      host.recording.set({
+        state: 'unknown',
+        label: 'Aufnahme läuft möglicherweise',
+        spoken:
+          'Wir können nicht bestätigen, ob dieses Treffen aufgenommen wird.',
+      });
+      fixture.detectChanges();
+      expect(q('.stage [data-testid="recording"]')?.textContent?.trim()).toBe(
+        'Aufnahme läuft möglicherweise',
+      );
+      expect(
+        q('.stage [data-testid="recording"]')?.getAttribute('data-state'),
+      ).toBe('unknown');
+      expect(q('[data-testid="live"]')?.children[1].textContent).toBe(
+        'Wir können nicht bestätigen, ob dieses Treffen aufgenommen wird.',
+      );
       host.recording.set({ state: 'off' });
       fixture.detectChanges();
       expect(q('[data-testid="recording"]')).toBeNull();
@@ -886,6 +908,19 @@ describe('MeetingRoomComponent', () => {
     });
   });
 
+  describe('fill the screen', () => {
+    it('is off unless the host asks: a room in a sidebar or a modal keeps its container height', () => {
+      const room = q('sneat-meeting-room') as HTMLElement;
+      expect(room.hasAttribute('data-fill')).toBe(false);
+      host.fill.set(true);
+      fixture.detectChanges();
+      expect(room.getAttribute('data-fill')).toBe('');
+      host.fill.set(false);
+      fixture.detectChanges();
+      expect(room.hasAttribute('data-fill')).toBe(false);
+    });
+  });
+
   describe('people', () => {
     it('shows everyone in one strip with the speaker and pin marked', async () => {
       adapter.remoteParticipants = [
@@ -916,6 +951,21 @@ describe('MeetingRoomComponent', () => {
       (all('sneat-meeting-room-people button')[1] as HTMLElement).click();
       fixture.detectChanges();
       expect(adapter.focusedAlias).toBeUndefined();
+    });
+
+    it('shows your initials from your name, and no badge when the host\'s only name for you is "You"', async () => {
+      adapter.localDisplayName = 'Sam Hughes';
+      await enter();
+      const mine = () =>
+        q('sneat-meeting-room-people li:first-child button') as HTMLElement;
+      expect(mine().querySelector('.initials')?.textContent).toBe('SH');
+      expect(mine().querySelector('.name')?.textContent).toBe('You');
+      adapter.setParticipants([
+        { ...adapter.participants()[0], displayName: 'You' },
+      ]);
+      fixture.detectChanges();
+      expect(mine().querySelector('.initials')).toBeNull();
+      expect(mine().querySelector('.name')?.textContent).toBe('You');
     });
 
     it('drops the pin when that person leaves', async () => {
@@ -1082,7 +1132,7 @@ describe('MeetingRoomComponent', () => {
       expect(gear?.getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('scrolls the opened Settings panel into view (it opens under the row on phones)', async () => {
+    it('opens Settings over the stage with focus on its first picker, never scrolling the page', async () => {
       const scrolled: Element[] = [];
       const proto = HTMLElement.prototype as unknown as {
         scrollIntoView?: (o?: unknown) => void;
@@ -1098,7 +1148,14 @@ describe('MeetingRoomComponent', () => {
         q<HTMLButtonElement>('[data-testid="settings"]')?.click();
         fixture.detectChanges();
         await fixture.whenStable();
-        expect(scrolled).toEqual([q('sneat-meeting-room-settings')]);
+        expect(scrolled).toEqual([]);
+        expect(document.activeElement).toBe(q('[data-testid="camera-select"]'));
+        // Bounded to the room above the row: it scrolls, never leaves the screen.
+        expect(
+          q('sneat-meeting-room-settings')?.style.getPropertyValue(
+            '--smr-settings-max',
+          ),
+        ).toMatch(/^\d+px$/);
       } finally {
         proto.scrollIntoView = before;
       }
@@ -2643,6 +2700,36 @@ describe('MeetingRoomComponent', () => {
       host.recording.set({ state: 'recording' });
       fixture.detectChanges();
       expect(pill()?.classList.contains('pulse')).toBe(false);
+    });
+
+    it('peeks on Mute when hovered with a mouse, unless the peek is turned off', async () => {
+      const had = window.matchMedia;
+      window.matchMedia = ((m: string) =>
+        ({
+          matches: m === '(hover: hover) and (pointer: fine)',
+          media: m,
+        }) as MediaQueryList) as never;
+      try {
+        await enter();
+        const mic = () => q('[data-testid="mic-toggle"]') as HTMLElement;
+        const hover = () => {
+          const e = new Event('pointerenter');
+          Object.defineProperty(e, 'pointerType', { value: 'mouse' });
+          mic().dispatchEvent(e);
+          fixture.detectChanges();
+        };
+        hover();
+        expect(mic().classList.contains('peek')).toBe(true);
+        mic().querySelector('.flip')?.dispatchEvent(new Event('animationend'));
+        fixture.detectChanges();
+        expect(mic().classList.contains('peek')).toBe(false);
+        host.delight.set({ controlPeek: false });
+        fixture.detectChanges();
+        hover();
+        expect(mic().classList.contains('peek')).toBe(false);
+      } finally {
+        window.matchMedia = had;
+      }
     });
   });
   describe('control labels that fit', () => {
