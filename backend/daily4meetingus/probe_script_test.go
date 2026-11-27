@@ -54,6 +54,7 @@ printf '%s %s %s\n' "$method" "$path" "$shape" >>"$FAKE_LOG"
 
 status=${FAKE_STATUS:-200}
 error=${FAKE_ERR:-}
+info=
 case "${FAKE_SCENARIO:-}:$method:$path:$shape" in
 malformed:*:*/start:*) printf '<html>%s</html>\n200' "$RTMP_KEY"; exit 0 ;;
 multiple-bodies:*:*/start:*) printf '{}{}\n200'; exit 0 ;;
@@ -68,6 +69,12 @@ stop-refused:*:*/grouptest-call-1/live-streaming/stop:*) status=400; error=inval
 cleanup-fallback:*:*/grouptest-call-1/live-streaming/start:*) exit 56 ;;
 cleanup-fallback:*:*/grouptest-call-1/live-streaming/stop:json) status=400; error=invalid-request-error ;;
 cleanup-fallback:*:*/grouptest-call-1/live-streaming/stop:empty) status=404; error=not-found ;;
+no-stream-stop:*:*/grouptest-call-1/live-streaming/start:bad-key) status=400; error=invalid-request-error ;;
+no-stream-stop:*:*/grouptest-call-1/live-streaming/stop:*)
+	# Once the bad-key start was refused, nothing streams: Daily's 400.
+	if grep -q 'grouptest-call-1/live-streaming/start bad-key' "$FAKE_LOG"; then
+		status=400; error=invalid-request-error; info="room grouptest-call-1 does not have an active live stream"
+	fi ;;
 partial-start:*:*/grouptest-call-1/live-streaming/start:good-and-bad-keys) exit 56 ;;
 missing-active-call:*:*/grouptest-call-1/live-streaming/start:good-and-bad-keys) status=404; error=not-found ;;
 interrupt:*:*/grouptest-call-1/live-streaming/start:*) kill -TERM "$FAKE_PROBE_PID" ;;
@@ -80,7 +87,8 @@ echo-keys:*:*/start:*)
 	exit 0 ;;
 esac
 if [[ $method == DELETE && $status == 200 ]]; then printf '\n204'; exit 0; fi
-if [[ -n $error ]]; then printf '{"error":"%s"}' "$error"; else printf '{}'; fi
+if [[ -n $error && -n $info ]]; then printf '{"error":"%s","info":"%s"}' "$error" "$info"
+elif [[ -n $error ]]; then printf '{"error":"%s"}' "$error"; else printf '{}'; fi
 printf '\n%s' "$status"
 `
 
@@ -408,6 +416,14 @@ func TestProbeOfflineExpectedRefusals(t *testing.T) {
 		t.Errorf("stop fallback: exit %d\n%s", fallback.code, fallback.out)
 	}
 	assertProbeCleanup(t, fallback)
+
+	// Daily's answer to a stop with nothing streaming (README q40) confirms
+	// it: a refused Q38 start does not abort the probe at its stop.
+	noStream := runInCallProbe(t, "FAKE_SCENARIO=no-stream-stop")
+	if strings.Contains(noStream.out, "could not be confirmed") || !strings.Contains(noStream.out, "Q38 start, good + bad key") {
+		t.Errorf("no-stream stop: exit %d\n%s", noStream.code, noStream.out)
+	}
+	assertProbeCleanup(t, noStream)
 }
 
 func TestProbeOfflineInvalidResponses(t *testing.T) {

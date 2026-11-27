@@ -135,6 +135,8 @@ call() {
 		;;
 	esac
 	body=${out%$'\n'*}
+	# Kept for a decision about the answer, never printed.
+	LAST_BODY=$body
 	if [ "$STATUS" != 204 ] || [ -n "$body" ]; then
 		if ! ERR=$(safe_code "$body"); then
 			printf '%s -> HTTP %s error=- (invalid response body)\n' "$label" "$STATUS" >&2
@@ -232,18 +234,34 @@ if [ -n "${CALL_ROOM:-}" ]; then
 	(exec </dev/tty) 2>/dev/null || { echo "the in-call steps need an interactive terminal (an operator records the evidence)" >&2; exit 2; }
 fi
 
-# Always try both stop forms. HTTP 400 alone does not confirm cleanup while
-# the provider's no-stream response is still provisional (README q40).
+# no_active_stream BODY: the answer is Daily's 400 to a stop when nothing is
+# streaming (README q40, answered 2026-11-19): an invalid-request-error whose
+# info says the room has no active live stream. The same rule as
+# stoppedAlready in stream.go; nothing of the body is printed.
+no_active_stream() {
+	printf '%s' "$1" | jq -e '
+		.error == "invalid-request-error" and ((.info // "") | test(
+			"\\b(not|isn.t|no longer)( currently)? (live[- ]?)?streaming\\b|\\bno (active |running |ongoing |current )?(live[- ]?)?(stream|streaming|streams)\\b|\\bdoes not have an? (active|running) (live[- ]?)?stream\\b"; "i"))' >/dev/null 2>&1
+}
+
+# Always try both stop forms. A stop is confirmed by a 2xx, a 404, or Daily's
+# 400 saying nothing is streaming; any other 400 confirms nothing.
 stop_stream() {
 	local label=$1 target=$2 confirmed=0 failed=0
 	local path="/rooms/$target/live-streaming/stop"
 	if call "$label with instanceId" POST "$path" stop_body "$target"; then
-		case $STATUS in 2?? | 404) confirmed=1 ;; esac
+		case $STATUS in
+		2?? | 404) confirmed=1 ;;
+		400) if no_active_stream "$LAST_BODY"; then confirmed=1; fi ;;
+		esac
 	else
 		failed=1
 	fi
 	if call "$label without body" POST "$path"; then
-		case $STATUS in 2?? | 404) confirmed=1 ;; esac
+		case $STATUS in
+		2?? | 404) confirmed=1 ;;
+		400) if no_active_stream "$LAST_BODY"; then confirmed=1; fi ;;
+		esac
 	else
 		failed=1
 	fi
