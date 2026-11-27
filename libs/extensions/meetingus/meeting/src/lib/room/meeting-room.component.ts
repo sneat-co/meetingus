@@ -1259,9 +1259,13 @@ export class MeetingRoomComponent {
     }
     return { mic: a.micOn(), camera: a.cameraOn() };
   });
-  /** Video required, before an entry: the admission's value, else the input. */
+  /**
+   * Video required, before an entry: the admission's value, else the input.
+   * Never for a viewer: it sends no camera, so it cannot be cut off.
+   */
   private readonly requiredBefore = computed(
-    () => this.admittedRequired() ?? this.videoRequired(),
+    () =>
+      !this.viewOnly() && (this.admittedRequired() ?? this.videoRequired()),
   );
   /**
    * Only a call the host marks `group` cuts anyone off; a call of unknown
@@ -2338,12 +2342,19 @@ export class MeetingRoomComponent {
         // the page did not know requires video waits for the person's own
         // press on the joining notice; that press uses this entry.
         const admitted = entry.videoRequired;
+        const viewOnlyEntry = this.viewOnly();
         if (admitted !== undefined) this.admittedRequired.set(admitted);
-        if (admitted === true && !pageRequired && !rejoin && this.groupCall()) {
+        if (
+          admitted === true &&
+          !pageRequired &&
+          !rejoin &&
+          !viewOnlyEntry &&
+          this.groupCall()
+        ) {
           this.heldEntry = entry;
           return;
         }
-        this.entryRequired.set(admitted ?? pageRequired);
+        this.entryRequired.set(!viewOnlyEntry && (admitted ?? pageRequired));
         // A try the room cut off: whatever it left behind goes first.
         if (this.rejoinLeave) {
           await this.rejoinLeave;

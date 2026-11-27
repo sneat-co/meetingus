@@ -40,6 +40,7 @@ const BACK = "You're in. Your microphone is off — unmute when you're ready.";
         [presentNames]="presentNames()"
         [videoRequired]="videoRequired()"
         [callKind]="callKind()"
+        [viewOnly]="viewOnly()"
         [statusNote]="statusNote()"
         [allowAudioOnly]="allowAudioOnly()"
         [startCameraOn]="d === 'phone' ? false : startCameraOn()"
@@ -59,6 +60,7 @@ class HostComponent {
   readonly presentNames = signal<string[] | undefined>(undefined);
   readonly videoRequired = signal(true);
   readonly callKind = signal<MeetingCallKind | undefined>('group');
+  readonly viewOnly = signal(false);
   readonly statusNote = signal<string | undefined>(undefined);
   readonly allowAudioOnly = signal(false);
   readonly startCameraOn = signal(true);
@@ -178,6 +180,24 @@ describe('MeetingRoomComponent: video required', () => {
   });
 
   describe('AC video-required-entry', () => {
+    it('a viewer in a video-required group call is never asked for a camera nor cut off', async () => {
+      setup((h) => {
+        h.viewOnly.set(true);
+        h.admitted = true;
+      });
+      await tick();
+      expect(text('[data-testid="video-required-line"]')).toBeUndefined();
+      await press('entry');
+      expect(room().getAttribute('data-state')).toBe('joined');
+      expect(adapter.joinRequests[0]).toMatchObject({
+        startCameraOn: false,
+        viewOnly: true,
+      });
+      await tick(MEETING_CAMERA_ALLOWANCE_MS * 2);
+      expect(isCutOff()).toBe(false);
+      expect(adapter.receiving()).toBe(true);
+    });
+
     it('AC video-required-entry: X (videoRequired false) behaves exactly as today; P with a blocked camera is offered "Join without camera" and never cut off', async () => {
       setup((h) => {
         h.videoRequired.set(false);

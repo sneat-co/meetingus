@@ -483,6 +483,14 @@ async function waitForEvent(
   return null;
 }
 
+// An update names no composition: Daily rejects `composition_id` on
+// updateLiveStreaming (backend/daily4meetingus/testdata/README.md), so
+// only a start carries it.
+function updateLayoutFor(onAir, audioOn) {
+  const { composition_id: _start, ...layout } = layoutFor(onAir, audioOn);
+  return layout;
+}
+
 function layoutFor(onAir, audioOn) {
   // Allowlist, never a denylist: the compositor receives ONLY the tracks of
   // the listed session ids. The backstage session id is never listed, so its
@@ -699,7 +707,10 @@ async function fullRun() {
       const upd = Date.now();
       await host().page.evaluate(
         (layout) => window.call.updateLiveStreaming({ layout }),
-        layoutFor([guestP.sessionId], [host().sessionId, guestP.sessionId]),
+        updateLayoutFor(
+          [guestP.sessionId],
+          [host().sessionId, guestP.sessionId],
+        ),
       );
       const ack = await waitForEvent(
         host(),
@@ -708,8 +719,9 @@ async function fullRun() {
         15_000,
       );
       evidence.timings.updateCallToUpdatedEventMs = ack ? ack.atMs - upd : null;
-      evidence.findings.switchedTo =
-        'guest (same instance; no live-streaming-stopped/started between)';
+      evidence.findings.switchedTo = ack
+        ? 'guest (same instance; no live-streaming-stopped/started between)'
+        : 'NOT CONFIRMED: no live-streaming-updated within 15 s';
       await new Promise((r) => setTimeout(r, 20_000));
       await viewerShot(viewerPage, '2-guest-on-air');
     }
@@ -737,7 +749,7 @@ async function fullRun() {
     if (await holdUntil(phaseEnd(0.66))) {
       await host().page.evaluate(
         (layout) => window.call.updateLiveStreaming({ layout }),
-        layoutFor(
+        updateLayoutFor(
           [host().sessionId, guestP.sessionId],
           [host().sessionId, guestP.sessionId],
         ),
