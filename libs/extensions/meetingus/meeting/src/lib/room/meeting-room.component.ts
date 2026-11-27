@@ -746,6 +746,7 @@ export class MeetingRoomComponent {
   protected readonly sendBlocked = computed(
     () => this.viewOnly() || this.joinedViewOnly(),
   );
+  /**
    * The setup check before joining: "Check your camera and mic", with a
    * short why, then the preview, Camera and Microphone switches (what the
    * call starts with), the microphone's level, the device pickers and a

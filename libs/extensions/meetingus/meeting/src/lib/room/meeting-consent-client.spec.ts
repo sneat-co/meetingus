@@ -2728,7 +2728,7 @@ describe('MeetingConsentClient', () => {
 
     it('M1: a view without a recording value is "unknown"', async () => {
       const v = view('fresh') as Partial<IMeetingConsentView>;
-      delete v.recording;
+      delete (v as { recording?: unknown }).recording;
       await startWith(v as IMeetingConsentView);
       expect(client.state()?.recording).toBe('unknown');
     });

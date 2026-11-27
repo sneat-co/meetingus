@@ -225,6 +225,7 @@ export interface MeetingMediaAdapter {
    * `setCameraOn(true)` is called.
    */
   readonly cameraProblem?: Signal<IMeetingFailure | undefined>;
+  /**
    * Optional: how loud the person's own microphone is, 0 (silence) to 1,
    * while a preview started with `{ microphone: true }` runs (the setup
    * check's level bar). `undefined` when nothing is measured. Report it a
