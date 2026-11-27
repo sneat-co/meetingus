@@ -508,6 +508,33 @@ until the exit trap stops it.
 
     Evidence (founder run, date, account): not yet recorded.
 
+## Offline live-stream probe verification
+
+From the repository root, run the shell checks:
+
+```sh
+wb run -- bash -n backend/daily4meetingus/testdata/live-stream-probe.sh
+wb run -- shellcheck backend/daily4meetingus/testdata/live-stream-probe.sh
+```
+
+From `backend/`, run the focused probe suite with cached Go dependencies:
+
+```sh
+GOPROXY=off GOSUMDB=off wb run -- go test ./daily4meetingus -run '^TestProbe' -count=1
+```
+
+The tests use a fake `curl` and synthetic credentials. The in-call tests
+drive the operator prompts through a local PTY. The fixture checks the
+3-second connect and 8-second total timeout arguments and simulates a
+timeout after a partial response. The cleanup path makes at most two stop
+requests and one probe-room delete request. It attempts all required cleanup
+even if an earlier stop fails. A nonzero result marks an incomplete response,
+an unexpected status, a negative observation or unconfirmed cleanup. Expected
+400 and 404 responses still appear as evidence on the negative probes.
+
+Questions above still marked PROVISIONAL need live evidence under the
+existing gate; the offline checks only prove the probe's own behaviour.
+
 ## Answered by the first real Daily run (2026-11-13)
 
 Source: the qualification run report
