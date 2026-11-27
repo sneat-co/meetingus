@@ -338,14 +338,17 @@ func TestProbeErrorCodesAreAllowListed(t *testing.T) {
 func TestProbeStartBodyUsesRTMPURL(t *testing.T) {
 	fn := `export LC_ALL=C BAD_KEY=bad MAX_DURATION=600
 eval "$(sed -n -e '/^instance()/p' -e '/^layout_jq=/,/end)/p' -e '/^target_jq=/p' -e '/^start_body() {/,/^}/p' "$0")"
-start_body grouptest-a null good; start_body grouptest-a '["s1"]' good+bad`
+# The body carries the destination by design; mask it so the probe's
+# no-secret guard still holds for this run.
+{ start_body grouptest-a null good; start_body grouptest-a '["s1"]' good+bad; } |
+	sed -e "s#${RTMP_URL%/}#RTMP_URL#g" -e "s#${RTMP_KEY}#RTMP_KEY#g"`
 	r := runProbe(t, []string{"-c", fn, filepath.Join("testdata", "live-stream-probe.sh")})
 	lines := strings.Split(strings.TrimSpace(r.out), "\n")
 	if r.code != 0 || len(lines) != 2 {
 		t.Fatalf("exit %d\n%s", r.code, r.out)
 	}
-	if !strings.Contains(lines[0], `"rtmpUrl":"rtmp://ingest.invalid/live/`+probeRTMPKey+`"`) ||
-		!strings.Contains(lines[1], `"rtmpUrl":["rtmp://ingest.invalid/live/`+probeRTMPKey+`","rtmp://ingest.invalid/live/bad"]`) ||
+	if !strings.Contains(lines[0], `"rtmpUrl":"RTMP_URL/RTMP_KEY"`) ||
+		!strings.Contains(lines[1], `"rtmpUrl":["RTMP_URL/RTMP_KEY","RTMP_URL/bad"]`) ||
 		!strings.Contains(lines[1], `"participants":{"video":["s1"],"audio":["s1"]}`) ||
 		strings.Contains(r.out, `"endpoints"`) {
 		t.Fatal(r.out)
