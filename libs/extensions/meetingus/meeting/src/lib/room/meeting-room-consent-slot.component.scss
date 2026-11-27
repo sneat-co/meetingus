@@ -75,6 +75,18 @@
     border-radius: 0 var(--smr-radius, 12px) var(--smr-radius, 12px) 0;
     background: var(--smr-stage-panel);
     color: var(--smr-text);
+    /* A result or notice over the prompt takes its own height; the prompt
+       keeps the rest, so its foot stays on the stage. */
+    display: flex;
+    flex-direction: column;
+    > section {
+      flex: 1 1 0;
+      min-height: 0;
+      height: auto;
+    }
+    > .dismiss {
+      align-self: flex-start;
+    }
   }
   /* "Scroll for more", the one hint: over the text's foot. */
   :host ::ng-deep section .more {

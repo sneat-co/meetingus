@@ -1502,8 +1502,13 @@ export class MeetingRoomComponent {
     // a camera start they pressed before is dropped: they send nothing.
     effect(() => {
       if (!this.sendBlocked()) return;
+      const a = this.adapter();
       untracked(() => {
         this.cutOff.set(false);
+        // A camera start already asked of the adapter would still come on:
+        // a viewer's camera and microphone go off.
+        if (this.cameraStart() !== 'idle' || a.cameraOn()) a.setCameraOn(false);
+        if (a.micOn()) a.setMicOn(false);
         if (this.cameraStart() !== 'idle') this.endCameraStart();
       });
     });

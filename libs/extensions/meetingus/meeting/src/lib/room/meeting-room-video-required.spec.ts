@@ -215,6 +215,22 @@ describe('MeetingRoomComponent: video required', () => {
       expect(adapter.cameraOn()).toBe(false);
     });
 
+    it('a camera start in flight when the participant becomes a viewer never comes on', async () => {
+      setup();
+      await inCall();
+      await press('camera-toggle');
+      expect(isCutOff()).toBe(true);
+      adapter.holdNextCameraStart();
+      await press('turn-camera-on');
+      host.viewOnly.set(true);
+      await tick();
+      adapter.resumeCamera();
+      await tick(MEETING_CAMERA_ALLOWANCE_MS * 2);
+      expect(adapter.cameraOn()).toBe(false);
+      expect(adapter.micOn()).toBe(false);
+      expect(isCutOff()).toBe(false);
+    });
+
     it("a viewer at the press who joins as a participant has the call's requirement", async () => {
       setup((h) => {
         h.viewOnly.set(true);
