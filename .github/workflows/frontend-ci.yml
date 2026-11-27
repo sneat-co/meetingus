@@ -48,10 +48,30 @@ jobs:
         with:
           working-directory: '.'
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm exec playwright test --config=libs/extensions/meetingus/meeting/e2e/playwright.config.ts
+      - name: Chromium (every spec)
+        id: chromium
+        run: pnpm exec playwright test --config=libs/extensions/meetingus/meeting/e2e/playwright.config.ts --project=chromium
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() && steps.chromium.outcome == 'failure'
         with:
           name: meeting-e2e-results
           path: test-results/meeting-layout/
+          retention-days: 14
+      # The phone specs on WebKit (the `webkit` project): the room targets
+      # iPhone Safari, and Playwright's WebKit is the closest engine CI has
+      # (desktop Safari's, not iOS: no dynamic toolbars, safe areas or
+      # on-screen keyboard). Runs also when Chromium failed, so one run
+      # shows both verdicts.
+      - name: Install Playwright WebKit
+        if: ${{ !cancelled() && (success() || steps.chromium.outcome == 'failure') }}
+        run: pnpm exec playwright install --with-deps webkit
+      - name: WebKit (phone specs)
+        id: webkit
+        if: ${{ !cancelled() && (success() || steps.chromium.outcome == 'failure') }}
+        run: pnpm exec playwright test --config=libs/extensions/meetingus/meeting/e2e/playwright.config.ts --project=webkit
+      - uses: actions/upload-artifact@v7
+        if: failure() && steps.webkit.outcome == 'failure'
+        with:
+          name: meeting-webkit-results
+          path: test-results/meeting-webkit/
           retention-days: 14
