@@ -29,6 +29,22 @@ const shot = async (page: Page, name: string) => {
   await page.screenshot({ path: join(SHOTS, `${name}.png`) });
 };
 
+/**
+ * Waits until the room's layout motions have landed: a view change slides
+ * the column to its new place (meeting-room-motion.ts), and a box measured
+ * mid-slide is not where it lands. The spinner turns forever, so only
+ * finite animations are awaited.
+ */
+const settled = (page: Page) =>
+  page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+
 for (const [kind, w, h, extra] of SIZES) {
   test(`${kind} ${w}x${h}: slow hint without layout shift, timeout ending, Try again gets in`, async ({
     browser,
@@ -47,17 +63,7 @@ for (const [kind, w, h, extra] of SIZES) {
     const slow = page.locator('[data-testid="joining-slow"]');
     await expect(slow).toBeAttached();
     await expect(slow).toHaveCSS('visibility', 'hidden');
-    // Joining changes the view, and the column slides to its new place
-    // (meeting-room-motion.ts): measure where it lands, not mid-slide.
-    // The spinner turns forever, so only finite animations are awaited.
-    await page.evaluate(() =>
-      Promise.all(
-        document
-          .getAnimations()
-          .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
-          .map((a) => a.finished.catch(() => undefined)),
-      ),
-    );
+    await settled(page);
     const before = {
       words: await box(page, '[data-testid="joining"] > p'),
       slow: await box(page, '[data-testid="joining-slow"]'),
@@ -106,6 +112,7 @@ for (const [kind, w, h, extra] of SIZES) {
       'Try again',
       'Back to session',
     ]);
+    await settled(page);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth - innerWidth,
