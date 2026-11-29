@@ -3,8 +3,8 @@ package room4meetingus
 import (
 	"context"
 	"errors"
-	"slices"
 	"strconv"
+	"time"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
@@ -19,6 +19,14 @@ type slotKey struct {
 	slot  int
 }
 
+// slotCredentials are the credentials of one slot: the live ones on the gate
+// in gate order, the retired ones of the credential log, and whether the log
+// scan reached its end.
+type slotCredentials struct {
+	gate, log []CredentialEntry
+	complete  bool
+}
+
 // kindResolver gives an attributed session the kind of its own admission:
 // the participant entry keeps only the first admission's kind (and the
 // latest when it differs), so a person re-admitted under another kind has
@@ -29,30 +37,37 @@ type kindResolver struct {
 	ctx   context.Context
 	tx    dal.ReadTransaction
 	loc   Location
-	slots map[slotKey][]CredentialEntry
+	slots map[slotKey]slotCredentials
 	adms  map[string]*AdmissionRecord // by epoch/admission id
 }
 
-// credentials: the credentials of the slot of the epoch, live first.
-func (k *kindResolver) credentials(epoch int, gate *GateRecord, alias string, slot int) ([]CredentialEntry, error) {
+// credentials: the credentials of the slot of the epoch. Each must belong to
+// the participant (user, alias and slot); a retired one must also be stored
+// under its own admission id. The log scan reads one record more than
+// maxCredentialLogScan, so a longer history is reported as incomplete
+// instead of being cut silently.
+func (k *kindResolver) credentials(epoch int, gate *GateRecord, userID, alias string, slot int) (slotCredentials, error) {
 	key := slotKey{epoch, alias, slot}
-	if list, ok := k.slots[key]; ok {
-		return list, nil
+	if sc, ok := k.slots[key]; ok {
+		return sc, nil
 	}
-	var list []CredentialEntry
+	var sc slotCredentials
 	for _, cr := range gate.Credentials {
 		if cr.Alias == alias && cr.Slot == slot {
-			list = append(list, cr)
+			if cr.UserID != userID {
+				return sc, evidenceFault("credential %q of epoch %d belongs to another participant", cr.AdmissionID, epoch)
+			}
+			sc.gate = append(sc.gate, cr)
 		}
 	}
 	q := dal.From(dal.NewCollectionRef(credentialLogCollection, "", EpochKey(k.loc, epoch))).NewQuery().
-		WhereField("alias", dal.Equal, alias).WhereField("slot", dal.Equal, slot).Limit(maxCredentialLogScan).
+		WhereField("alias", dal.Equal, alias).WhereField("slot", dal.Equal, slot).Limit(maxCredentialLogScan + 1).
 		SelectIntoRecord(func() record.Record {
 			return record.NewRecordWithData(CredentialLogKey(k.loc, epoch, ""), &CredentialEntry{})
 		})
 	reader, err := k.tx.ExecuteQueryToRecordsReader(k.ctx, q)
 	if err != nil {
-		return nil, err
+		return sc, err
 	}
 	defer func() { _ = reader.Close() }()
 	for {
@@ -61,36 +76,68 @@ func (k *kindResolver) credentials(epoch int, gate *GateRecord, alias string, sl
 			break
 		}
 		if err != nil {
-			return nil, err
+			return sc, err
 		}
-		list = append(list, *r.Data().(*CredentialEntry))
+		cr := *r.Data().(*CredentialEntry)
+		if r.Key().ID != cr.AdmissionID || cr.Alias != alias || cr.Slot != slot || cr.UserID != userID {
+			return sc, evidenceFault("credential %q of epoch %d does not match its record or participant", cr.AdmissionID, epoch)
+		}
+		sc.log = append(sc.log, cr)
 	}
-	k.slots[key] = list
-	return list, nil
+	if sc.complete = len(sc.log) <= maxCredentialLogScan; !sc.complete {
+		sc.log = sc.log[:maxCredentialLogScan]
+	}
+	k.slots[key] = sc
+	return sc, nil
+}
+
+// candidates are the credentials that may explain a join, chosen as the
+// writer's attribute chooses (see connections.go): of the gate's live
+// credentials the first that covers the join, an active one winning over a
+// superseded one (fromGate). Only when the gate has none, the retired
+// credentials of the log that cover it; the writer takes the first in the
+// order its query happens to return, which is not stored, so credentials of
+// different kinds are a tie the reader cannot break (see kindOf). A
+// credential retired as not issued explains nothing.
+func (sc slotCredentials) candidates(joined time.Time) (list []CredentialEntry, fromGate bool) {
+	found, ok := CredentialEntry{}, false
+	for _, cr := range sc.gate {
+		if covers(cr, joined) && (!ok || cr.active() && !found.active()) {
+			found, ok = cr, true
+		}
+	}
+	if ok {
+		if found.RetiredBy == retiredNotIssued {
+			return nil, true
+		}
+		return []CredentialEntry{found}, true
+	}
+	for _, cr := range sc.log {
+		if cr.RetiredBy != retiredNotIssued && covers(cr, joined) {
+			list = append(list, cr)
+		}
+	}
+	return list, false
 }
 
 // kindOf resolves the kind of the session's own admission. revealed is false
-// when an admission that may explain the session was never revealed (the
-// session is then no attendance and the evidence is not final). A session no
-// credential explains, or whose credentials belong to admissions of
-// different kinds, is a permanent evidence fault: the kind is never guessed.
-func (k *kindResolver) kindOf(epoch int, gate *GateRecord, alias string, sf SessionFact) (c.ParticipantKind, bool, error) {
-	creds, err := k.credentials(epoch, gate, alias, sf.Slot)
+// when the evidence cannot name it yet, so the session is no attendance and
+// the room is not final: an admission that may explain the session was never
+// revealed; the credential history was longer than one scan, so the writer's
+// choice may lie beyond it; or several retired credentials of different kinds
+// cover the join, which the stored evidence cannot order the way the writer
+// did (a viewer and a speaker credential of one slot overlap around a kind
+// switch). A session no credential explains, an identity that disagrees with
+// the participant and an unknown kind are permanent evidence faults: the kind
+// is never guessed.
+func (k *kindResolver) kindOf(epoch int, gate *GateRecord, pe ParticipantEntry, sf SessionFact) (c.ParticipantKind, bool, error) {
+	sc, err := k.credentials(epoch, gate, pe.UserID, pe.Alias, sf.Slot)
 	if err != nil {
 		return "", false, err
 	}
-	var cands []CredentialEntry
-	for _, cr := range creds {
-		if cr.RetiredBy != retiredNotIssued && covers(cr, *sf.JoinAt) {
-			cands = append(cands, cr)
-		}
-	}
-	// A credential replaced by a newer one of the slot before the join
-	// cannot explain it while another one can.
-	if live := slices.DeleteFunc(slices.Clone(cands), func(cr CredentialEntry) bool {
-		return cr.SupersededAt != nil && !sf.JoinAt.Before(*cr.SupersededAt)
-	}); len(live) != 0 {
-		cands = live
+	cands, fromGate := sc.candidates(*sf.JoinAt)
+	if !fromGate && !sc.complete {
+		return "", false, nil
 	}
 	if len(cands) == 0 {
 		return "", false, evidenceFault("no credential explains session %q of epoch %d", sf.SessionID, epoch)
@@ -104,8 +151,14 @@ func (k *kindResolver) kindOf(epoch int, gate *GateRecord, alias string, sf Sess
 		if adm == nil || !joinedState(adm.State) {
 			return "", false, nil
 		}
-		if adm.Kind.Validate() != nil || kind != "" && kind != adm.Kind {
-			return "", false, evidenceFault("kind of session %q of epoch %d is ambiguous", sf.SessionID, epoch)
+		if adm.ID != cr.AdmissionID || adm.Epoch != epoch || adm.UserID != pe.UserID || adm.Alias != pe.Alias || adm.Slot != cr.Slot {
+			return "", false, evidenceFault("admission %q of epoch %d does not match its credential or participant", cr.AdmissionID, epoch)
+		}
+		if adm.Kind.Validate() != nil {
+			return "", false, evidenceFault("kind of session %q of epoch %d", sf.SessionID, epoch)
+		}
+		if kind != "" && kind != adm.Kind {
+			return "", false, nil
 		}
 		kind = adm.Kind
 	}

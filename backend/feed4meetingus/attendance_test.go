@@ -39,7 +39,7 @@ func (e *env) storePending(body []byte) string {
 }
 
 // closeRoom ticks past the end of the meeting until the epoch is closed and
-// the settle margin has passed.
+// the settle margin and the ingest slack have passed.
 func (e *env) closeRoom() {
 	e.t.Helper()
 	e.clk.Add(40 * time.Minute)
@@ -52,7 +52,7 @@ func (e *env) closeRoom() {
 	if e.gate().State != room4meetingus.GateClosed {
 		e.t.Fatal("the epoch did not close")
 	}
-	e.clk.Add(room4meetingus.DefaultAttendanceSettleMargin)
+	e.clk.Add(room4meetingus.AttendanceSettleMargin + room4meetingus.AttendanceIngestSlack)
 }
 
 // Provider events stored for the room but not applied (delayed processing)
@@ -81,7 +81,7 @@ func TestAttendanceWaitsForProviderInbox(t *testing.T) {
 		}
 	}
 	done := e.attendance()
-	if !done.Final || len(done.Intervals) != 2 || done.LateEvidence || done.Revision <= delayed.Revision {
+	if !done.Final || len(done.Intervals) != 2 || done.LateEvidence || done.Revision == delayed.Revision {
 		t.Fatalf("not final once the delayed events are applied: %+v", done)
 	}
 

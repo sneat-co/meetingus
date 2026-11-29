@@ -1221,27 +1221,62 @@ writes nothing.
   private to the product, carry no grant of access, and establish neither current
   presence nor paid time. They never become closed intervals without a provider leave.
   Consumers may ignore them.
-- `Final` only when every gate is closed (state `closed` with a real `ClosedAt`) for at
-  least the settle margin (`WithAttendanceSettleMargin`, default 15 minutes: the time a
-  delayed provider webhook of a session that never reached storage has to arrive), no
-  provider-inbox event for the room is received, unmatched or malformed
-  (`BlocksRoom`), no session a presence readback showed (`GateRecord.Shown`) lacks its
-  recorded leave, no gate holds an `Unresolved` connection marker or a `LiveSuperseded`
-  alias, every resolved marker matches its connection facts, and every document is
-  complete: no open or unattributed session and no `Gaps()` (overflow, join unknown,
-  duration unknown, conflict, lost leave, contradiction, any anomaly) and no
-  `OverflowJoins`. This is stricter than "no open session".
+- `Final` means settle-ready on the evidence stored so far, not immutable. It needs every
+  gate closed (state `closed` with a real `ClosedAt`) for `AttendanceSettleMargin` (15
+  minutes: the time a delayed provider webhook of a session that never reached storage has
+  to arrive) plus `AttendanceIngestSlack` (2 minutes), no provider-inbox event for the room
+  received, unmatched or malformed (`BlocksRoom`), no session a presence readback showed
+  (`GateRecord.Shown`) lacking its recorded leave, no gate holding an `Unresolved`
+  connection marker or a `LiveSuperseded` alias, every resolved marker matching its
+  connection facts, and every document complete: no open or unattributed session and no
+  `Gaps()` (overflow, join unknown, duration unknown, conflict, lost leave, contradiction,
+  any anomaly) and no `OverflowJoins`. This is stricter than "no open session". Both
+  durations are package constants, not options, so a configuration change cannot reclassify
+  an occurrence already reported; the owner may change them in code later.
+- Why the slack: lateness is judged on the receipt time `Ingest` reads on its first line,
+  but the event reaches storage only after parsing, verification and the inbox transaction.
+  An event received just before the cutoff could otherwise be stored just after a `Final`.
+  60 s is the usual request deadline of the hosts that run the webhook endpoint; the slack
+  doubles it to cover instance clock skew and one transaction retry.
 - Finality design: finality waits; nothing in the room flow is refused. A session whose
   first join receipt is later than the epoch's `ClosedAt` plus the margin is late
-  evidence: it is never an interval and never changes `Final`, and `LateEvidence` is set
-  for a manual review. Any other late evidence can only make the attendance non-final
-  again, never change an interval.
-- `Revision` = sum of gate `Seq` + over every document the sessions' `Joins + Leaves`
-  plus its `OverflowEvents` and its latest readback instant (ms), plus one per gate whose
-  settle margin has elapsed. Every stored event delivery, gate write and readback raises
-  it, and so does the margin elapsing, so it never decreases as evidence grows. A stored
-  but unapplied inbox event moves nothing; it can only turn `Final` off, and its read is
-  fenced by the product's transaction.
+  evidence: it is never an interval, and `LateEvidence` is set for a manual review. It can
+  still turn `Final` off until its leave arrives. After `Final`, late evidence may still
+  change intervals: a later or duplicate leave report moves a session's `End` (within the
+  one-second tolerance; more makes the attendance non-final). Each such change moves
+  `Revision`; the consumer compares it and reconciles (Commitius answers a later,
+  different figure with `usage_reconciliation_required`). The port keeps no snapshot,
+  because that would be new storage.
+- Known limitation (shown, then retired): only the latest presence readback of an alias is
+  stored (`GateRecord.Shown`). A session a readback showed but whose webhooks never arrived,
+  and which a later readback omitted until its credential retired, leaves no trace: the
+  room reads `Final` without it. `TestAttendanceShownThenRetiredSessionIsNotCounted` pins
+  this. Closing it needs observation history, which is new storage and not approved.
+- Kind attribution follows the writer's choice (`attribute`, connections.go): the first
+  covering credential of the gate (an active one wins over a superseded one); only without
+  one, the retired credentials of the log. Several retired credentials of different kinds
+  covering one join (a viewer and a speaker credential of one slot around a kind switch)
+  are a tie the stored evidence cannot break, so the session is not an interval and the
+  room is not `Final`. A credential history longer than one scan (100 records of one slot)
+  is read as incomplete, not final, never as "no credential explains the session". The
+  credential and the admission must carry the participant's identity (user, alias, slot,
+  epoch, id); any disagreement is an evidence fault.
+- `Revision` = sum of gate `Seq` + over every document the sessions' `Joins + Leaves` plus
+  its `OverflowEvents` and its latest readback instant (ms), plus one when a gate's settle
+  margin has elapsed and one when its slack has, plus `2^50` per gate with a blocking inbox
+  event. It is a change token: compare it for inequality, do not order it (a blocking event
+  clearing lowers it). Every stored event delivery, gate write, readback, blocker change
+  and the margin or slack elapsing moves it.
+- Read cost per call: the room, every gate, per gate one locator and one blocking-inbox
+  query, one connections document per participant (up to 800) and, per distinct slot with
+  an attributed session, one credential-log query and one admission read per credential,
+  all sequential: a handful of reads for a 1:1 call, several hundred for a full gate. The
+  tests run on the in-memory database, which cannot show how Firestore fences the empty
+  blocking-inbox query inside the product's transaction; that fencing is unverified.
+- Inbox retention: the planned deletion of malformed and unmatched events after 90 days
+  (feed4meetingus) removes their `blocksRoom` rows. It must never delete the rows of a room
+  whose occurrence is not yet settled, or `Attendance` would read `Final` without them.
+  Nothing is changed in operations; this is the constraint on the retention job.
 
 ## Later work (not in this package yet)
 

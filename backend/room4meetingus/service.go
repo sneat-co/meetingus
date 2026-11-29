@@ -51,9 +51,6 @@ func New(opts ...Option) (*Service, error) {
 	if cf.settle == 0 {
 		cf.settle = DefaultSettleTimeout
 	}
-	if cf.margin == 0 {
-		cf.margin = DefaultAttendanceSettleMargin
-	}
 	if cf.work == 0 {
 		cf.work = cf.admissionTTL + cf.claimTTL
 	}

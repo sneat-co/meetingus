@@ -21,42 +21,35 @@ func mustFault(t *testing.T, name string, a c.MeetingAttendance, err error) {
 
 func gateRoomName(epoch int) string { return fmt.Sprintf("grpt-%040d", epoch) }
 
-func TestAttendanceSettleMargin(t *testing.T) {
+// settled is the first instant a closed epoch can be Final.
+func settled(closed time.Time) time.Time {
+	return closed.Add(AttendanceSettleMargin + AttendanceIngestSlack)
+}
+
+func TestAttendanceSettleMarginAndSlack(t *testing.T) {
 	e := newEnv(t)
 	f := cleanFixture()
 	f.keepClock = true
 	f.store(e)
 	closed := *f.gates[0].ClosedAt
-	e.clk.Set(closed.Add(DefaultAttendanceSettleMargin - time.Second))
-	before := e.mustAttendance()
-	if before.Final || len(before.Intervals) != 2 {
-		t.Fatalf("final inside the margin: %+v", before)
+	e.clk.Set(closed.Add(AttendanceSettleMargin - time.Second))
+	inside := e.mustAttendance()
+	if inside.Final || len(inside.Intervals) != 2 {
+		t.Fatalf("final inside the margin: %+v", inside)
 	}
-	e.clk.Set(closed.Add(DefaultAttendanceSettleMargin))
+	e.clk.Set(closed.Add(AttendanceSettleMargin))
+	atMargin := e.mustAttendance()
+	if atMargin.Final || atMargin.Revision != inside.Revision+1 {
+		t.Fatalf("final at the margin, before the slack, or revision unchanged: %+v", atMargin)
+	}
+	e.clk.Set(settled(closed).Add(-time.Second))
+	if a := e.mustAttendance(); a.Final || a.Revision != atMargin.Revision {
+		t.Fatalf("final inside the slack: %+v", a)
+	}
+	e.clk.Set(settled(closed))
 	after := e.mustAttendance()
-	if !after.Final || after.Revision != before.Revision+1 || len(after.Intervals) != 2 {
-		t.Fatalf("not final at the margin, or revision unchanged: %+v", after)
-	}
-}
-
-func TestAttendanceCustomSettleMargin(t *testing.T) {
-	e := newEnv(t, WithAttendanceSettleMargin(time.Minute))
-	f := cleanFixture()
-	f.keepClock = true
-	f.store(e)
-	closed := *f.gates[0].ClosedAt
-	e.clk.Set(closed.Add(59 * time.Second))
-	if a := e.mustAttendance(); a.Final {
-		t.Fatal("final before the custom margin")
-	}
-	e.clk.Set(closed.Add(time.Minute))
-	if a := e.mustAttendance(); !a.Final {
-		t.Fatal("not final at the custom margin")
-	}
-	for _, d := range []time.Duration{-time.Second, time.Millisecond, 25 * time.Hour} {
-		if _, err := New(append(validOpts(), WithAttendanceSettleMargin(d))...); !errors.Is(err, ErrInvalidConfig) {
-			t.Fatal(d, err)
-		}
+	if !after.Final || after.Revision != atMargin.Revision+1 || len(after.Intervals) != 2 {
+		t.Fatalf("not final after the slack, or revision unchanged: %+v", after)
 	}
 }
 
@@ -118,7 +111,7 @@ func TestAttendanceShownSessionNeedsItsLeave(t *testing.T) {
 }
 
 func TestAttendanceLateEvidence(t *testing.T) {
-	cutoff := tStart.Add(50*time.Minute + DefaultAttendanceSettleMargin)
+	cutoff := tStart.Add(50*time.Minute + AttendanceSettleMargin)
 	late := func(id string, received time.Time, open bool) SessionFact {
 		s := closedSession(id, 1, tStart.Add(10*time.Minute), 5*time.Minute)
 		if open {
@@ -161,23 +154,28 @@ func TestAttendanceLateEvidence(t *testing.T) {
 func TestAttendanceRejectsInvalidStoredRecords(t *testing.T) {
 	sess := func(f *attFixture) *SessionFact { return &f.docs[1][0].Sessions[0] }
 	for name, mut := range map[string]func(*attFixture){
-		"session without an id":     func(f *attFixture) { sess(f).SessionID = "" },
-		"negative joins":            func(f *attFixture) { sess(f).Joins = -1; sess(f).Leaves = 3 },
-		"negative leaves":           func(f *attFixture) { sess(f).Leaves = -1; sess(f).Joins = 3 },
-		"no event counted":          func(f *attFixture) { sess(f).Joins, sess(f).Leaves = 0, 0 },
-		"negative overflow":         func(f *attFixture) { f.docs[1][0].OverflowEvents = -1 },
-		"slot zero":                 func(f *attFixture) { sess(f).Slot, sess(f).SlotMax = 0, 0 },
-		"max slot below slot":       func(f *attFixture) { sess(f).SlotMax = 0 },
-		"zero join instant":         func(f *attFixture) { sess(f).JoinAt = tp(time.Time{}) },
-		"leave without a count":     func(f *attFixture) { sess(f).Leaves = 0 },
-		"leave without a minimum":   func(f *attFixture) { sess(f).LeaveAtMin = nil },
-		"leave minimum after leave": func(f *attFixture) { sess(f).LeaveAtMin = tp(sess(f).LeaveAt.Add(time.Second)) },
-		"leave without a receipt":   func(f *attFixture) { sess(f).LeaveReceivedAt = nil },
-		"zero leave receipt":        func(f *attFixture) { sess(f).LeaveReceivedAt = tp(time.Time{}) },
-		"join without a maximum":    func(f *attFixture) { sess(f).JoinAtMax = nil },
-		"join maximum before join":  func(f *attFixture) { sess(f).JoinAtMax = tp(sess(f).JoinAt.Add(-time.Second)) },
-		"join without a receipt":    func(f *attFixture) { sess(f).JoinReceivedAt = nil },
-		"zero join receipt":         func(f *attFixture) { sess(f).JoinReceivedAt = tp(time.Time{}) },
+		"session without an id": func(f *attFixture) { sess(f).SessionID = "" },
+		"negative joins":        func(f *attFixture) { sess(f).Joins = -1; sess(f).Leaves = 3 },
+		"negative leaves":       func(f *attFixture) { sess(f).Leaves = -1; sess(f).Joins = 3 },
+		"no event counted":      func(f *attFixture) { sess(f).Joins, sess(f).Leaves = 0, 0 },
+		"no event counted, no leave": func(f *attFixture) {
+			*sess(f) = openSession("sC1", 1, tStart)
+			sess(f).Joins = 0
+		},
+		"a participant without a user id": func(f *attFixture) { f.gates[0].Participants[0].UserID = "" },
+		"negative overflow":               func(f *attFixture) { f.docs[1][0].OverflowEvents = -1 },
+		"slot zero":                       func(f *attFixture) { sess(f).Slot, sess(f).SlotMax = 0, 0 },
+		"max slot below slot":             func(f *attFixture) { sess(f).SlotMax = 0 },
+		"zero join instant":               func(f *attFixture) { sess(f).JoinAt = tp(time.Time{}) },
+		"leave without a count":           func(f *attFixture) { sess(f).Leaves = 0 },
+		"leave without a minimum":         func(f *attFixture) { sess(f).LeaveAtMin = nil },
+		"leave minimum after leave":       func(f *attFixture) { sess(f).LeaveAtMin = tp(sess(f).LeaveAt.Add(time.Second)) },
+		"leave without a receipt":         func(f *attFixture) { sess(f).LeaveReceivedAt = nil },
+		"zero leave receipt":              func(f *attFixture) { sess(f).LeaveReceivedAt = tp(time.Time{}) },
+		"join without a maximum":          func(f *attFixture) { sess(f).JoinAtMax = nil },
+		"join maximum before join":        func(f *attFixture) { sess(f).JoinAtMax = tp(sess(f).JoinAt.Add(-time.Second)) },
+		"join without a receipt":          func(f *attFixture) { sess(f).JoinReceivedAt = nil },
+		"zero join receipt":               func(f *attFixture) { sess(f).JoinReceivedAt = tp(time.Time{}) },
 		"leave before join": func(f *attFixture) {
 			sess(f).LeaveAt = tp(sess(f).JoinAt.Add(-time.Minute))
 			sess(f).LeaveAtMin = sess(f).LeaveAt
@@ -316,6 +314,8 @@ type kindCase struct {
 	docs  []SessionFact
 	pe    func(*ParticipantEntry)
 	live  bool // credentials sit on the gate, not in the credential log
+	// liveOnly: only these credentials sit on the gate, the rest in the log
+	liveOnly map[string]bool
 }
 
 func cred(adm string, slot int, from, to time.Duration) CredentialEntry {
@@ -338,9 +338,24 @@ func kindFixture(k kindCase) *attFixture {
 		k.pe(&f.gates[0].Participants[0])
 	}
 	f.creds = map[int][]CredentialEntry{1: k.creds}
-	f.adms = map[int][]AdmissionRecord{1: k.adms}
+	f.adms = map[int][]AdmissionRecord{1: slices.Clone(k.adms)}
+	for i, a := range f.adms[1] { // the writer stamps an admission with its alias and slot
+		if j := slices.IndexFunc(k.creds, func(cr CredentialEntry) bool { return cr.AdmissionID == a.ID }); j >= 0 {
+			f.adms[1][i].Alias, f.adms[1][i].Slot = k.creds[j].Alias, k.creds[j].Slot
+		}
+	}
 	if k.live {
 		f.gates[0].Credentials, f.creds = k.creds, nil
+	}
+	if k.liveOnly != nil {
+		f.creds = map[int][]CredentialEntry{}
+		for _, cr := range k.creds {
+			if k.liveOnly[cr.AdmissionID] {
+				f.gates[0].Credentials = append(f.gates[0].Credentials, cr)
+			} else {
+				f.creds[1] = append(f.creds[1], cr)
+			}
+		}
 	}
 	return f
 }
@@ -371,11 +386,24 @@ func TestAttendanceKindComesFromEachSessionsOwnAdmission(t *testing.T) {
 			docs: []SessionFact{closedSession("s1", 1, tStart, 10*min), closedSession("s2", 2, tStart.Add(20*min), 10*min),
 				closedSession("s3", 3, tStart.Add(41*min), 3*min)},
 		}, "s1:member,s2:mentor,s3:member"},
-		"viewer then speaker on one slot": {kindCase{
-			creds: []CredentialEntry{withSuperseded(cred("a1", 1, -time.Hour, 10*time.Hour), 20*min), cred("a2", 1, 19*min, 10*time.Hour)},
+		// the writer takes the active credential of the gate over a superseded one
+		"viewer then speaker on one slot, both live": {kindCase{
+			creds: []CredentialEntry{withSuperseded(live(cred("a1", 1, -time.Hour, 10*time.Hour)), 20*min), live(cred("a2", 1, 19*min, 10*time.Hour))},
+			adms:  []AdmissionRecord{adm("a1", c.KindViewer), adm("a2", c.KindSpeaker)},
+			docs:  []SessionFact{closedSession("s1", 1, tStart, 10*min), closedSession("s2", 1, tStart.Add(25*min), 10*min)},
+			live:  true,
+		}, "s1:viewer,s2:speaker"},
+		"viewer then speaker, retired, not overlapping": {kindCase{
+			creds: []CredentialEntry{cred("a1", 1, -time.Hour, 15*min), cred("a2", 1, 19*min, 10*time.Hour)},
 			adms:  []AdmissionRecord{adm("a1", c.KindViewer), adm("a2", c.KindSpeaker)},
 			docs:  []SessionFact{closedSession("s1", 1, tStart, 10*min), closedSession("s2", 1, tStart.Add(25*min), 10*min)},
 		}, "s1:viewer,s2:speaker"},
+		"a live credential wins over a retired one of another kind": {kindCase{
+			creds:    []CredentialEntry{cred("a1", 1, -time.Hour, 10*time.Hour), live(cred("a2", 1, -time.Hour, 10*time.Hour))},
+			adms:     []AdmissionRecord{adm("a1", c.KindMember), adm("a2", c.KindMentor)},
+			docs:     []SessionFact{closedSession("s1", 1, tStart, 10*min)},
+			liveOnly: map[string]bool{"a2": true},
+		}, "s1:mentor"},
 		"credentials live on the gate": {kindCase{
 			creds: []CredentialEntry{cred("a1", 1, -time.Hour, 10*time.Hour)},
 			adms:  []AdmissionRecord{adm("a1", c.KindMentor)},
@@ -404,6 +432,12 @@ func TestAttendanceKindComesFromEachSessionsOwnAdmission(t *testing.T) {
 	}
 }
 
+// live is a credential still on the gate: not retired.
+func live(cr CredentialEntry) CredentialEntry {
+	cr.RetiredAt, cr.RetiredBy = nil, ""
+	return cr
+}
+
 func withSuperseded(cr CredentialEntry, at time.Duration) CredentialEntry {
 	cr.SupersededAt = tp(tStart.Add(at))
 	return cr
@@ -420,9 +454,6 @@ func TestAttendanceKindFailsClosed(t *testing.T) {
 		return kindCase{creds: creds, adms: adms, docs: []SessionFact{closedSession("s1", 1, tStart, 10*min)}}
 	}
 	for name, k := range map[string]kindCase{
-		"two admissions of different kinds explain one join": one(
-			[]CredentialEntry{cred("a1", 1, -time.Hour, 10*time.Hour), cred("a2", 1, -time.Hour, 10*time.Hour)},
-			[]AdmissionRecord{adm("a1", c.KindMember), adm("a2", c.KindMentor)}),
 		"no credential explains the session": one(nil, nil),
 		"only a credential not issued": one([]CredentialEntry{notIssued(cred("a1", 1, -time.Hour, 10*time.Hour))},
 			[]AdmissionRecord{adm("a1", c.KindMember)}),
@@ -430,9 +461,6 @@ func TestAttendanceKindFailsClosed(t *testing.T) {
 		"credential expired before the join": one([]CredentialEntry{cred("a1", 1, -2*time.Hour, -time.Hour)}, []AdmissionRecord{adm("a1", c.KindMember)}),
 		"credential not yet valid":           one([]CredentialEntry{cred("a1", 1, time.Hour, 2*time.Hour)}, []AdmissionRecord{adm("a1", c.KindMember)}),
 		"admission of an unknown kind":       one([]CredentialEntry{cred("a1", 1, -time.Hour, 10*time.Hour)}, []AdmissionRecord{adm("a1", "wizard")}),
-		"both superseded before the join": one([]CredentialEntry{withSuperseded(cred("a1", 1, -time.Hour, 10*time.Hour), -time.Minute),
-			withSuperseded(cred("a2", 1, -time.Hour, 10*time.Hour), -time.Minute)},
-			[]AdmissionRecord{adm("a1", c.KindMember), adm("a2", c.KindMentor)}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -441,15 +469,75 @@ func TestAttendanceKindFailsClosed(t *testing.T) {
 			mustFault(t, name, a, err)
 		})
 	}
-	// the same ambiguity makes open evidence a fault too
+}
+
+// Several retired credentials of different kinds cover one join: the
+// writer's choice among them is not stored, so the kind is not guessed and
+// the room is not final (no permanent fault).
+func TestAttendanceKindTieIsNotFinal(t *testing.T) {
+	min := time.Minute
+	tie := func(docs ...SessionFact) kindCase {
+		return kindCase{creds: []CredentialEntry{cred("a1", 1, -time.Hour, 10*time.Hour), withSuperseded(cred("a2", 1, -time.Hour, 10*time.Hour), -time.Minute)},
+			adms: []AdmissionRecord{adm("a1", c.KindMember), adm("a2", c.KindMentor)}, docs: docs}
+	}
 	e := newEnv(t)
-	f := kindFixture(one([]CredentialEntry{cred("a1", 1, -time.Hour, 10*time.Hour), cred("a2", 1, -time.Hour, 10*time.Hour)},
-		[]AdmissionRecord{adm("a1", c.KindMember), adm("a2", c.KindMentor)}))
-	f.docs[1][0].Sessions = []SessionFact{openSession("s1", 1, tStart)}
+	kindFixture(tie(closedSession("s1", 1, tStart, 10*min))).store(e)
+	a := e.mustAttendance()
+	if a.Final || len(a.Intervals) != 0 {
+		t.Fatalf("%+v", a)
+	}
+	// the same tie leaves the open connections unknown
+	e = newEnv(t)
+	f := kindFixture(tie(openSession("s1", 1, tStart)))
 	f.gates[0].State, f.gates[0].ClosedAt = GateOpen, nil
 	f.store(e)
-	a, err := e.attendance(attendanceSubject)
-	mustFault(t, "open ambiguity", a, err)
+	if a := e.mustAttendance(); a.Final || a.OpenConnectionsKnown {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// More credentials of one slot than one scan reads: the writer's choice may
+// lie beyond it, so the room is incomplete (not final), never a false "no
+// credential explains the session". A gate credential needs no scan.
+func TestAttendanceCredentialHistoryBeyondOneScan(t *testing.T) {
+	min := time.Minute
+	for name, tc := range map[string]struct {
+		n     int
+		final bool
+	}{"exactly one scan": {maxCredentialLogScan, true}, "one record more": {maxCredentialLogScan + 1, false}} {
+		t.Run(name, func(t *testing.T) {
+			k := kindCase{docs: []SessionFact{closedSession("s1", 1, tStart, 10*min)}}
+			for i := 0; i < tc.n; i++ {
+				id := fmt.Sprintf("a%03d", i)
+				// all but one expired before the join
+				from, to := -3*time.Hour, -2*time.Hour
+				if i == tc.n/2 {
+					from, to = -time.Hour, 10*time.Hour
+				}
+				k.creds = append(k.creds, cred(id, 1, from, to))
+				k.adms = append(k.adms, adm(id, c.KindMember))
+			}
+			e := newEnv(t)
+			kindFixture(k).store(e)
+			a, err := e.attendance(attendanceSubject)
+			if err != nil || a.Final != tc.final || len(a.Intervals) != map[bool]int{true: 1}[tc.final] {
+				t.Fatalf("%+v %v", a, err)
+			}
+		})
+	}
+	t.Run("a live credential decides without the scan", func(t *testing.T) {
+		k := kindCase{docs: []SessionFact{closedSession("s1", 1, tStart, 10*min)}, liveOnly: map[string]bool{"a1": true},
+			creds: []CredentialEntry{live(cred("a1", 1, -time.Hour, 10*time.Hour))}, adms: []AdmissionRecord{adm("a1", c.KindMember)}}
+		for i := 0; i <= maxCredentialLogScan; i++ {
+			k.creds = append(k.creds, cred(fmt.Sprintf("old%03d", i), 1, -3*time.Hour, -2*time.Hour))
+		}
+		f := kindFixture(k)
+		e := newEnv(t)
+		f.store(e)
+		if a := e.mustAttendance(); !a.Final || intervalKinds(a) != "s1:member" {
+			t.Fatalf("%+v", a)
+		}
+	})
 }
 
 func TestAttendanceUnrevealedAdmissionIsNoInterval(t *testing.T) {
@@ -636,7 +724,7 @@ func TestAttendanceFinalityRealCloseWithLateWebhooks(t *testing.T) {
 	if before.Final || len(before.Intervals) != 2 {
 		t.Fatalf("final at the close: %+v", before)
 	}
-	e.clk.Set(closed.ClosedAt.Add(DefaultAttendanceSettleMargin))
+	e.clk.Set(settled(*closed.ClosedAt))
 	settled := e.mustAttendance()
 	if !settled.Final || len(settled.Intervals) != 2 || settled.LateEvidence {
 		t.Fatalf("not final after the margin: %+v", settled)
@@ -697,7 +785,7 @@ func TestAttendanceKindChangeWithinOneEpoch(t *testing.T) {
 	e.clk.Set(tStart.Add(30 * time.Minute))
 	e.mustApply(in("sessMentor", slot, 12*time.Minute, 30*time.Minute, true))
 	closed := (&probeRoom{e: e}).closeRoom()
-	e.clk.Set(closed.ClosedAt.Add(DefaultAttendanceSettleMargin))
+	e.clk.Set(settled(*closed.ClosedAt))
 	a := e.mustAttendance()
 	if !a.Final || intervalKinds(a) != "sessMember:member,sessMentor:mentor" {
 		t.Fatalf("%s %+v", intervalKinds(a), a)
@@ -717,7 +805,7 @@ func TestAttendanceAppliesEventsAfterTickClose(t *testing.T) {
 	if a := e.mustAttendance(); a.Final || len(a.Intervals) != 2 {
 		t.Fatalf("inside the margin: %+v", a)
 	}
-	e.clk.Set(closed.ClosedAt.Add(DefaultAttendanceSettleMargin))
+	e.clk.Set(settled(*closed.ClosedAt))
 	if a := e.mustAttendance(); !a.Final || len(a.Intervals) != 2 || a.LateEvidence {
 		t.Fatalf("%+v", a)
 	}

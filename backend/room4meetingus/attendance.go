@@ -29,24 +29,30 @@ func evidenceFault(format string, args ...any) error {
 // provider-inbox check, the connections document of every participant alias
 // of each gate (the gate caps participants at MaxGateEntries) and, per
 // attributed session, the credentials of its slot and their admissions.
-// Mismatched identity, an invalid stored record, duplicate session evidence
-// within an epoch or an unattributable kind is a permanent evidence fault
-// (errors.Is c.ErrAttendanceEvidence); a failed read is returned as it is.
+// Mismatched identity (room, gate, locator, connections, credential and
+// admission against the participant), an invalid stored record, duplicate
+// session evidence within an epoch or an unattributable kind is a permanent
+// evidence fault (errors.Is c.ErrAttendanceEvidence); a failed read is
+// returned as it is.
 //
 // An unbound product or a malformed subject is ErrInvalidRequest. No room
-// record: Entered and Final false, no intervals. Final needs every epoch
-// closed for the settle margin (WithAttendanceSettleMargin), no blocking
-// provider event, no shown session without a leave and complete evidence
-// (see complete and finalGate). Intervals are the closed, attributed
-// sessions of revealed admissions, each with the kind of its own admission
-// (unattributed, unrevealed and late ones never count), sorted by
-// c.CompareIntervals. Open evidence uses only the current epoch and never
-// adds an interval or infers a leave. Revision is the sum of the gates' Seq
-// plus, over every connections document, its sessions' Joins+Leaves, its
-// OverflowEvents and the instant (ms) of its latest presence readback, plus
-// one per epoch whose settle margin has elapsed: every stored event
-// delivery, gate write and readback raises it, and so does the passing of
-// the margin.
+// record: Entered and Final false, no intervals. Final means settle-ready on
+// the evidence so far, not immutable: it needs every epoch closed for
+// AttendanceSettleMargin plus AttendanceIngestSlack, no blocking provider
+// event, no shown session without a leave and complete evidence (see
+// complete and finalGate). Evidence stored after Final (a later leave report
+// of a session, a duplicate, a new epoch) may still change intervals; every
+// such change moves Revision, so the consumer compares Revision and
+// reconciles. Intervals are the closed, attributed sessions of revealed
+// admissions, each with the kind of its own admission (unattributed,
+// unrevealed and late ones never count), sorted by c.CompareIntervals. Open
+// evidence uses only the current epoch and never adds an interval or infers
+// a leave. Revision sums the gates' Seq and, over every connections
+// document, its sessions' Joins+Leaves, its OverflowEvents and the instant
+// (ms) of its latest presence readback; it adds one when the settle margin
+// has elapsed, one when the slack has, and blockedRevision per gate with a
+// blocking inbox event. Every input of the output moves it, but it is a
+// change token to compare for inequality, not a counter to order.
 func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c.MeetingAttendance, error) {
 	loc := subjectLocation(sub)
 	if err := s.bound(loc); err != nil {
@@ -118,8 +124,11 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 		out.Revision += int64(g.Seq)
 		gateFinal := finalGate(g)
 		if g.closedAtSet() {
-			epoch.cutoff = g.ClosedAt.Add(s.cf.margin)
+			epoch.cutoff = g.ClosedAt.Add(AttendanceSettleMargin)
 			if !now.Before(epoch.cutoff) {
+				out.Revision++
+			}
+			if !now.Before(epoch.cutoff.Add(AttendanceIngestSlack)) {
 				out.Revision++
 			} else {
 				gateFinal = false
@@ -130,7 +139,10 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 		if err != nil {
 			return c.MeetingAttendance{}, err
 		}
-		final = final && !blocked
+		if blocked {
+			final = false
+			out.Revision += blockedRevision
+		}
 		for _, pe := range g.Participants {
 			d := aliasDoc{epoch: i + 1, pe: pe, doc: &ConnectionsRecord{}}
 			d.rec = record.NewRecordWithData(ConnectionsKey(loc, i+1, pe.Alias), d.doc)
@@ -152,7 +164,7 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 	openKnown := current.State == GateOpen && current.ClosingAt == nil && current.ClosedAt == nil &&
 		current.Account == s.cf.account && current.Mode == string(s.cf.mode) &&
 		!current.HasUnresolvedConnections() && len(current.LiveSuperseded) == 0 && len(current.Ejections) == 0
-	kinds := &kindResolver{ctx: ctx, tx: tx, loc: loc, slots: map[slotKey][]CredentialEntry{}, adms: map[string]*AdmissionRecord{}}
+	kinds := &kindResolver{ctx: ctx, tx: tx, loc: loc, slots: map[slotKey]slotCredentials{}, adms: map[string]*AdmissionRecord{}}
 	var open []c.OpenConnection
 	for _, d := range docs {
 		if !d.rec.Exists() { // any stored marker for this alias remains pending
@@ -176,7 +188,7 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 			if d.pe.Pending {
 				return "", false, nil
 			}
-			return kinds.kindOf(d.epoch, gates[d.epoch-1], d.pe.Alias, sf)
+			return kinds.kindOf(d.epoch, gates[d.epoch-1], d.pe, sf)
 		}
 		if openKnown && d.epoch == current.Epoch {
 			var err error
@@ -235,6 +247,11 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 	}
 	return out, nil
 }
+
+// blockedRevision is what a gate with a blocking provider event adds to
+// Revision: far above every counter, so an event that appears or is applied
+// (which also raises the counters by at least one) never nets to no change.
+const blockedRevision = int64(1) << 50
 
 // blockingInbox reports a provider event stored for the room that keeps its
 // facts incomplete (received, unmatched or malformed: see feed4meetingus).

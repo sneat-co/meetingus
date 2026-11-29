@@ -51,11 +51,21 @@ const (
 	MaxGateEntries = 800
 	// DefaultSettleTimeout bounds a final settle transaction (WithSettleTimeout).
 	DefaultSettleTimeout = 10 * time.Second
-	// DefaultAttendanceSettleMargin is how long after an epoch closes its
-	// attendance stays non-final, so a delayed provider webhook of a session
-	// that never reached storage still lands before a product settles on it
-	// (WithAttendanceSettleMargin).
-	DefaultAttendanceSettleMargin = 15 * time.Minute
+	// AttendanceSettleMargin is how long after an epoch closes its attendance
+	// stays non-final, and the instant a session first reported later is late
+	// evidence: a delayed provider webhook of a session that never reached
+	// storage has this long to arrive before a product settles on it. A
+	// package constant on purpose: a runtime option would let a config change
+	// reclassify occurrences already reported. The owner may change it later.
+	AttendanceSettleMargin = 15 * time.Minute
+	// AttendanceIngestSlack is added to the margin before attendance turns
+	// Final. Lateness is judged on the receipt time Ingest reads on its first
+	// line, but the event reaches storage only after parsing, verification and
+	// the inbox transaction, so an event received just before the cutoff may be
+	// stored just after it. The slack is longer than any ingest can take: 60 s
+	// is the usual request deadline of the hosts that run the webhook endpoint,
+	// doubled to cover instance clock skew and one transaction retry.
+	AttendanceIngestSlack = 2 * time.Minute
 	// ProviderInboxCollection is the collection of stored provider events
 	// (ext/meetingus/providerInbox); feed4meetingus owns its records.
 	ProviderInboxCollection = "providerInbox"
@@ -289,7 +299,6 @@ type config struct {
 	readback     time.Duration
 	confirm      time.Duration
 	limiter      RateLimiter
-	margin       time.Duration // attendance stays non-final this long after a close
 	sweep        time.Duration // the longest an open epoch goes without a lifecycle sweep (Tick)
 	feed         *ProviderFeed
 	invalidate   func(context.Context, c.Subject)
@@ -469,12 +478,6 @@ func WithRateLimiter(l RateLimiter) Option { return func(cf *config) { cf.limite
 // revocation trigger (5s..10min, default DefaultSweepInterval).
 func WithSweepInterval(d time.Duration) Option { return func(cf *config) { cf.sweep = d } }
 
-// WithAttendanceSettleMargin sets how long after an epoch closes its
-// attendance (Service.Attendance) stays non-final and how long a session
-// first reported later is treated as late evidence (1s..24h, default
-// DefaultAttendanceSettleMargin).
-func WithAttendanceSettleMargin(d time.Duration) Option { return func(cf *config) { cf.margin = d } }
-
 // WithSleep replaces the wait used between polls (tests).
 func WithSleep(f func(context.Context, time.Duration) error) Option {
 	return func(cf *config) { cf.sleep = f }
@@ -492,7 +495,7 @@ func (cf *config) validate() error {
 		within(cf.poll, time.Millisecond, 5*time.Second) && within(cf.work, 10*time.Second, 10*time.Minute) &&
 		within(cf.readback, time.Second, time.Minute) &&
 		within(cf.confirm, max(5*time.Second, cf.readback), 5*time.Minute) && within(cf.settle, time.Second, time.Minute) && cf.limiter != nil &&
-		within(cf.sweep, 5*time.Second, 10*time.Minute) && within(cf.margin, time.Second, 24*time.Hour) && p.ValidRoomNamePrefix(cf.roomPrefix)
+		within(cf.sweep, 5*time.Second, 10*time.Minute) && p.ValidRoomNamePrefix(cf.roomPrefix)
 	// a binding that admits viewers needs live receive updates: without
 	// them a viewer would keep receiving whoever was on stage at entry
 	_, receives := cf.transport.(p.ReceiveUpdater)

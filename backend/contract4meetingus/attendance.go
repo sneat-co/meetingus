@@ -41,26 +41,41 @@ type OpenConnection struct {
 // read by AttendanceSource.
 //
 //   - Entered: a room record exists for the subject (someone was admitted).
-//   - Final: the evidence is complete and no further evidence is expected:
-//     every epoch of the room has been closed for at least the settle
-//     margin, no provider event for the room is stored but unapplied
-//     (pending, unmatched or malformed), no session a presence readback
-//     showed lacks its leave, and no connection is open, unresolved,
-//     conflicting, overflowed, of unknown duration, unattributed,
+//   - Final: settle-ready on the evidence stored so far. It is NOT a promise
+//     that the evidence is immutable. Every epoch of the room has been closed
+//     for the settle margin plus an ingest slack (room4meetingus
+//     AttendanceSettleMargin, 15 minutes, and AttendanceIngestSlack, 2
+//     minutes, both fixed constants), no provider event for the room is
+//     stored but unapplied (pending, unmatched or malformed), no session a
+//     presence readback showed lacks its leave, and no connection is open,
+//     unresolved, conflicting, overflowed, of unknown duration, unattributed,
 //     unrevealed or otherwise anomalous. Only a Final attendance may settle
 //     money; a non-final one may still change.
-//   - After Final, Intervals never change: a session whose first join
-//     receipt is later than the epoch's close plus the settle margin is late
-//     evidence. It is never an interval and never affects Final; it sets
-//     LateEvidence so the product can route it to a manual review. Other
-//     late evidence (a duplicate or conflicting report) can only make the
-//     attendance non-final again, never alter an interval.
-//   - Revision never decreases as evidence grows and rises with every gate
-//     write, every stored event delivery, every presence readback and when
-//     an epoch's settle margin elapses (a product may keep the revision it
-//     settled on and ignore an equal one). A provider event that is stored
-//     but not yet applied does not move it; it can only turn Final off, and
-//     the read of it is fenced by the product's transaction.
+//   - After Final, late evidence may still change Intervals: a later or
+//     duplicate leave report of a session moves its End (within the one-second
+//     tolerance; a larger difference makes the attendance non-final again) and
+//     a stored provider event can turn Final off. A session whose first join receipt is later than the
+//     epoch's close plus the settle margin is late evidence: it is never an
+//     interval, and it sets LateEvidence; it can still turn Final off until
+//     its leave arrives. Every change of the output moves Revision, so a
+//     consumer that settled on a Revision compares it on its next read and
+//     reconciles when it differs (Commitius answers a later, different figure
+//     with usage_reconciliation_required). The port keeps no snapshot: that
+//     would be new storage.
+//   - Known limitation: a session a presence readback showed but whose
+//     webhooks never arrived, and which a later readback replaced, is not
+//     counted. Only the latest readback of an alias is stored, so such a
+//     session leaves no trace once its credential retires.
+//   - Retention: the provider inbox must not delete the blocking rows
+//     (blocksRoom) of a room whose occurrence is not yet settled, or the
+//     room would read Final without the event.
+//   - Revision is a change token: it differs whenever any input of the output
+//     changed (a gate write, an event delivery of any session including a
+//     later leave, an overflowed event, a presence readback, a blocking
+//     provider event appearing or clearing, the settle margin or the slack
+//     elapsing). Compare it for inequality; do not order it, because clearing
+//     a blocking event lowers it. A provider event that is stored but not yet
+//     applied can only turn Final off.
 //   - Intervals: the closed, attributed connections only, sorted by (Epoch,
 //     Start, SessionID). A connection no credential explains, or whose
 //     credential was never revealed, is never an interval. Present (partial)
@@ -76,11 +91,15 @@ type OpenConnection struct {
 //     that settles on Intervals and Final alone may ignore it.
 //
 // Call Attendance before any write in the transaction (a datastore may
-// reject a read after a write). It reads the room, every epoch gate (at most
-// 8), the provider locator and blocking-event check of each, the connections
-// of every participant of each gate (up to 800) and, per attributed session,
-// its credential and admission; a product with a large room should budget
-// for that.
+// reject a read after a write). Read cost per call: the room, every epoch gate
+// (at most 8), per gate one provider locator and one blocking-event query,
+// one connections document per participant of each gate (up to 800) and, per
+// distinct slot with an attributed session, one credential-log query and one
+// admission read per credential, all sequential: a few reads for a 1:1 call,
+// several hundred for a full gate. The tests run on an in-memory database,
+// which cannot show how Firestore fences an empty blocking-event query (a
+// document inserted into the range of a query that returned no rows); that
+// fencing by the product's transaction is unverified.
 type MeetingAttendance struct {
 	Subject
 	Entered bool // a room record exists for the subject
@@ -88,7 +107,7 @@ type MeetingAttendance struct {
 	// LateEvidence: a session was first reported after the close plus the
 	// settle margin and was left out of Intervals.
 	LateEvidence bool
-	Revision     int64                // never decreases as evidence grows
+	Revision     int64                // change token: differs whenever the evidence changed (do not order)
 	Intervals    []ConnectionInterval // closed, attributed connections only, sorted
 
 	OpenConnectionsKnown bool

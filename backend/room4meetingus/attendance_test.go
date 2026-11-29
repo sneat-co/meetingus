@@ -161,7 +161,7 @@ func (f *attFixture) derive() {
 				seen[id] = true
 				f.creds[epoch] = append(f.creds[epoch], CredentialEntry{AdmissionID: id, UserID: pe.UserID, Alias: d.Alias, Slot: sf.Slot,
 					PlannedAt: tStart.Add(-time.Hour), PlannedExpiry: tStart.Add(10 * time.Hour), RetiredAt: tp(tStart.Add(11 * time.Hour)), RetiredBy: retiredLeave})
-				f.adms[epoch] = append(f.adms[epoch], AdmissionRecord{ID: id, UserID: pe.UserID, Epoch: epoch, State: AdmissionJoined, Kind: c.ParticipantKind(pe.Kind)})
+				f.adms[epoch] = append(f.adms[epoch], AdmissionRecord{ID: id, UserID: pe.UserID, Epoch: epoch, Alias: d.Alias, Slot: sf.Slot, State: AdmissionJoined, Kind: c.ParticipantKind(pe.Kind)})
 			}
 		}
 	}
@@ -207,7 +207,7 @@ func TestAttendanceClosedOneToOne(t *testing.T) {
 	if !a.Entered || !a.Final || a.Subject != attendanceSubject || !slices.EqualFunc(a.Intervals, want, sameInterval) {
 		t.Fatalf("%+v", a)
 	}
-	if a.Revision != 9+2+2+1 { // gate seq + (joins + leaves) of both sessions + the elapsed margin
+	if a.Revision != 9+2+2+2 { // gate seq + (joins + leaves) of both sessions + the elapsed margin and slack
 		t.Fatal(a.Revision)
 	}
 	for _, iv := range a.Intervals {
@@ -357,7 +357,7 @@ func TestAttendanceParticipantWithoutConnections(t *testing.T) {
 	f.gates[0].Participants, f.docs = nil, nil
 	e2 := newEnv(t)
 	f.store(e2)
-	if a := e2.mustAttendance(); !a.Entered || !a.Final || len(a.Intervals) != 0 || a.Revision != 10 {
+	if a := e2.mustAttendance(); !a.Entered || !a.Final || len(a.Intervals) != 0 || a.Revision != 11 {
 		t.Fatalf("%+v", a)
 	}
 }
@@ -553,7 +553,7 @@ func TestAttendanceMultiEpoch(t *testing.T) {
 	if strings.Join(got, ",") != "sC1,sM1,sC1,sC3" || a.Intervals[2].Epoch != 2 || a.Intervals[2].UserID != "cust1" {
 		t.Fatal(got, a.Intervals)
 	}
-	if a.Revision != 9+4+2*4+2 {
+	if a.Revision != 9+4+2*4+4 {
 		t.Fatal(a.Revision)
 	}
 }
@@ -679,7 +679,7 @@ func TestAttendanceOneToOneThroughFeed(t *testing.T) {
 	if a := e.mustAttendance(); a.Final { // the settle margin has not elapsed
 		t.Fatalf("final inside the margin: %+v", a)
 	}
-	e.clk.Set(tStart.Add(50*time.Minute + DefaultAttendanceSettleMargin))
+	e.clk.Set(tStart.Add(50*time.Minute + AttendanceSettleMargin + AttendanceIngestSlack))
 	a := e.mustAttendance()
 	if !a.Final || a.Revision <= open.Revision || len(a.Intervals) != 2 {
 		t.Fatalf("closed: %+v", a)
