@@ -41,27 +41,55 @@ type OpenConnection struct {
 // read by AttendanceSource.
 //
 //   - Entered: a room record exists for the subject (someone was admitted).
-//   - Final: the evidence is complete: every epoch of the room is closed and
-//     no connection is open, unresolved, conflicting, overflowed, of unknown
-//     duration, unattributed or otherwise anomalous. Only a Final attendance
-//     may settle money; a non-final one may still change.
-//   - Revision never decreases as evidence grows (a product may keep the
-//     revision it settled on and ignore an equal one).
+//   - Final: the evidence is complete and no further evidence is expected:
+//     every epoch of the room has been closed for at least the settle
+//     margin, no provider event for the room is stored but unapplied
+//     (pending, unmatched or malformed), no session a presence readback
+//     showed lacks its leave, and no connection is open, unresolved,
+//     conflicting, overflowed, of unknown duration, unattributed,
+//     unrevealed or otherwise anomalous. Only a Final attendance may settle
+//     money; a non-final one may still change.
+//   - After Final, Intervals never change: a session whose first join
+//     receipt is later than the epoch's close plus the settle margin is late
+//     evidence. It is never an interval and never affects Final; it sets
+//     LateEvidence so the product can route it to a manual review. Other
+//     late evidence (a duplicate or conflicting report) can only make the
+//     attendance non-final again, never alter an interval.
+//   - Revision never decreases as evidence grows and rises with every gate
+//     write, every stored event delivery, every presence readback and when
+//     an epoch's settle margin elapses (a product may keep the revision it
+//     settled on and ignore an equal one). A provider event that is stored
+//     but not yet applied does not move it; it can only turn Final off, and
+//     the read of it is fenced by the product's transaction.
 //   - Intervals: the closed, attributed connections only, sorted by (Epoch,
-//     Start, SessionID). A connection no credential explains is never an
-//     interval. Present (partial) even when not Final.
+//     Start, SessionID). A connection no credential explains, or whose
+//     credential was never revealed, is never an interval. Present (partial)
+//     even when not Final. Intervals are unclipped (an End may lie after the
+//     close or the occurrence's end) and may overlap, also within one user
+//     (two devices); the product clips and merges them.
 //   - OpenConnectionsKnown: the current open epoch's stored evidence supports
 //     an enumeration of attributed joins with no observed leave. False means
 //     unknown and OpenConnections is empty. True with an empty list means no
 //     such join was recorded; it does not establish nobody is connected.
 //   - OpenConnections: separate from Intervals, sorted by SessionID. Read
-//     fresh observations in the caller's transaction.
+//     fresh observations in the caller's transaction. Optional: a consumer
+//     that settles on Intervals and Final alone may ignore it.
+//
+// Call Attendance before any write in the transaction (a datastore may
+// reject a read after a write). It reads the room, every epoch gate (at most
+// 8), the provider locator and blocking-event check of each, the connections
+// of every participant of each gate (up to 800) and, per attributed session,
+// its credential and admission; a product with a large room should budget
+// for that.
 type MeetingAttendance struct {
 	Subject
-	Entered   bool                 // a room record exists for the subject
-	Final     bool                 // complete evidence: see above
-	Revision  int64                // never decreases as evidence grows
-	Intervals []ConnectionInterval // closed, attributed connections only, sorted
+	Entered bool // a room record exists for the subject
+	Final   bool // complete evidence: see above
+	// LateEvidence: a session was first reported after the close plus the
+	// settle margin and was left out of Intervals.
+	LateEvidence bool
+	Revision     int64                // never decreases as evidence grows
+	Intervals    []ConnectionInterval // closed, attributed connections only, sorted
 
 	OpenConnectionsKnown bool
 	OpenConnections      []OpenConnection
@@ -69,6 +97,13 @@ type MeetingAttendance struct {
 
 // ErrInvalidAttendance: a MeetingAttendance that breaks its own invariants.
 var ErrInvalidAttendance = errors.New("meetingus: invalid attendance")
+
+// ErrAttendanceEvidence marks an error of AttendanceSource.Attendance caused
+// by stored evidence that is permanently inconsistent (a record that breaks
+// an invariant, a mismatched identity, an unattributable kind). Retrying
+// never helps: the product should route the occurrence to a manual
+// disposition. Any other error (a failed read, for instance) is transient.
+var ErrAttendanceEvidence = errors.New("meetingus: attendance evidence is inconsistent")
 
 func invalidAttendance(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidAttendance, fmt.Sprintf(format, args...))
@@ -104,7 +139,18 @@ func (a MeetingAttendance) Validate() error {
 	if (a.OpenConnectionsKnown && (!a.Entered || a.Final)) || (!a.OpenConnectionsKnown && len(a.OpenConnections) != 0) {
 		return invalidAttendance("open connection evidence is inconsistent")
 	}
+	seen := make(map[sessionKey]struct{}, len(a.Intervals)+len(a.OpenConnections))
+	for _, iv := range a.Intervals {
+		if _, dup := seen[sessionKey{iv.Epoch, iv.SessionID}]; dup {
+			return invalidAttendance("session %q repeated in epoch %d", iv.SessionID, iv.Epoch)
+		}
+		seen[sessionKey{iv.Epoch, iv.SessionID}] = struct{}{}
+	}
 	for i, cn := range a.OpenConnections {
+		if _, dup := seen[sessionKey{cn.Epoch, cn.SessionID}]; dup {
+			return invalidAttendance("open connection %d: session repeated", i)
+		}
+		seen[sessionKey{cn.Epoch, cn.SessionID}] = struct{}{}
 		switch {
 		case cn.Epoch < 1 || cn.Epoch != a.OpenConnections[0].Epoch:
 			return invalidAttendance("open connection %d: epoch", i)
@@ -117,6 +163,11 @@ func (a MeetingAttendance) Validate() error {
 		}
 	}
 	return nil
+}
+
+type sessionKey struct {
+	epoch   int
+	session string
 }
 
 // CompareIntervals orders intervals by (Epoch, Start, SessionID), the order

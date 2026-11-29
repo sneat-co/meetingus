@@ -1190,38 +1190,58 @@ settlement for 1:1 mentorship calls) reads the room's connection evidence throug
 transaction, importing only `contract4meetingus`. It performs every read through `tx` and
 writes nothing.
 
-- Refused with `ErrInvalidRequest`: an unbound product or a malformed subject.
+- Call it before any write in the product's transaction. Refused with `ErrInvalidRequest`:
+  an unbound product or a malformed subject.
 - No room record: `Entered` and `Final` false, no intervals.
-- Otherwise it reads every epoch gate `1..CurrentEpoch`, its provider locator, and
-  the `connections/{alias}` document of every participant. It batches the gates
-  together and the locators and connection documents together. `MaxEpochs` and
-  `MaxGateEntries` bound those reads. Each gate and locator must match the room's
+- Otherwise it reads every epoch gate `1..CurrentEpoch`, its provider locator, one
+  blocking provider-inbox query per gate, the `connections/{alias}` document of every
+  participant, and, per attributed session, the credentials of its slot (gate, then
+  credential log) and their admissions. `MaxEpochs`, `MaxGateEntries` and
+  `MaxSessionsPerAlias` bound those reads. Each gate and locator must match the room's
   subject and epoch, and the locator must match the gate's original provider scope.
-  Missing gates or locators, mismatched identities, duplicate session IDs within one
-  epoch, and evidence that fails `MeetingAttendance.Validate` return a storage error.
-  An absent connection document with no gate marker contributes no evidence.
+  Missing gates or locators, mismatched identities, invalid stored records (slots,
+  counters, receipts, extrema, lifecycle), duplicate session IDs within one epoch, an
+  unattributable kind and evidence that fails `MeetingAttendance.Validate` are permanent
+  evidence faults: the error matches both the unexported storage error and
+  `contract4meetingus.ErrAttendanceEvidence`. A failed read is returned as it is
+  (transient). An absent connection document with no gate marker contributes no evidence.
 - `Intervals`: one per closed, attributed session (`SessionFact.attended()`, the same
-  filter as `Intervals()`, with a leave): provider join (earliest) to provider leave
-  (latest), with the participant's user id, contact id and kind, sorted by
-  `contract4meetingus.CompareIntervals` (epoch, start, session id). Unattributed
-  sessions are never intervals. Intervals are returned even when not final.
+  filter as `Intervals()`, with a leave) of a revealed admission: provider join
+  (earliest) to provider leave (latest), with the participant's user id, contact id and
+  the kind of THAT session's own admission (the participant entry keeps only the first
+  and the latest kind), sorted by `contract4meetingus.CompareIntervals` (epoch, start,
+  session id). Unattributed sessions and sessions of an unrevealed (pending) admission
+  are never intervals. Intervals are unclipped and may overlap. They are returned even
+  when not final.
 - `OpenConnectionsKnown` and `OpenConnections` report a separate observation from the
   current open epoch, through the same reads. Each entry is an attributed provider join
   with its received time and no observed leave, sorted by session id. Unresolved,
-  conflicting, missing or superseded evidence produces unknown with an empty list.
-  A known empty list means storage reports no such join. The observations are private
-  to the product, carry no grant of access, and establish neither current presence nor
-  paid time. They never become closed intervals without a provider leave.
-- `Final` only when every gate is closed (`ClosedAt`), no gate holds an `Unresolved`
-  connection marker or a `LiveSuperseded` alias, every resolved marker matches its
-  connection facts, and every document is complete: no open or unattributed session
-  and no `Gaps()` (overflow, join unknown, duration
-  unknown, conflict, lost leave, contradiction, any anomaly) and no `OverflowJoins`.
-  This is stricter than "no open session": anything a later event or a manual review
-  could change keeps it non-final.
+  conflicting, missing, superseded or unrevealed evidence produces unknown with an empty
+  list. A known empty list means storage reports no such join. The observations are
+  private to the product, carry no grant of access, and establish neither current
+  presence nor paid time. They never become closed intervals without a provider leave.
+  Consumers may ignore them.
+- `Final` only when every gate is closed (state `closed` with a real `ClosedAt`) for at
+  least the settle margin (`WithAttendanceSettleMargin`, default 15 minutes: the time a
+  delayed provider webhook of a session that never reached storage has to arrive), no
+  provider-inbox event for the room is received, unmatched or malformed
+  (`BlocksRoom`), no session a presence readback showed (`GateRecord.Shown`) lacks its
+  recorded leave, no gate holds an `Unresolved` connection marker or a `LiveSuperseded`
+  alias, every resolved marker matches its connection facts, and every document is
+  complete: no open or unattributed session and no `Gaps()` (overflow, join unknown,
+  duration unknown, conflict, lost leave, contradiction, any anomaly) and no
+  `OverflowJoins`. This is stricter than "no open session".
+- Finality design: finality waits; nothing in the room flow is refused. A session whose
+  first join receipt is later than the epoch's `ClosedAt` plus the margin is late
+  evidence: it is never an interval and never changes `Final`, and `LateEvidence` is set
+  for a manual review. Any other late evidence can only make the attendance non-final
+  again, never change an interval.
 - `Revision` = sum of gate `Seq` + over every document the sessions' `Joins + Leaves`
-  plus its `OverflowEvents`. Every stored event delivery and every gate write raises
-  it, so it never decreases as evidence grows.
+  plus its `OverflowEvents` and its latest readback instant (ms), plus one per gate whose
+  settle margin has elapsed. Every stored event delivery, gate write and readback raises
+  it, and so does the margin elapsing, so it never decreases as evidence grows. A stored
+  but unapplied inbox event moves nothing; it can only turn `Final` off, and its read is
+  fenced by the product's transaction.
 
 ## Later work (not in this package yet)
 

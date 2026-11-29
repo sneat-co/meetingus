@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
+	"github.com/dal-go/record"
 
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
@@ -62,6 +63,19 @@ type attFixture struct {
 	room  RoomRecord
 	gates []GateRecord
 	docs  map[int][]ConnectionsRecord // by epoch
+	// manual: the test supplies creds and adms; otherwise store derives a
+	// retired credential and a joined admission of the participant's kind
+	// for every attributed session slot.
+	manual    bool
+	keepClock bool
+	creds     map[int][]CredentialEntry // by epoch, stored in the credential log
+	adms      map[int][]AdmissionRecord // by epoch
+	inbox     []inboxFixture
+}
+
+// inboxFixture is a stored provider event that blocks a room.
+type inboxFixture struct {
+	id, room string
 }
 
 // cleanFixture: one closed epoch of a 1:1 call, a customer (member) and a
@@ -107,6 +121,50 @@ func (f *attFixture) store(e *env) {
 			e.put(ConnectionsKey(loc, epoch, docs[i].Alias), &docs[i])
 		}
 	}
+	if !f.manual {
+		f.derive()
+	}
+	for epoch, list := range f.creds {
+		for i := range list {
+			e.put(CredentialLogKey(loc, epoch, list[i].AdmissionID), &list[i])
+		}
+	}
+	for epoch, list := range f.adms {
+		for i := range list {
+			e.put(AdmissionKey(loc, epoch, list[i].ID), &list[i])
+		}
+	}
+	for _, ev := range f.inbox {
+		e.put(record.NewKeyWithParentAndID(ExtKey(), ProviderInboxCollection, ev.id), &struct {
+			BlocksRoom string `json:"blocksRoom" firestore:"blocksRoom"`
+		}{ev.room})
+	}
+	if !f.keepClock { // past every settle margin
+		e.clk.Set(tStart.Add(5 * time.Hour))
+	}
+}
+
+// derive stores one retired credential and joined admission per slot of an
+// attributed session, of the kind the participant entry holds.
+func (f *attFixture) derive() {
+	f.creds, f.adms = map[int][]CredentialEntry{}, map[int][]AdmissionRecord{}
+	for epoch, docs := range f.docs {
+		g := f.gates[epoch-1]
+		seen := map[string]bool{}
+		for _, d := range docs {
+			pe, _ := g.participantByAlias(d.Alias)
+			for _, sf := range d.Sessions {
+				id := fmt.Sprintf("adm-%s-%d", d.Alias, sf.Slot)
+				if sf.JoinAt == nil || sf.Unattributed || seen[id] || pe.Kind == "" {
+					continue
+				}
+				seen[id] = true
+				f.creds[epoch] = append(f.creds[epoch], CredentialEntry{AdmissionID: id, UserID: pe.UserID, Alias: d.Alias, Slot: sf.Slot,
+					PlannedAt: tStart.Add(-time.Hour), PlannedExpiry: tStart.Add(10 * time.Hour), RetiredAt: tp(tStart.Add(11 * time.Hour)), RetiredBy: retiredLeave})
+				f.adms[epoch] = append(f.adms[epoch], AdmissionRecord{ID: id, UserID: pe.UserID, Epoch: epoch, State: AdmissionJoined, Kind: c.ParticipantKind(pe.Kind)})
+			}
+		}
+	}
 }
 
 func TestAttendanceSourceImplemented(t *testing.T) {
@@ -149,7 +207,7 @@ func TestAttendanceClosedOneToOne(t *testing.T) {
 	if !a.Entered || !a.Final || a.Subject != attendanceSubject || !slices.EqualFunc(a.Intervals, want, sameInterval) {
 		t.Fatalf("%+v", a)
 	}
-	if a.Revision != 9+2+2 { // gate seq + (joins + leaves) of both sessions
+	if a.Revision != 9+2+2+1 { // gate seq + (joins + leaves) of both sessions + the elapsed margin
 		t.Fatal(a.Revision)
 	}
 	for _, iv := range a.Intervals {
@@ -198,6 +256,17 @@ func TestAttendanceOpenConnectionsUnknown(t *testing.T) {
 	for name, mutate := range map[string]func(*attFixture, *ConnectionsRecord, *SessionFact){
 		"closing epoch": func(f *attFixture, _ *ConnectionsRecord, _ *SessionFact) { f.gates[0].State = GateClosing },
 		"other account": func(f *attFixture, _ *ConnectionsRecord, _ *SessionFact) { f.gates[0].Account = "acct2" },
+		"other mode":    func(f *attFixture, _ *ConnectionsRecord, _ *SessionFact) { f.gates[0].Mode = string(p.ModeLive) },
+		"closing instant": func(f *attFixture, _ *ConnectionsRecord, _ *SessionFact) {
+			f.gates[0].ClosingAt = tp(tStart.Add(time.Hour))
+		},
+		"close instant on an open gate": func(f *attFixture, _ *ConnectionsRecord, _ *SessionFact) {
+			f.gates[0].ClosedAt = tp(tStart.Add(time.Hour))
+		},
+		"leave minimum": func(_ *attFixture, _ *ConnectionsRecord, sf *SessionFact) { sf.LeaveAtMin = tp(tStart.Add(time.Hour)) },
+		"leave receipt": func(_ *attFixture, _ *ConnectionsRecord, sf *SessionFact) {
+			sf.LeaveReceivedAt = tp(tStart.Add(time.Hour))
+		},
 		"unresolved marker": func(f *attFixture, _ *ConnectionsRecord, _ *SessionFact) {
 			f.gates[0].Connections = []ConnectionEntry{{Alias: "aliasM", Unresolved: true}}
 		},
@@ -288,7 +357,7 @@ func TestAttendanceParticipantWithoutConnections(t *testing.T) {
 	f.gates[0].Participants, f.docs = nil, nil
 	e2 := newEnv(t)
 	f.store(e2)
-	if a := e2.mustAttendance(); !a.Entered || !a.Final || len(a.Intervals) != 0 || a.Revision != 9 {
+	if a := e2.mustAttendance(); !a.Entered || !a.Final || len(a.Intervals) != 0 || a.Revision != 10 {
 		t.Fatalf("%+v", a)
 	}
 }
@@ -463,7 +532,7 @@ func TestAttendanceMultiEpoch(t *testing.T) {
 	// differs from the service's current configuration.
 	f.gates[0].Account = "past-account"
 	g := f.gates[0]
-	g.Epoch, g.Seq = 2, 4
+	g.Epoch, g.Seq, g.ClosedAt = 2, 4, tp(tStart.Add(150*time.Minute))
 	g.Participants = slices.Clone(g.Participants)
 	g.Participants[0].Alias, g.Participants[1].Alias = "aliasCX", "aliasMX"
 	f.gates = append(f.gates, g)
@@ -484,7 +553,7 @@ func TestAttendanceMultiEpoch(t *testing.T) {
 	if strings.Join(got, ",") != "sC1,sM1,sC1,sC3" || a.Intervals[2].Epoch != 2 || a.Intervals[2].UserID != "cust1" {
 		t.Fatal(got, a.Intervals)
 	}
-	if a.Revision != 9+4+2*4 {
+	if a.Revision != 9+4+2*4+2 {
 		t.Fatal(a.Revision)
 	}
 }
@@ -607,6 +676,10 @@ func TestAttendanceOneToOneThroughFeed(t *testing.T) {
 	g = e.gate(1)
 	g.ClosedAt, g.State, g.Seq = tp(tStart.Add(50*time.Minute)), GateClosed, g.Seq+1
 	e.put(EpochKey(loc, 1), &g)
+	if a := e.mustAttendance(); a.Final { // the settle margin has not elapsed
+		t.Fatalf("final inside the margin: %+v", a)
+	}
+	e.clk.Set(tStart.Add(50*time.Minute + DefaultAttendanceSettleMargin))
 	a := e.mustAttendance()
 	if !a.Final || a.Revision <= open.Revision || len(a.Intervals) != 2 {
 		t.Fatalf("closed: %+v", a)

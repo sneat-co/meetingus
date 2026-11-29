@@ -15,7 +15,7 @@ import (
 	"github.com/sneat-co/meetingus/backend/room4meetingus"
 )
 
-const inboxCollection = "providerInbox"
+const inboxCollection = room4meetingus.ProviderInboxCollection
 
 // InboxKey is ext/meetingus/providerInbox/{id}.
 func InboxKey(id string) *record.Key {

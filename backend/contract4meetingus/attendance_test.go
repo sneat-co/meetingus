@@ -43,6 +43,9 @@ func TestMeetingAttendanceValidate(t *testing.T) {
 		"starts unsorted":         func(a *MeetingAttendance) { a.Intervals[2].Start, a.Intervals[2].End = t0.Add(-time.Hour), t0 },
 		"sessions unsorted":       func(a *MeetingAttendance) { a.Intervals[0].SessionID = "s9" },
 		"duplicate session":       func(a *MeetingAttendance) { a.Intervals[1].SessionID = "s1" },
+		"repeated at another start": func(a *MeetingAttendance) {
+			a.Intervals[2].SessionID = "s1" // epoch 1, later start: ordered, still the same session
+		},
 	} {
 		a := ok
 		a.Intervals = append([]ConnectionInterval(nil), ok.Intervals...)
@@ -74,6 +77,7 @@ func TestMeetingAttendanceValidateOpenEvidence(t *testing.T) {
 		"missing join":      func(a *MeetingAttendance) { a.OpenConnections[0].JoinedAt = time.Time{} },
 		"missing receipt":   func(a *MeetingAttendance) { a.OpenConnections[0].JoinReceivedAt = time.Time{} },
 		"duplicate session": func(a *MeetingAttendance) { a.OpenConnections[1].SessionID = "s1" },
+		"unsorted":          func(a *MeetingAttendance) { a.OpenConnections[1].SessionID = "s0" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := MeetingAttendance{Entered: true, OpenConnectionsKnown: true, OpenConnections: []OpenConnection{connection, second}}
@@ -85,5 +89,21 @@ func TestMeetingAttendanceValidateOpenEvidence(t *testing.T) {
 				t.Fatalf("expected invalid attendance, got %v", err)
 			}
 		})
+	}
+}
+
+func TestMeetingAttendanceValidateSessionRepeatedAcrossLists(t *testing.T) {
+	t0 := time.Unix(1800003600, 0).UTC()
+	closed := ConnectionInterval{Epoch: 2, UserID: "u1", Kind: KindMember, SessionID: "s1", Start: t0, End: t0.Add(time.Minute)}
+	open := OpenConnection{Epoch: 2, UserID: "u1", Kind: KindMember, SessionID: "s1", JoinedAt: t0, JoinReceivedAt: t0}
+	a := MeetingAttendance{Entered: true, OpenConnectionsKnown: true, Intervals: []ConnectionInterval{closed},
+		OpenConnections: []OpenConnection{open}}
+	if err := a.Validate(); !errors.Is(err, ErrInvalidAttendance) {
+		t.Fatal(err)
+	}
+	// the same id in another epoch is another session
+	a.OpenConnections[0].Epoch = 3
+	if err := a.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
