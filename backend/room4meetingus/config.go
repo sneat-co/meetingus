@@ -165,6 +165,10 @@ type ProductBinding struct {
 	// Space and meeting ids (AskStage, show-length C11). Default false: the
 	// endpoints serve the product, the behaviour before (CommittedMe).
 	InProcessOnly bool
+	// Retime allows the product to move its open rooms' close time
+	// (c.RoomTiming). Default false: refused, the behaviour before re-timing
+	// existed (CommittedMe).
+	Retime bool
 }
 
 // UnservedProduct is the stand-in the HTTP endpoints pass for a product that
