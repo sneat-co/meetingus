@@ -40,7 +40,11 @@ func evidenceFault(format string, args ...any) error {
 // the evidence so far, not immutable: it needs every epoch closed for
 // AttendanceSettleMargin plus AttendanceIngestSlack, no blocking provider
 // event, no shown session without a leave and complete evidence (see
-// complete and finalGate). Evidence stored after Final (a later leave report
+// complete and finalGate). A session first received after the close plus the
+// settle margin is late (Final waits a further slack for such events to be stored): it is never an interval, it sets LateEvidence
+// and it moves Revision, but it never changes Final (a consumer that settled
+// would otherwise see attendance_pending instead of reconciling); a session
+// received before that cutoff goes through every completeness check. Evidence stored after Final (a later leave report
 // of a session, a duplicate, a new epoch) may still change intervals; every
 // such change moves Revision, so the consumer compares Revision and
 // reconciles. Intervals are the closed, attributed sessions of revealed
@@ -50,8 +54,11 @@ func evidenceFault(format string, args ...any) error {
 // a leave. Revision sums the gates' Seq and, over every connections
 // document, its sessions' Joins+Leaves, its OverflowEvents and the instant
 // (ms) of its latest presence readback; it adds one when the settle margin
-// has elapsed, one when the slack has, and blockedRevision per gate with a
-// blocking inbox event. Every input of the output moves it, but it is a
+// has elapsed, one when the slack has, blockedRevision per gate with a
+// blocking inbox event, scopeRevision when the service's provider account or
+// mode is not the current epoch's and openKnownRevision when the open list is
+// known, so the same records read through another configuration differ.
+// A late session (see below) counts in the sums like any other and so moves it. Every input of the output moves it, but it is a
 // change token to compare for inequality, not a counter to order.
 func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c.MeetingAttendance, error) {
 	loc := subjectLocation(sub)
@@ -161,8 +168,11 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 		}
 	}
 	current := gates[len(gates)-1]
-	openKnown := current.State == GateOpen && current.ClosingAt == nil && current.ClosedAt == nil &&
-		current.Account == s.cf.account && current.Mode == string(s.cf.mode) &&
+	inScope := current.Account == s.cf.account && current.Mode == string(s.cf.mode)
+	if !inScope { // the same records read through another provider scope are another observation
+		out.Revision += scopeRevision
+	}
+	openKnown := current.State == GateOpen && current.ClosingAt == nil && current.ClosedAt == nil && inScope &&
 		!current.HasUnresolvedConnections() && len(current.LiveSuperseded) == 0 && len(current.Ejections) == 0
 	kinds := &kindResolver{ctx: ctx, tx: tx, loc: loc, slots: map[slotKey]slotCredentials{}, adms: map[string]*AdmissionRecord{}}
 	var open []c.OpenConnection
@@ -241,12 +251,23 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 	if openKnown && len(evidence[current.Epoch-1].pendingMarkers) == 0 {
 		slices.SortFunc(open, func(a, b c.OpenConnection) int { return strings.Compare(a.SessionID, b.SessionID) })
 		out.OpenConnectionsKnown, out.OpenConnections = true, open
+		out.Revision += openKnownRevision
 	}
 	if err := out.Validate(); err != nil { // stored evidence that breaks the port's invariants
 		return c.MeetingAttendance{}, fmt.Errorf("%w: %w", errStorage, errors.Join(c.ErrAttendanceEvidence, err))
 	}
 	return out, nil
 }
+
+// scopeRevision and openKnownRevision are what the current epoch adds to
+// Revision when the service's provider scope differs from the gate's, and
+// when the open-connection list is known: observations of the same stored
+// records through another service configuration differ and so move it. Far
+// above every counter, like blockedRevision.
+const (
+	scopeRevision     = int64(1) << 52
+	openKnownRevision = int64(1) << 53
+)
 
 // blockedRevision is what a gate with a blocking provider event adds to
 // Revision: far above every counter, so an event that appears or is applied

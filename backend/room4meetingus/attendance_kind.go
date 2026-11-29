@@ -94,48 +94,82 @@ func (k *kindResolver) credentials(epoch int, gate *GateRecord, userID, alias st
 // candidates are the credentials that may explain a join, chosen as the
 // writer's attribute chooses (see connections.go): of the gate's live
 // credentials the first that covers the join, an active one winning over a
-// superseded one (fromGate). Only when the gate has none, the retired
-// credentials of the log that cover it; the writer takes the first in the
-// order its query happens to return, which is not stored, so credentials of
-// different kinds are a tie the reader cannot break (see kindOf). A
-// credential retired as not issued explains nothing.
-func (sc slotCredentials) candidates(joined time.Time) (list []CredentialEntry, fromGate bool) {
+// superseded one (fromGate), together with every other covering credential
+// of the same standing, so credentials of different kinds that the writer
+// could not order are a tie (see kindOf). Only when the gate has none, the
+// retired credentials of the log that cover it; the writer takes the first in
+// the order its query happens to return, which is not stored, so those are a
+// tie too. A credential retired as not issued explains nothing. eligible
+// excludes a credential that did not exist when the session's join was
+// received: it cannot have admitted that join.
+func (sc slotCredentials) candidates(joined time.Time, eligible func(CredentialEntry) (bool, error)) (list []CredentialEntry, fromGate bool, err error) {
 	found, ok := CredentialEntry{}, false
+	var covering []CredentialEntry
 	for _, cr := range sc.gate {
-		if covers(cr, joined) && (!ok || cr.active() && !found.active()) {
+		if !covers(cr, joined) {
+			continue
+		}
+		if good, err := eligible(cr); err != nil {
+			return nil, false, err
+		} else if !good {
+			continue
+		}
+		covering = append(covering, cr)
+		if !ok || cr.active() && !found.active() {
 			found, ok = cr, true
 		}
 	}
 	if ok {
 		if found.RetiredBy == retiredNotIssued {
-			return nil, true
+			return nil, true, nil
 		}
-		return []CredentialEntry{found}, true
+		for _, cr := range covering {
+			if cr.active() == found.active() && cr.RetiredBy != retiredNotIssued {
+				list = append(list, cr)
+			}
+		}
+		return list, true, nil
 	}
 	for _, cr := range sc.log {
-		if cr.RetiredBy != retiredNotIssued && covers(cr, joined) {
+		if cr.RetiredBy == retiredNotIssued || !covers(cr, joined) {
+			continue
+		}
+		if good, err := eligible(cr); err != nil {
+			return nil, false, err
+		} else if good {
 			list = append(list, cr)
 		}
 	}
-	return list, false
+	return list, false, nil
 }
 
 // kindOf resolves the kind of the session's own admission. revealed is false
 // when the evidence cannot name it yet, so the session is no attendance and
 // the room is not final: an admission that may explain the session was never
 // revealed; the credential history was longer than one scan, so the writer's
-// choice may lie beyond it; or several retired credentials of different kinds
-// cover the join, which the stored evidence cannot order the way the writer
-// did (a viewer and a speaker credential of one slot overlap around a kind
-// switch). A session no credential explains, an identity that disagrees with
-// the participant and an unknown kind are permanent evidence faults: the kind
-// is never guessed.
+// choice may lie beyond it; or credentials of different kinds that the writer
+// could not order cover the join, retired or live (a viewer and a speaker
+// credential of one slot overlap around a kind switch). An admission created
+// after the session's join receipt cannot explain it, so a person re-admitted
+// under another kind later keeps the earlier session's kind. A session no
+// credential explains, an identity that disagrees with the participant and an
+// unknown kind are permanent evidence faults: the kind is never guessed.
 func (k *kindResolver) kindOf(epoch int, gate *GateRecord, pe ParticipantEntry, sf SessionFact) (c.ParticipantKind, bool, error) {
 	sc, err := k.credentials(epoch, gate, pe.UserID, pe.Alias, sf.Slot)
 	if err != nil {
 		return "", false, err
 	}
-	cands, fromGate := sc.candidates(*sf.JoinAt)
+	cands, fromGate, err := sc.candidates(*sf.JoinAt, func(cr CredentialEntry) (bool, error) {
+		adm, err := k.admission(epoch, cr.AdmissionID)
+		if err != nil {
+			return false, err
+		}
+		// an interval's session has a join receipt (validateSessions) and so has an open one (appendOpenConnections)
+		return adm == nil || !adm.CreatedAt.After(*sf.JoinReceivedAt), nil
+	})
+	if err != nil {
+		return "", false, err
+	}
 	if !fromGate && !sc.complete {
 		return "", false, nil
 	}
@@ -144,10 +178,7 @@ func (k *kindResolver) kindOf(epoch int, gate *GateRecord, pe ParticipantEntry, 
 	}
 	var kind c.ParticipantKind
 	for _, cr := range cands {
-		adm, err := k.admission(epoch, cr.AdmissionID)
-		if err != nil {
-			return "", false, err
-		}
+		adm := k.adms[strconv.Itoa(epoch)+"/"+cr.AdmissionID] // candidates read it
 		if adm == nil || !joinedState(adm.State) {
 			return "", false, nil
 		}

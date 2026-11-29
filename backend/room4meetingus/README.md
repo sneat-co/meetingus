@@ -1240,8 +1240,10 @@ writes nothing.
   doubles it to cover instance clock skew and one transaction retry.
 - Finality design: finality waits; nothing in the room flow is refused. A session whose
   first join receipt is later than the epoch's `ClosedAt` plus the margin is late
-  evidence: it is never an interval, and `LateEvidence` is set for a manual review. It can
-  still turn `Final` off until its leave arrives. After `Final`, late evidence may still
+  evidence: it is never an interval, `LateEvidence` is set for a manual review and
+  `Revision` moves, but it never changes `Final` (turning it off after a consumer settled
+  would answer `attendance_pending` instead of reconciling). A session received before the
+  cutoff goes through every completeness check. After `Final`, late evidence may still
   change intervals: a later or duplicate leave report moves a session's `End` (within the
   one-second tolerance; more makes the attendance non-final). Each such change moves
   `Revision`; the consumer compares it and reconciles (Commitius answers a later,
@@ -1257,7 +1259,10 @@ writes nothing.
   one, the retired credentials of the log. Several retired credentials of different kinds
   covering one join (a viewer and a speaker credential of one slot around a kind switch)
   are a tie the stored evidence cannot break, so the session is not an interval and the
-  room is not `Final`. A credential history longer than one scan (100 records of one slot)
+  room is not `Final`; so are live credentials of different kinds of one standing. A
+  credential whose admission was created after the session's join receipt cannot have
+  admitted it and is ignored (a viewer who left, then was re-admitted as a speaker, keeps
+  the viewer session). A credential history longer than one scan (100 records of one slot)
   is read as incomplete, not final, never as "no credential explains the session". The
   credential and the admission must carry the participant's identity (user, alias, slot,
   epoch, id); any disagreement is an evidence fault.

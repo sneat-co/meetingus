@@ -56,8 +56,11 @@ type OpenConnection struct {
 //     tolerance; a larger difference makes the attendance non-final again) and
 //     a stored provider event can turn Final off. A session whose first join receipt is later than the
 //     epoch's close plus the settle margin is late evidence: it is never an
-//     interval, and it sets LateEvidence; it can still turn Final off until
-//     its leave arrives. Every change of the output moves Revision, so a
+//     interval, it sets LateEvidence and it moves Revision, and it never
+//     changes Final (once a consumer has settled, turning Final off would make
+//     it answer attendance_pending instead of reconciling; the Revision change
+//     is what makes it reconcile). A session first received before that
+//     cutoff goes through every completeness check, a missing leave included. Every change of the output moves Revision, so a
 //     consumer that settled on a Revision compares it on its next read and
 //     reconciles when it differs (Commitius answers a later, different figure
 //     with usage_reconciliation_required). The port keeps no snapshot: that
@@ -73,7 +76,8 @@ type OpenConnection struct {
 //     changed (a gate write, an event delivery of any session including a
 //     later leave, an overflowed event, a presence readback, a blocking
 //     provider event appearing or clearing, the settle margin or the slack
-//     elapsing). Compare it for inequality; do not order it, because clearing
+//     elapsing, a late session, the service's provider scope and the
+//     resulting open-connections observation). Compare it for inequality; do not order it, because clearing
 //     a blocking event lowers it. A provider event that is stored but not yet
 //     applied can only turn Final off.
 //   - Intervals: the closed, attributed connections only, sorted by (Epoch,

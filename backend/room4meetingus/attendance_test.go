@@ -553,7 +553,7 @@ func TestAttendanceMultiEpoch(t *testing.T) {
 	if strings.Join(got, ",") != "sC1,sM1,sC1,sC3" || a.Intervals[2].Epoch != 2 || a.Intervals[2].UserID != "cust1" {
 		t.Fatal(got, a.Intervals)
 	}
-	if a.Revision != 9+4+2*4+4 {
+	if a.Revision != 9+4+2*4+4+scopeRevision { // the current epoch is of another provider account
 		t.Fatal(a.Revision)
 	}
 }
@@ -681,7 +681,7 @@ func TestAttendanceOneToOneThroughFeed(t *testing.T) {
 	}
 	e.clk.Set(tStart.Add(50*time.Minute + AttendanceSettleMargin + AttendanceIngestSlack))
 	a := e.mustAttendance()
-	if !a.Final || a.Revision <= open.Revision || len(a.Intervals) != 2 {
+	if !a.Final || a.Revision == open.Revision || len(a.Intervals) != 2 {
 		t.Fatalf("closed: %+v", a)
 	}
 	kinds := map[string]c.ParticipantKind{}

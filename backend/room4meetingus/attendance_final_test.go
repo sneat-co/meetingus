@@ -127,7 +127,8 @@ func TestAttendanceLateEvidence(t *testing.T) {
 	}{
 		"first reported after the margin":      {late("sLate", cutoff.Add(time.Second), false), 2, true},
 		"first reported exactly at the margin": {late("sEdge", cutoff, false), 3, false},
-		"open session reported late":           {late("sOpen", cutoff.Add(time.Hour), true), 2, true},
+		// contract: a late session, open or not, never changes Final (see TestAttendanceLateSessionMovesRevisionNotFinal)
+		"open session reported late stays final": {late("sOpen", cutoff.Add(time.Hour), true), 2, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
