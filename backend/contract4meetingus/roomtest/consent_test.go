@@ -5,14 +5,14 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
 func TestConsentFakes(t *testing.T) {
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	k := record.NewKeyWithID("groups", "g1")
 	err := db.RunReadonlyTransaction(context.Background(), func(ctx context.Context, tx dal.ReadTransaction) error {
 		d := NewDisclosure(c.ConsentDisclosure{WordingID: "w1", Version: 1})
