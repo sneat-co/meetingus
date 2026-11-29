@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/sneat-co/sneat-go-core/facade"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 	"github.com/sneat-co/meetingus/backend/contract4meetingus/roomtest"
@@ -55,7 +55,7 @@ func TestDailyRouteBehindDispatcher(t *testing.T) {
 	secret := p.NewSecret(base64.StdEncoding.EncodeToString(key))
 	verifier, _ := daily4meetingus.NewWebhookVerifier([]daily4meetingus.WebhookSecret{{Account: "acct1", Secret: secret}}, time.Minute)
 	loc := room4meetingus.Location{Product: "commitius", SpaceID: "space1", MeetingID: "meeting1"}
-	ctx := facade.WithSneatDB(t.Context(), dalgo2memory.New(dalgo2memory.FirestoreProfile()))
+	ctx := facade.WithSneatDB(t.Context(), sneatcoretesting.NewInMemoryTestDB())
 	m, err := NewRoomModule(room4meetingus.WithClock(now), room4meetingus.WithTransport("acct1", p.ModeTest, transport),
 		room4meetingus.WithAliasKey(p.NewSecret("0123456789abcdef0123456789abcdef")), room4meetingus.WithIntentRecovery(recovery{}),
 		room4meetingus.WithProduct(room4meetingus.ProductBinding{Product: loc.Product, Meetings: factory{},

@@ -5,10 +5,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
 	"github.com/dal-go/record/update"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
 type doc struct {
@@ -25,7 +25,7 @@ var (
 
 func newDB(t *testing.T) *DB {
 	t.Helper()
-	return New(dalgo2memory.New(dalgo2memory.FirestoreProfile()))
+	return New(sneatcoretesting.NewInMemoryTestDB())
 }
 
 func rec(k *record.Key, n int) record.Record { return record.NewRecordWithData(k, &doc{N: n}) }
@@ -236,7 +236,7 @@ func (failingDB) RunReadwriteTransaction(context.Context, dal.RWTxWorker, ...dal
 }
 
 func TestFailures(t *testing.T) {
-	d := New(failingDB{DB: dalgo2memory.New(dalgo2memory.FirestoreProfile())})
+	d := New(failingDB{DB: sneatcoretesting.NewInMemoryTestDB()})
 	got := d.Measure(func() {
 		if _, err := d.ExecuteQueryToRecordsReader(context.Background(), query("x")); !errors.Is(err, errQuery) {
 			t.Fatal(err)

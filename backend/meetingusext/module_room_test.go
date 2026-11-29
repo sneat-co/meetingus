@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
 	"github.com/sneat-co/meetingus/backend/api4meetingus"
@@ -29,6 +28,7 @@ import (
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/extension"
 	"github.com/sneat-co/sneat-go-core/facade"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 	"github.com/strongo/delaying"
 )
 
@@ -151,7 +151,7 @@ func TestRoomModulePresenceObserver(t *testing.T) {
 
 			loc := room4meetingus.Location{Product: "commitius", SpaceID: "space1", MeetingID: "meeting1"}
 			subject := c.Subject{Product: loc.Product, SpaceID: loc.SpaceID, MeetingID: loc.MeetingID}
-			db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+			db := sneatcoretesting.NewInMemoryTestDB()
 			ctx := facade.WithSneatDB(t.Context(), db)
 			admissionKey := room4meetingus.AdmissionKey(loc, 1, room4meetingus.AttemptID(userID, requestID))
 			assertJoined := func(ctx context.Context) {

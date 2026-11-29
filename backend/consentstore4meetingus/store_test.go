@@ -9,17 +9,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
 	consent "github.com/sneat-co/meetingus/backend/consent4meetingus"
 	"github.com/sneat-co/meetingus/backend/consent4meetingus/consenttest"
 	"github.com/sneat-co/sneat-go-core/facade"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-func newDB() dal.DB { return dalgo2memory.New(dalgo2memory.FirestoreProfile()) }
+func newDB() dal.DB { return sneatcoretesting.NewInMemoryTestDB() }
 
 func withDB(db dal.DB) context.Context { return facade.WithSneatDB(context.Background(), db) }
 
@@ -27,7 +27,7 @@ func withDB(db dal.DB) context.Context { return facade.WithSneatDB(context.Backg
 // the suite opens has a fresh database of its own.
 func TestConformance(t *testing.T) {
 	consenttest.Conformance(t, context.Background(), func(*testing.T) consent.Store {
-		return dbStore{db: newDB(), s: New(WithConflict(dalgo2memory.IsTransactionConflict))}
+		return dbStore{db: newDB(), s: New(WithConflict(sneatcoretesting.IsTransactionConflict))}
 	})
 }
 
@@ -465,7 +465,7 @@ func TestOnCallersTransaction(t *testing.T) {
 		_, err := On(tx).Head(ctx, key)
 		return err
 	})
-	if !errors.Is(err, dalgo2memory.ErrReadAfterWriteInTransaction) {
+	if !errors.Is(err, sneatcoretesting.ErrReadAfterWriteInTransaction) {
 		t.Fatal("a read after the caller's write must fail", err)
 	}
 }
@@ -559,10 +559,10 @@ func TestRunTxErrors(t *testing.T) {
 	}
 	// without the in-memory classifier, the in-memory database's own
 	// contention error is passed through as is
-	if err := s.RunTx(ctx, func(context.Context, consent.ReadWriter) error { return dalgo2memory.ErrTransactionConflict }); errors.Is(err, consent.ErrSequenceConflict) {
+	if err := s.RunTx(ctx, func(context.Context, consent.ReadWriter) error { return sneatcoretesting.ErrTransactionConflict }); errors.Is(err, consent.ErrSequenceConflict) {
 		t.Fatal(err)
 	}
-	if !New(WithConflict(dalgo2memory.IsTransactionConflict)).conflict(dalgo2memory.ErrTransactionConflict) {
+	if !New(WithConflict(sneatcoretesting.IsTransactionConflict)).conflict(sneatcoretesting.ErrTransactionConflict) {
 		t.Fatal("classifier not added")
 	}
 }

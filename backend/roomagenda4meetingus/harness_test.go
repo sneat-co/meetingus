@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/dalgo/recordset"
 	"github.com/dal-go/record"
 	"github.com/dal-go/record/update"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 	"github.com/strongo/logus"
 
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
@@ -72,7 +72,7 @@ type recDB struct {
 	fault      func(op, key string) error // "read" | "write"; consulted before the operation runs
 }
 
-func newRecDB() *recDB { return &recDB{DB: dalgo2memory.New(dalgo2memory.FirestoreProfile())} }
+func newRecDB() *recDB { return &recDB{DB: sneatcoretesting.NewInMemoryTestDB()} }
 
 func (d *recDB) check(op string, keys ...*record.Key) error {
 	d.mu.Lock()

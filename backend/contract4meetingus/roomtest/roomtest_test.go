@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
 // failingTx fails every read.
@@ -24,7 +24,7 @@ type failingTx struct{ dal.ReadTransaction }
 func (failingTx) GetMulti(context.Context, []record.Record) error { return errors.New("read failed") }
 
 func TestFakes(t *testing.T) {
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	ctx := context.Background()
 	k := record.NewKeyWithID("members", "u1")
 	err := db.RunReadonlyTransaction(ctx, func(ctx context.Context, tx dal.ReadTransaction) error {
@@ -180,7 +180,7 @@ type failingRW struct{ dal.ReadwriteTransaction }
 func (failingRW) GetMulti(context.Context, []record.Record) error { return errors.New("read failed") }
 
 func TestLifecycleFake(t *testing.T) {
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	ctx := context.Background()
 	f := NewLifecycle()
 	sub := c.Subject{Product: "commitius", SpaceID: "s1", MeetingID: "m1"}
