@@ -2,7 +2,8 @@
 
 Reusable entry core for the meetingus group room. Products plug in through
 `contract4meetingus` (`EntryAuthority`, `ScheduleSource`) and a
-`facade4meetingus.RecordFactory`; the provider is reached only through
+`facade4meetingus.RecordFactory`, and read attendance back through
+`AttendanceSource` (below); the provider is reached only through
 `provider4meetingus.Transport`. HTTP endpoints (`room_enter`,
 `room_enter_status`, `room_state`) live in `api4meetingus` and are mounted only
 by `meetingusext.ModuleWithRoom(...)`; `meetingusext.Module()` is unchanged.
@@ -1180,6 +1181,47 @@ edge, whichever comes first. So the final minute is no longer
 
 After its bound, the product must refuse (`ended`), not return an expired
 decision.
+
+## Attendance (read-only)
+
+`Service.Attendance(ctx, tx, subject)` implements `contract4meetingus.AttendanceSource`
+(owner-approved 2026-11-16, "Read-only adapter"): a product (CommittedMe paid-minute
+settlement for 1:1 mentorship calls) reads the room's connection evidence through its own
+transaction, importing only `contract4meetingus`. It performs every read through `tx` and
+writes nothing.
+
+- Refused with `ErrInvalidRequest`: an unbound product or a malformed subject.
+- No room record: `Entered` and `Final` false, no intervals.
+- Otherwise it reads every epoch gate `1..CurrentEpoch`, its provider locator, and
+  the `connections/{alias}` document of every participant. It batches the gates
+  together and the locators and connection documents together. `MaxEpochs` and
+  `MaxGateEntries` bound those reads. Each gate and locator must match the room's
+  subject and epoch, and the locator must match the gate's original provider scope.
+  Missing gates or locators, mismatched identities, duplicate session IDs within one
+  epoch, and evidence that fails `MeetingAttendance.Validate` return a storage error.
+  An absent connection document with no gate marker contributes no evidence.
+- `Intervals`: one per closed, attributed session (`SessionFact.attended()`, the same
+  filter as `Intervals()`, with a leave): provider join (earliest) to provider leave
+  (latest), with the participant's user id, contact id and kind, sorted by
+  `contract4meetingus.CompareIntervals` (epoch, start, session id). Unattributed
+  sessions are never intervals. Intervals are returned even when not final.
+- `OpenConnectionsKnown` and `OpenConnections` report a separate observation from the
+  current open epoch, through the same reads. Each entry is an attributed provider join
+  with its received time and no observed leave, sorted by session id. Unresolved,
+  conflicting, missing or superseded evidence produces unknown with an empty list.
+  A known empty list means storage reports no such join. The observations are private
+  to the product, carry no grant of access, and establish neither current presence nor
+  paid time. They never become closed intervals without a provider leave.
+- `Final` only when every gate is closed (`ClosedAt`), no gate holds an `Unresolved`
+  connection marker or a `LiveSuperseded` alias, every resolved marker matches its
+  connection facts, and every document is complete: no open or unattributed session
+  and no `Gaps()` (overflow, join unknown, duration
+  unknown, conflict, lost leave, contradiction, any anomaly) and no `OverflowJoins`.
+  This is stricter than "no open session": anything a later event or a manual review
+  could change keeps it non-final.
+- `Revision` = sum of gate `Seq` + over every document the sessions' `Joins + Leaves`
+  plus its `OverflowEvents`. Every stored event delivery and every gate write raises
+  it, so it never decreases as evidence grows.
 
 ## Later work (not in this package yet)
 
