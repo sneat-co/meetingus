@@ -977,7 +977,9 @@ func TestViewerReceiveWorkerStartsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancel()
-	<-done
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Start returned %v, want context.Canceled", err)
+	}
 }
 
 // Review round 2 (meetingus#41): a failed send leaves nothing to skip on.
@@ -1139,7 +1141,9 @@ func TestViewerReceiveRunDueBesideStart(t *testing.T) {
 	}
 	wg.Wait()
 	cancel()
-	<-done
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Start returned %v, want context.Canceled", err)
+	}
 }
 
 // MAJOR 3: a Tick on an instance that saw nothing finds the open room in
@@ -1337,7 +1341,9 @@ func TestViewerReceiveRunDueBesideStartFailsClosed(t *testing.T) {
 			w.RunDue(e.ctx)
 			ejected := e.tr.ejects.Load()
 			cancel()
-			<-done
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("Start returned %v, want context.Canceled", err)
+			}
 			if ejected == 0 {
 				t.Fatal("RunDue returned before the failing narrowing was ejected", w.roomOf(stageSubject).failingSince, e.clk.Now(), logs.all())
 			}
