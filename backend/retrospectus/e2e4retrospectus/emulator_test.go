@@ -5,28 +5,39 @@
 //
 // The whole package is guarded by the `firestore_e2e` build tag, so a normal
 // `go test ./...` (without the tag and without the emulator) does not compile or
-// run it and stays green. Run it via scripts/e2e-retrospectus.sh, which starts
-// the Firestore emulator, sets FIRESTORE_EMULATOR_HOST and runs:
+// run it and stays green. To run it, start the Firestore emulator (needs the
+// gcloud CLI with its cloud-firestore-emulator component, and Java):
 //
-//	go test -tags firestore_e2e -run TestRetroE2E ./retrospectus/...
+//	gcloud emulators firestore start --host-port=127.0.0.1:8080 --project=demo-sneat-e2e
+//
+// then, from backend/ in another terminal:
+//
+//	FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 go test -count=1 -tags firestore_e2e -run TestRetroE2E ./retrospectus/e2e4retrospectus/
+//
+// Ids are fresh per run, so one emulator can serve repeated runs.
 package e2e4retrospectus
 
 import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"cloud.google.com/go/firestore"
+	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/dalgo2firestore"
+	"github.com/dal-go/record"
 	"github.com/sneat-co/meetingus/backend/retrospectus/const4retrospectus"
 	"github.com/sneat-co/meetingus/backend/retrospectus/dbo4retrospectus"
+	"github.com/sneat-co/sneat-core-modules/spaceus/facade4spaceus"
+	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/briefs4contactus"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/sneat-co/sneat-go-core/sneatauth"
 )
 
 // emulatorProjectID is the demo project id the emulator runs under. It matches the
-// --project passed by scripts/e2e-retrospectus.sh. Overridable via env for CI.
+// --project in the emulator command above. Overridable via FIRESTORE_E2E_PROJECT.
 func emulatorProjectID() string {
 	if v := os.Getenv("FIRESTORE_E2E_PROJECT"); v != "" {
 		return v
@@ -36,11 +47,11 @@ func emulatorProjectID() string {
 
 // newEmulatorClient creates a Firestore client that talks to the local emulator.
 // The cloud.google.com/go/firestore client automatically routes to the emulator
-// when FIRESTORE_EMULATOR_HOST is set (which the runner script does).
+// when FIRESTORE_EMULATOR_HOST is set (see the package doc).
 func newEmulatorClient(t *testing.T, ctx context.Context) *firestore.Client {
 	t.Helper()
 	if os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
-		t.Skip("FIRESTORE_EMULATOR_HOST is not set; skipping Firestore e2e (run via scripts/e2e-retrospectus.sh)")
+		t.Skip("FIRESTORE_EMULATOR_HOST is not set; skipping Firestore e2e (start the Firestore emulator; see the package doc)")
 	}
 	client, err := firestore.NewClient(ctx, emulatorProjectID())
 	if err != nil {
@@ -55,17 +66,32 @@ func newEmulatorClient(t *testing.T, ctx context.Context) *firestore.Client {
 var emulatorClient *firestore.Client
 
 // setupEmulatorDB points facade.GetSneatDB at a real dalgo-over-firestore DB
-// backed by the emulator, for the duration of the test. It returns the raw
-// firestore client so the test can read documents straight from the emulator to
-// assert on the persisted shape. facade.GetSneatDB is restored on cleanup.
+// backed by the emulator, for the duration of the test, and keeps the raw
+// firestore client in emulatorClient so the test can read documents straight
+// from the emulator to assert on the persisted shape. The previous default
+// provider is restored on cleanup.
 func setupEmulatorDB(t *testing.T, ctx context.Context) context.Context {
 	t.Helper()
 	client := newEmulatorClient(t, ctx)
 	db := dalgo2firestore.NewDatabase("(default)", client)
 
 	emulatorClient = client
+	// CreateSpace needs a contactus contributor, which the contactus extension
+	// registers in a real host. Meetingus may not import that implementation, and
+	// seedSpaceMembership writes the contactus space itself, so register one
+	// that adds no records.
+	facade4spaceus.RegisterContactusSpaceContributor(noContactusRecords{})
+	// The seed helpers call facades with context.Background(), which the
+	// context override below never reaches: install the emulator as the default
+	// provider too, and put the previous one back afterwards.
+	var previous facade.SneatDBProvider
+	facade.UpdateDefaultSneatDBProvider(func(p facade.SneatDBProvider) facade.SneatDBProvider {
+		previous = p
+		return func(context.Context) (dal.DB, error) { return db, nil }
+	})
 	t.Cleanup(func() {
 		emulatorClient = nil
+		facade.SetDefaultSneatDBProvider(previous)
 	})
 
 	return facade.WithSneatDB(ctx, db)
@@ -126,4 +152,12 @@ type authUser struct {
 	uid      string
 	email    string
 	fullName string
+}
+
+// noContactusRecords is the CreateSpace contactus contributor for this test:
+// seedSpaceMembership persists the contactus space and member instead.
+type noContactusRecords struct{}
+
+func (noContactusRecords) BuildSpaceCreationRecords(coretypes.SpaceID, string, briefs4contactus.ContactBrief, time.Time, string) ([]record.Record, error) {
+	return nil, nil
 }

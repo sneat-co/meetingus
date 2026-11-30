@@ -87,9 +87,13 @@ Errors
     unknown outcome for a mutation?
 
 Hard-wired choices to confirm (not questions of shape)
-21. Room names `grpl-`/`grpt-` + 40 base64url chars (45) are accepted by Daily
-    (the seed's mentorship names are 32 chars). One client per mode only touches
-    names of its own mode.
+21. Room names `{prefix}grpl-`/`{prefix}grpt-` + 40 base64url chars (48 with
+    the default product prefix `as-`; founder ruling 2026-11-20, the prefix is
+    configuration: `room4meetingus.WithRoomNamePrefix`) are accepted by Daily
+    (the seed's mentorship names are 32 chars). One client per mode only
+    touches names of its own mode, under any product prefix. The fixtures use
+    `as-grpt-…`. The bare form (`grpt-…`) is no longer a group room: no room
+    of that form was ever created in production, so there is no migration.
 22. Does the recording lifecycle (start, stop, in-flight states, failed stop) have an
     observable provider state separate from `enable_recording` room config? The fake
     keeps an explicit recording state machine (off, starting, recording, stopping,
@@ -102,6 +106,12 @@ Hard-wired choices to confirm (not questions of shape)
     reads the ISSUED expiry from that claim (the room's credential ledger keys
     retirement on it) and treats a token without a decodable `exp` as an
     unknown outcome: it is never revealed and stays counted.
+24a. View-only token (`meeting_token_viewer.json`, a show viewer): does
+    `permissions.canSend: false` with `start_audio_off: true` and
+    `start_video_off: true` give a participant who is present and receives
+    every track but cannot publish camera, microphone or screen, even when
+    the client calls `setLocalAudio(true)`? Daily documents `canSend` as a
+    boolean or a list of media types; we send the boolean.
 
 Webhooks (seeded from the legacy `daily4commitius/webhook.go`, not captured;
 fixtures `webhook_*.json`, implementation `../webhook.go`)
@@ -140,7 +150,8 @@ REST reference, read 2026-11-14; no fixtures until the real-account run). The
 scripted probe `live-stream-probe.sh` asks questions 34-43 in one run
 (sneat-apps#3585; it makes real calls, so tests and CI never run it). It
 refuses to run under xtrace, takes `CALL_ROOM` only as
-`^grouptest-[a-z0-9-]{1,40}$` and builds request paths only from validated
+`^grouptest-[a-z0-9-]{1,40}$` (ASCII only: the script spells every class
+out, so no locale can widen it) and builds request paths only from validated
 parts; prints only each call's HTTP status and the provider's `error` code
 (Daily's documented error types, else `unlisted`), never a response body; builds every body with `jq` from the environment; sends
 `"maxDuration": 600` on every start; and its exit trap stops the call room's
@@ -237,21 +248,28 @@ until the exit trap stops it.
     keep the destinations? (Changing destinations needs stop + start; Daily's
     add/remove-endpoints work only on named room `streaming_endpoints`, which
     would store the key at the provider, so they are not used.)
-40. Stop with no stream running: PARTLY ANSWERED by the AskStage rehearsal of
-    2026-11-19: every stop with no stream running answered 400 (the worker
-    retried ~15 times). `StopStream` now treats a 400 `invalid-request-error`
-    whose `info` says nothing is streaming (`notStreaming` in `stream.go`) as
-    success; any other 400 stays `KindInvalidRequest`. STILL OPEN: the exact
-    `info` wording was not captured (the client discarded error bodies), so
-    the match is by meaning; record the real text here at the next run.
+40. Stop with no stream running: ANSWERED by the AskStage rehearsals of
+    2026-11-19. With a call in progress and no stream, stop answers 400
+    `{"error":"invalid-request-error","info":"room <name> does not have an
+    active live stream with instance id <id>"}`, or "... does not have an
+    active live stream" when no `instanceId` is sent (direct probe). An
+    earlier driver missed this wording, so after a refused start every
+    cleanup stop failed and go-live answered 503 in a loop. `StopStream`
+    treats a 400 `invalid-request-error` whose `info` says nothing is
+    streaming (`notStreaming` in `stream.go`, which now names this exact
+    wording) as success; any other 400 stays `KindInvalidRequest`. The same
+    answer comes back while a stream runs under a DIFFERENT instance id (one
+    started outside meetingus, e.g. from the Daily dashboard); meetingus never
+    starts one, and stop never names one, so such a stream is outside this
+    driver either way.
     Callers SHOULD retry `StopStream` on `KindUnknownOutcome` so a lost answer
     does not leave a stream running and billing.
 41. Instance id: every call names one fixed instance per room,
     `instanceId` = UUIDv5(URL namespace, "meetingus-live-stream:" + room), so a
     start retried after an unknown outcome cannot open a second stream (the
-    domain default allows 2). The stop page documents no body: does stop accept
-    `{"instanceId"}` and stop exactly that instance (a 400 here would surface as
-    `KindInvalidRequest`, never as silent success)? Does a second start on the
+    domain default allows 2). Stop accepts `{"instanceId"}`: 200 for a running
+    instance (item 42) and a 400 naming the instance when it is not running
+    (item 40). Does a second start on the
     same instance answer 400 ("already streaming") or restart it? Rule for
     callers until answered: after `KindUnknownOutcome` on start, call
     `StopStream` (or wait for `streaming.started`) before retrying.
@@ -299,6 +317,226 @@ until the exit trap stops it.
     broadcast, and host and co-host stayed throughout. So `participants`
     applies on update without `composition_id`, and an update that removes a
     session drops it from the received stream.
+
+45. ANSWERED by the AskStage layout probe of 2026-11-19 (two runs, one call
+    with three participants, frames checked on the RTMP receiver; the probe is
+    `rtmp_layout_probe_test.go` in the sneat-go rehearsal worktree, never
+    committed). Every start, update and stop answered 200 `{"status":"sent"}`.
+    - Two instances at once: a landscape and a portrait instance in the same
+      room started 0.6 s apart, both went on air, were updated independently
+      and stopped independently. `StopStream` stops both (landscape
+      `streamInstanceID`, unchanged; portrait `portraitInstanceID` =
+      UUIDv5(URL namespace, "meetingus-live-stream:" + room + "/portrait")).
+    - Size: top-level `width`/`height` on start; 1080x1920 gave a portrait
+      picture. `videoBitrate` (kbps) is sent only when set: a start with
+      `"videoBitrate": 7000` answered 200 (item 46); its effect is not
+      measurable with the probe's flat synthetic video (the recording averaged
+      ~230 kbps either way).
+    - Stage order: `videoSettings.preferredParticipantIds` (comma-separated
+      session ids) placed tiles in the given order, in grid, dominant and split.
+    - Portrait modes: `dominant` with `videoSettings.dominant.position: top`,
+      `splitPos: 0.5`, `followDomFlag: false`, `numChiclets: n-1` put the first
+      id full-width on top over a row of the others; `split` with
+      `videoSettings.split.direction: auto-by-viewport` stacked two on a
+      portrait picture, and (item 46) put two side by side, full height, on
+      landscape. Landscape grid with the default settings drew a white frame
+      around one tile (taken to be the dominant-speaker highlight); with
+      `videoSettings.grid.highlightDominant: false` (item 46) no tile had a
+      frame.
+    - Footer band: `videoSettings.margin.bottom_gu` 3 (landscape) and 4
+      (portrait) kept every tile above the band (1 gu = 30 px on a 1080-pixel
+      short side). The text overlay sits in the band. A ~42-character line at
+      `text.fontSize_gu` 1.6 overflowed the 1080-pixel portrait width (cut at
+      the right edge) and wrapped to two lines when longer; at `text.offset_y_gu`
+      -0.6 the descenders touched the bottom edge. Item 46 measured the
+      placement the driver now sends.
+    - Background image: declared on START only as
+      `layout.session_assets: {"images/bg.png": "<https url>"}` and shown with
+      `showImageOverlay: true`, `image.assetName: "bg.png"`,
+      `image.zPosition: "background"`, `image.fullScreen: true`,
+      `image.fullScreenScaleMode: "fill"`, in both orientations. Updates
+      never resend `session_assets` and answered 200 (whether an update can
+      switch to another asset declared at start is not visible in the
+      frames: full-bleed tiles covered it). The asset is ALWAYS declared under the
+      fixed name `images/bg.png`, whatever the URL's format or extension:
+      WebP bytes (`https://www.gstatic.com/webp/gallery/1.webp`) declared as
+      `images/webp.png` rendered full-screen, and custom backgrounds come from
+      the media edge as extension-less WebP URLs
+      (`https://media.sneat.co/m/{mediaID}/stream-landscape|stream-portrait`);
+      presets are PNG at askstage.tv.
+    - An extension-less PNG URL (`https://placehold.co/1080x1920/png`,
+      declared as `images/noext.png`) was accepted (update 200) but the frame
+      showed a plain dark colour, not the image; the stream kept running.
+      Whether the media-edge URL renders is confirmed only for the WebP form
+      above, not for that host; check the first real stream.
+
+46. ANSWERED by the review probe of 2026-11-19 (meetingus#38 review M4; two
+    runs, three synthetic participants, RTMP receiver recordings; the probe
+    program lived in a scratch directory and was not committed):
+    - Stop of a portrait instance that never started, while the landscape
+      instance was live: 400 `{"error":"invalid-request-error","info":"room
+      <name> does not have an active live stream with instance id <id>"}`
+      (`stoppedAlready`: success). The landscape recording ran on unbroken.
+      Stopping the portrait again after it was stopped: the same 400. So
+      `StopStream`'s second (portrait) stop is harmless for a landscape-only
+      stream.
+    - A landscape start with `"videoBitrate": 7000`, `"width": 1920`,
+      `"height": 1080` and `"backgroundColor": "#F6E3D3"`: 200
+      `{"status":"sent"}`; the received picture was 1920x1080.
+    - `backgroundColor` (start only) is the canvas colour: with no image the
+      area outside the tiles was #F2DDCD on the recording (#F6E3D3 after
+      encoding). With an image Daily cannot load (a 404 HTML URL declared as
+      `images/bg.png`), the portrait background was a flat #93AB8A grey-green,
+      NOT the fallback colour, and the stream kept running. So the colour is
+      the fallback only when no image is sent; a broken image is not replaced
+      by it. The driver therefore takes a colour-only background
+      (`StreamBackground{Color}` with no URL): `backgroundColor` and no image,
+      which the host sends when its own check of the image URL fails. A nil
+      background sends no colour (Daily's default, black). The preset URLs at
+      `https://askstage.tv/assets/stream-backgrounds/*.png` answered 404 on
+      2026-11-19: they must be live before a host sends them.
+    - Mark placement, landscape, 3 gu band, `text.align_vertical: bottom`,
+      `text.align_horizontal: center` (honoured: the line was centred),
+      `text.fontSize_gu` 1.6: `text.offset_y_gu` -1 clipped the descenders at
+      the bottom edge, -2 clipped more, -3 pushed the line out of the picture,
+      +1 lifted it fully into view, 0 centred it in the band. So a POSITIVE
+      offset moves the line up. The driver sends 0 for landscape. For portrait
+      (4 gu band, 1.2 gu font) it sends +1, derived from the same grid-unit
+      geometry; the portrait frame at -1 (this probe) clipped as landscape
+      did, and +1 is not yet captured on a portrait frame.
+    - With `highlightDominant: false`, grid tiles had no highlight frame;
+      `split` of two on landscape put them side by side, full height, and
+      `videoSettings.margin.bottom_gu: 0` (no band) let the tiles reach the
+      bottom edge.
+
+47. ANSWERED by the Phase-A label spike (F-S1, coordinator, real Daily) and
+    a banner probe (2026-11-19, three synthetic participants, landscape and
+    portrait instances at once, RTMP receiver recordings; scratch program,
+    not committed):
+    - Labels: `videoSettings.showParticipantLabels: true` draws the token's
+      `user_name` on the tiles in both orientations;
+      `videoSettings.labels.fontSize_pct` changes its size;
+      `videoSettings.labels.fontWeight` was accepted with no visible change.
+      A "\n" in the name shows only the first line, and narrow portrait
+      chiclets ellipsize long names. `setUserName` in the call does NOT change
+      the composed label: the stream keeps the name the token gave, so a
+      label changes only with a new token (a rejoin).
+    - Banner (lower third): `showBannerOverlay`, `banner.title`,
+      `banner.subtitle`, `banner.position: "bottom-left"`,
+      `banner.title.fontSize_gu` (2.0) and `banner.subtitle.fontSize_gu` (1.4)
+      render on start and change by REST update mid-stream, in both
+      orientations; an update with `showBannerOverlay: false` removed it.
+      `banner.showIcon: false` removed Daily's default emoji icon.
+      `banner.margin_y_gu` lifts the banner from the bottom edge (not from the
+      `videoSettings.margin` band): 3.5 gu put its bottom 105 px above the
+      1080-pixel landscape edge, above the 3 gu footer band, and 4.5 gu put it
+      above the 4 gu portrait band; `banner.margin_x_gu` 1 kept it 1 gu from
+      the left. The banner is drawn over the tiles (portrait: over a chiclet).
+48. Viewer receive lists (PROVISIONAL; founder ruling 2026-11-19: a
+    view-only viewer receives ONLY the people on stage). A viewer token
+    (`meeting_token_viewer.json`) sends `permissions.canReceive` as
+    `{"base": false, "byUserId": {<user id>: bool, ...}}`: nobody by
+    default, exactly the listed user ids, an explicit `false` for every
+    other sender the room knows (at most 30 entries). `UpdateReceive`
+    (`update_permissions.json`) changes live viewers with
+    `POST /rooms/:name/update-permissions` and
+    `{"data": {<session id>: {"hasPresence": true, "canSend": false,
+    "canAdmin": false, "canReceive": {"base": false, "byUserId": {...}}}}}`,
+    expecting `{"status":"sent"}` (anything else is `KindUnknownOutcome`;
+    a full-state set, so it is retried like a read). Docs:
+    rooms/session/update-permissions and daily-js
+    daily-participant-permissions (the cascade base -> byUserId ->
+    byParticipantId). Questions, asked by `receive-probe.sh`:
+    (a) is the `data` key the SESSION id (the probe also sends it keyed by
+    the user id, as a negative control)? (b) does an update REPLACE a
+    session's `canReceive` or MERGE into it (the room sends every sender
+    with an explicit value, so either works; the fake models both with
+    `WithPermissionUpdates`, default merge)? (c) is `byUserId` honoured in a
+    meeting token at join? (d) does the SERVER enforce it (no RTP for an
+    unlisted sender in the viewer's `chrome://webrtc-internals`), not only
+    the UI? (e) what does an update naming a session that is not live (a
+    departed viewer presence still lists) answer? The fake ignores such
+    keys; if Daily answers 400 for the whole update, the room must drop
+    departed viewers first or every update fails while presence lags.
+    **GATE: AskStage viewers stay off until (a), (c) and (d) are answered
+    "yes" and (e) is known, with the EVIDENCE lines recorded here.**
+
+    Run it (once, by hand, an operator at the terminal, three browser
+    windows): `DAILY_API_KEY=<test key> DAILY_DOMAIN=<account>.daily.co
+    bash backend/daily4meetingus/testdata/receive-probe.sh`. It refuses
+    xtrace, a multi-line key, a domain not matching
+    `^[a-z0-9][a-z0-9-]*\.daily\.co$`, and no terminal; it creates its own
+    `grouptest-recv-*` room (15 min expiry, deleted on exit), mints sender
+    A, sender B and viewer V (receiving A only), writes the three join links
+    to a private temporary file (deleted on exit), reads presence for the
+    session ids, then asks for a y/n after the mint and after each update.
+    Cost: three connections for a few minutes.
+
+    Evidence (founder run, date, account): not yet recorded.
+48a. Send revocation (PROVISIONAL; founder ruling L68, 2026-11-20: a guest
+    who withdraws broadcast consent, or is taken off stage, stops sending
+    before the room writes it). `RevokeSend` (`revoke_send.json`) sends
+    `POST /rooms/:name/update-permissions` with
+    `{"data": {<session id>: {"canSend": false}}}`, one entry per session
+    (at most `p.MaxEjectIDs`), expecting `{"status":"sent"}` (anything else
+    is `KindUnknownOutcome`; idempotent, so retried like a read). Source:
+    Daily docs rooms/session/update-permissions (read 2026-11-20): `data`
+    maps a participant id to "permissions to modify", `canSend` is a boolean
+    or a list of media, no field is required, the answer is
+    `{"status": "sent"}`. Questions, not yet probed: (a) is an entry naming
+    only `canSend` MERGED (presence and receive kept)? The docs list every
+    field as optional but do not say omitted fields are kept; a replace
+    could at worst also drop presence or receive, never grant anything.
+    (b) does the server stop the session's published tracks at once (no
+    outbound RTP in its `chrome://webrtc-internals`), and does a client
+    `setLocalVideo(true)` stay refused? (c) what does a session that is not
+    live answer (item 48 e), and in a batch naming one departed and one
+    live session, is the live one still revoked (a 404 or 400 for the whole
+    batch would leave it sending: the room reads 404 as nothing to revoke)?
+    (d) after a revoke, does the REST presence list still show the session
+    (a replace must not drop `hasPresence`)? The client reads `"sent"` as
+    success; the room
+    treats `KindNotLive` and `KindNotFound` as nothing to revoke. The fake
+    applies it as a merge (send off, receive and presence kept) and records
+    every applied call (`dailyfake.Fake.PermissionCalls`). `receive-probe.sh`
+    asks (a) to (d) after item 48's steps, in the same run and room, with
+    RevokeSend's exact body (`revoke_body`, pinned to `revoke_send.json`):
+    a revoke naming an unknown session alone (c), then A revoked (b: V stops
+    receiving A, A's outbound RTP stops, A turning camera and microphone back
+    on stays refused; a: A still receives B), REST presence read again (d,
+    recorded without an operator answer, `?` when that read failed), then one batch naming live B and
+    an unknown session (c mixed). **GATE: AskStage relies on L68 live only
+    after (a), (b) and (d) are answered "yes" and (c) is known, with the
+    EVIDENCE lines recorded here.**
+
+    Evidence (founder run, date, account): not yet recorded.
+
+## Offline live-stream probe verification
+
+From the repository root, run the shell checks:
+
+```sh
+wb run -- bash -n backend/daily4meetingus/testdata/live-stream-probe.sh
+wb run -- shellcheck backend/daily4meetingus/testdata/live-stream-probe.sh
+```
+
+From `backend/`, run the focused probe suite with cached Go dependencies:
+
+```sh
+GOPROXY=off GOSUMDB=off wb run -- go test ./daily4meetingus -run '^TestProbe' -count=1
+```
+
+The tests use a fake `curl` and synthetic credentials. The in-call tests
+drive the operator prompts through a local PTY. The fixture checks the
+3-second connect and 8-second total timeout arguments and simulates a
+timeout after a partial response. The cleanup path makes at most two stop
+requests and one probe-room delete request. It attempts all required cleanup
+even if an earlier stop fails. A nonzero result marks an incomplete response,
+an unexpected status, a negative observation or unconfirmed cleanup. Expected
+400 and 404 responses still appear as evidence on the negative probes.
+
+Questions above still marked PROVISIONAL need live evidence under the
+existing gate; the offline checks only prove the probe's own behaviour.
 
 ## Answered by the first real Daily run (2026-11-13)
 

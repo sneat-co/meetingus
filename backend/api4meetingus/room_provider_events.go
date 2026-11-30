@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/sneat-co/meetingus/backend/dispatch4meetingus"
 	"github.com/sneat-co/meetingus/backend/feed4meetingus"
 	"github.com/sneat-co/sneat-go-core/extension"
 )
@@ -44,21 +45,46 @@ func roomProviderEvents(ev ProviderEvents) http.HandlerFunc {
 			return
 		}
 		res, err := ev.Ingest(r.Context(), body, r.Header)
-		switch {
-		case errors.Is(err, feed4meetingus.ErrTooLarge):
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large"})
-		case errors.Is(err, feed4meetingus.ErrUnauthenticated):
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
-		case err != nil:
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service_unavailable"})
-		case res.Outcome == feed4meetingus.OutcomeNotOurs && !res.Verified:
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
-		case res.Outcome == feed4meetingus.OutcomeNotOurs:
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "not_group_room"})
-		case res.Outcome == feed4meetingus.OutcomeRefused:
-			writeJSON(w, http.StatusOK, map[string]string{"result": "discarded"})
-		default:
-			writeJSON(w, http.StatusOK, map[string]string{"result": "accepted"})
-		}
+		writeIngest(w, res, err)
 	}
+}
+
+// writeIngest answers one Ingest outcome (see roomProviderEvents).
+func writeIngest(w http.ResponseWriter, res feed4meetingus.Result, err error) {
+	switch {
+	case errors.Is(err, feed4meetingus.ErrTooLarge):
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large"})
+	case errors.Is(err, feed4meetingus.ErrUnauthenticated):
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+	case err != nil:
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service_unavailable"})
+	case res.Outcome == feed4meetingus.OutcomeNotOurs && !res.Verified:
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+	case res.Outcome == feed4meetingus.OutcomeNotOurs:
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "not_group_room"})
+	case res.Outcome == feed4meetingus.OutcomeRefused:
+		writeJSON(w, http.StatusOK, map[string]string{"result": "discarded"})
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"result": "accepted"})
+	}
+}
+
+// DailyProduct is meetingus's product handler for the shared Daily webhook
+// dispatcher (dispatch4meetingus), registered under the room's
+// RoomNamePrefix: it ingests the delivery through the feed (which verifies
+// it again with its own secrets and refuses the other mode's rooms) and
+// answers as the room_provider_events route does. An event the feed finds
+// NotOurs (a name under the prefix that is no meetingus group room, for
+// example a random CommittedMe name) is declined with nothing written, so
+// the dispatcher's default handler gets the original request.
+func DailyProduct(ev ProviderEvents) dispatch4meetingus.ProductHandler {
+	return dispatch4meetingus.ProductHandlerFunc(func(w http.ResponseWriter, r *http.Request, d dispatch4meetingus.Delivery) bool {
+		res, err := ev.Ingest(r.Context(), d.Body, r.Header)
+		if err == nil && res.Outcome == feed4meetingus.OutcomeNotOurs {
+			return false
+		}
+		noStore(w)
+		writeIngest(w, res, err)
+		return true
+	})
 }

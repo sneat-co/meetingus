@@ -1,5 +1,5 @@
-import { DailyRoomAdapter } from '@sneat/ext-meeting/daily';
-import { FakeMeetingMediaAdapter } from '@sneat/ext-meeting/testing';
+import { DailyRoomAdapter } from '@sneat/extension-meetingus-ui/daily';
+import { FakeMeetingMediaAdapter } from '@sneat/extension-meetingus-ui/testing';
 import { FakeDaily } from './fake-daily.test';
 import { describeMeetingMediaAdapterContract } from './meeting-media-adapter-contract.test';
 

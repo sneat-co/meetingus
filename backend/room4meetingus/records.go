@@ -82,13 +82,35 @@ type ProviderRecord struct {
 }
 
 // ParticipantEntry maps a user to their alias in this epoch. Written on the
-// user's first admission and never changed or reused.
+// user's first admission (tx2) and never removed or reused; the alias never
+// changes. Pending marks an entry no revealed credential has confirmed yet;
+// the first reveal (tx3) clears it and sets Kind to that admission's kind,
+// and every later reveal of another kind sets CurrentKind.
 type ParticipantEntry struct {
 	UserID           string `json:"userID" firestore:"userID"`
 	Alias            string `json:"alias" firestore:"alias"`
 	ContactID        string `json:"contactID" firestore:"contactID"`
 	Kind             string `json:"kind" firestore:"kind"`
 	FirstAdmissionID string `json:"firstAdmissionID" firestore:"firstAdmissionID"`
+	// CurrentKind is the kind of the person's latest admission when it
+	// differs from Kind (the first admission's kind, which the feed's
+	// first-join facts keep reading); empty while they are the same. A
+	// viewer who re-enters as a speaker for an accepted turn is judged
+	// (broadcast gate, on-air layout) by it: see currentKind.
+	CurrentKind string `json:"currentKind,omitempty" firestore:"currentKind,omitempty"`
+	// Pending: written by tx2 before any credential of the person was
+	// revealed. A pending person is not admitted: never on air, never past
+	// the broadcast gate, not counted by AdmittedPeople. Entries written
+	// before the field existed read as revealed (false).
+	Pending bool `json:"pending,omitempty" firestore:"pending,omitempty"`
+}
+
+// currentKind is the kind of the person's latest admission.
+func (pe ParticipantEntry) currentKind() c.ParticipantKind {
+	if pe.CurrentKind != "" {
+		return c.ParticipantKind(pe.CurrentKind)
+	}
+	return c.ParticipantKind(pe.Kind)
 }
 
 // OpenAdmissionEntry is a pending (or, later, held) admission with no credential yet.
@@ -119,6 +141,17 @@ type CredentialEntry struct {
 	// holds the slot for allocation, but it is NOT retired: it stays in the
 	// recording safety set until retirement is confirmed.
 	SupersededAt *time.Time `json:"supersededAt,omitempty" firestore:"supersededAt,omitempty"`
+	// ViewOnly: the credential is a view-only token (c.KindViewer). A kind
+	// switch is judged by it too, so an unrevealed credential of the other
+	// polarity never holds slot 1 against the person.
+	ViewOnly bool `json:"viewOnly,omitempty" firestore:"viewOnly,omitempty"`
+	// Replaces: a kind switch took slot 1 for this credential at once
+	// (GateRecord.kindSwitch). Its reveal supersedes every other active
+	// credential of the person, of either polarity: with one device per
+	// person they all carry slot 1's provider user id, which the provider
+	// lets connect only once, so none of them can still hold a device the
+	// new one does not displace.
+	Replaces bool `json:"replaces,omitempty" firestore:"replaces,omitempty"`
 }
 
 // active: an unretired credential that still holds its slot (not superseded).
@@ -289,20 +322,24 @@ type GateRecord struct {
 	// then opens a new epoch (review M4, pending owner confirmation).
 	// Informational only (State, audit): no decision reads it; the rollover
 	// reads the schedule's current revision.
-	PendingRevision string               `json:"pendingRevision,omitempty" firestore:"pendingRevision,omitempty"`
-	Account         string               `json:"account" firestore:"account"`
-	Mode            string               `json:"mode" firestore:"mode"`
-	RoomName        string               `json:"roomName" firestore:"roomName"`
-	State           GateState            `json:"state" firestore:"state"`
-	OpensAt         time.Time            `json:"opensAt" firestore:"opensAt"`
-	StartsAt        time.Time            `json:"startsAt" firestore:"startsAt"`
-	EndsAt          time.Time            `json:"endsAt" firestore:"endsAt"`
-	ClosesAt        time.Time            `json:"closesAt" firestore:"closesAt"`
-	Provider        ProviderRecord       `json:"provider" firestore:"provider"`
-	Participants    []ParticipantEntry   `json:"participants" firestore:"participants"`
-	OpenAdmissions  []OpenAdmissionEntry `json:"openAdmissions" firestore:"openAdmissions"`
-	Credentials     []CredentialEntry    `json:"credentials" firestore:"credentials"`
-	Connections     []ConnectionEntry    `json:"connections" firestore:"connections"`
+	PendingRevision string    `json:"pendingRevision,omitempty" firestore:"pendingRevision,omitempty"`
+	Account         string    `json:"account" firestore:"account"`
+	Mode            string    `json:"mode" firestore:"mode"`
+	RoomName        string    `json:"roomName" firestore:"roomName"`
+	State           GateState `json:"state" firestore:"state"`
+	OpensAt         time.Time `json:"opensAt" firestore:"opensAt"`
+	StartsAt        time.Time `json:"startsAt" firestore:"startsAt"`
+	EndsAt          time.Time `json:"endsAt" firestore:"endsAt"`
+	ClosesAt        time.Time `json:"closesAt" firestore:"closesAt"`
+	// MaxConnections is the epoch's per-room cap, pinned from the schedule
+	// (c.Schedule.MaxConnections) when the epoch was created; zero is the
+	// binding's room kind cap. See roomProfile.
+	MaxConnections int                  `json:"maxConnections,omitempty" firestore:"maxConnections,omitempty"`
+	Provider       ProviderRecord       `json:"provider" firestore:"provider"`
+	Participants   []ParticipantEntry   `json:"participants" firestore:"participants"`
+	OpenAdmissions []OpenAdmissionEntry `json:"openAdmissions" firestore:"openAdmissions"`
+	Credentials    []CredentialEntry    `json:"credentials" firestore:"credentials"`
+	Connections    []ConnectionEntry    `json:"connections" firestore:"connections"`
 	// Shown: per participant slot the latest readback applied showed, the
 	// provider session it showed, and whether a leave event for that session
 	// was recorded (such a listing never confirms the slot).

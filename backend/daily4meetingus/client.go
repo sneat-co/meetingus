@@ -23,8 +23,9 @@ const (
 	// DefaultBaseURL is Daily's REST origin. Any other base URL is accepted only
 	// for loopback hosts, so the bearer key cannot be pointed at another host.
 	DefaultBaseURL = "https://api.daily.co/v1"
-	// ResponseLimit bounds every response body read.
-	ResponseLimit = 64 * 1024
+	// ResponseLimit bounds every response body read. A full presence page
+	// (maxPresence = 240 entries of a show room) stays well under it.
+	ResponseLimit = 128 * 1024
 
 	defaultTimeout = 10 * time.Second
 	maxTimeout     = 30 * time.Second
@@ -32,15 +33,15 @@ const (
 	baseBackoff    = 200 * time.Millisecond
 	maxBackoff     = 5 * time.Second
 	maxRetryAfter  = 3600 // seconds; clamps a hostile Retry-After before it is multiplied
-	maxEjectIDs    = 100
+	maxEjectIDs    = p.MaxEjectIDs
 	// maxPresence bounds one presence page. It is a sanity bound against a
 	// runaway response, NOT a room-size check: Daily lists a departed
 	// connection for ~30 s and one user id up to 3 times (rejoins and
-	// displacement, measured 2026-11-13), so a full room of 12 with churn
-	// lists far more than 12 entries. 8 x 12 leaves twice the observed 3
-	// listings per connection, plus headroom; entries are then de-duplicated
-	// by user id.
-	maxPresence = 8 * p.MaxGroupConnections
+	// displacement, measured 2026-11-13), so a full room with churn lists
+	// far more entries than connections. 8 x the largest room cap
+	// (p.MaxRoomConnections) leaves twice the observed 3 listings per
+	// connection, plus headroom; entries are then de-duplicated by user id.
+	maxPresence = 8 * p.MaxRoomConnections
 )
 
 // roomHostPattern admits Daily domains; *.daily.test is the reserved,
@@ -48,7 +49,7 @@ const (
 var roomHostPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.daily\.(co|test)$`)
 
 // Config configures a Client. Mode, HTTPClient, Now and RoomHost are required.
-// A Client of one Mode only ever touches generic group rooms ("grpl-"/"grpt-")
+// A Client of one Mode only ever touches generic group rooms ("{prefix}grpl-"/"{prefix}grpt-")
 // of that mode; every method refuses any other room name before any HTTP call,
 // so it cannot reach a legacy mentorship room on the same account.
 type Config struct {
@@ -201,17 +202,25 @@ func (c *Client) once(ctx context.Context, op, method, path string, payload []by
 // retry-after. Every attempt decodes into a FRESH value, so a partially decoded
 // failed attempt can never leak fields into the next one.
 func doJSON[T any](c *Client, ctx context.Context, op, method, path string, body any, idempotent bool) (T, error) {
+	return send[T](c, ctx, op, method, path, body, !idempotent, idempotent)
+}
+
+// send performs the request. mutation picks the failure class of an
+// undetermined outcome (KindUnknownOutcome, else KindUnavailable); retry
+// repeats it after a failure of that class or a rate limit, which is safe only
+// for reads and for idempotent full-state sets (UpdateReceive).
+func send[T any](c *Client, ctx context.Context, op, method, path string, body any, mutation, retry bool) (T, error) {
 	var payload []byte
 	if body != nil {
 		payload, _ = json.Marshal(body) // fixed, always-encodable request types
 	}
 	for attempt := 0; ; attempt++ {
 		var out T
-		e := c.once(ctx, op, method, path, payload, &out, !idempotent, nil)
+		e := c.once(ctx, op, method, path, payload, &out, mutation, nil)
 		if e == nil {
 			return out, nil
 		}
-		if !idempotent || attempt >= c.retries || (e.Kind != p.KindUnavailable && e.Kind != p.KindRateLimited) {
+		if !retry || attempt >= c.retries || (e.Kind != p.KindUnavailable && e.Kind != p.KindUnknownOutcome && e.Kind != p.KindRateLimited) {
 			return *new(T), e
 		}
 		delay := baseBackoff << attempt
@@ -309,14 +318,31 @@ func (c *Client) GetRoom(ctx context.Context, name string) (p.Room, error) {
 }
 
 type tokenPermissions struct {
-	Presence bool            `json:"hasPresence"`
-	Send     bool            `json:"canSend"`
-	Receive  map[string]bool `json:"canReceive"`
-	Admin    bool            `json:"canAdmin"`
+	Presence bool `json:"hasPresence"`
+	Send     bool `json:"canSend"`
+	// Receive is map[string]bool{"base": true} for a participant (and the
+	// room), viewerReceive for a view-only token.
+	Receive any  `json:"canReceive"`
+	Admin   bool `json:"canAdmin"`
+}
+
+// viewerReceive is a view-only token's canReceive: nobody by default, and
+// exactly the listed provider user ids (Daily's byUserId override, which
+// cascades over base: docs daily-participant-permissions).
+type viewerReceive struct {
+	Base     bool            `json:"base"`
+	ByUserID map[string]bool `json:"byUserId"`
 }
 
 func participantPermissions() tokenPermissions {
 	return tokenPermissions{Presence: true, Send: true, Receive: map[string]bool{"base": true}}
+}
+
+// viewerPermissions is a view-only token's: present, receiving only the
+// participants from allows, never sending (Daily accepts canSend as a bool or
+// a list of media; false sends nothing).
+func viewerPermissions(from p.ReceiveFrom) tokenPermissions {
+	return tokenPermissions{Presence: true, Receive: viewerReceive{ByUserID: from}}
 }
 
 type createProps struct {
@@ -464,20 +490,39 @@ func (c *Client) CloseRoom(ctx context.Context, name string) error {
 }
 
 type tokenProps struct {
-	Room        string           `json:"room_name"`
-	UserID      string           `json:"user_id"`
-	NotBefore   int64            `json:"nbf"`
-	Exp         int64            `json:"exp"`
-	IsOwner     bool             `json:"is_owner"`
-	Recording   bool             `json:"enable_recording"`
-	RecordingUI bool             `json:"enable_recording_ui"`
-	StartCloud  bool             `json:"start_cloud_recording"`
-	Transcribe  bool             `json:"auto_start_transcription"`
-	Permissions tokenPermissions `json:"permissions"`
+	Room        string `json:"room_name"`
+	UserID      string `json:"user_id"`
+	UserName    string `json:"user_name,omitempty"`
+	NotBefore   int64  `json:"nbf"`
+	Exp         int64  `json:"exp"`
+	IsOwner     bool   `json:"is_owner"`
+	Recording   bool   `json:"enable_recording"`
+	RecordingUI bool   `json:"enable_recording_ui"`
+	StartCloud  bool   `json:"start_cloud_recording"`
+	Transcribe  bool   `json:"auto_start_transcription"`
+	// StartAudioOff and StartVideoOff are sent only for a view-only token,
+	// so a participant token's body is unchanged.
+	StartAudioOff bool             `json:"start_audio_off,omitempty"`
+	StartVideoOff bool             `json:"start_video_off,omitempty"`
+	Permissions   tokenPermissions `json:"permissions"`
 }
 
-// IssueEntryToken mints a non-owner, no-recording participant token for the
-// device slot user id "{alias}-{slot}". No display name is ever sent. The
+// entryTokenProps is the token body of req: a participant token, or for
+// req.ViewOnly a viewer token (canSend false, camera and microphone off,
+// receiving only req.ReceiveFrom).
+func entryTokenProps(req p.TokenRequest) tokenProps {
+	props := tokenProps{Room: req.Room, UserID: req.UserID(), UserName: req.DisplayName, NotBefore: req.NotBefore.Unix(), Exp: req.Expires.Unix(),
+		Permissions: participantPermissions()}
+	if req.ViewOnly {
+		props.Permissions = viewerPermissions(req.ReceiveFrom)
+		props.StartAudioOff, props.StartVideoOff = true, true
+	}
+	return props
+}
+
+// IssueEntryToken mints a non-owner, no-recording participant token (a
+// view-only token for req.ViewOnly) for the device slot user id
+// "{alias}-{slot}", named req.DisplayName (`user_name`) when set. The
 // request is bounded by the injected clock (see TokenRequest.ValidateAt).
 // It deliberately sends no eject_at_token_exp or eject_after_elapsed
 // (PROVISIONAL: either would override the room timers).
@@ -493,8 +538,7 @@ func (c *Client) IssueEntryToken(ctx context.Context, req p.TokenRequest) (p.Cre
 	}
 	body := struct {
 		Properties tokenProps `json:"properties"`
-	}{tokenProps{Room: req.Room, UserID: req.UserID(), NotBefore: req.NotBefore.Unix(), Exp: req.Expires.Unix(),
-		Permissions: participantPermissions()}}
+	}{entryTokenProps(req)}
 	resp, err := doJSON[struct {
 		Token string `json:"token"`
 	}](c, ctx, op, http.MethodPost, "/meeting-tokens", body, false)

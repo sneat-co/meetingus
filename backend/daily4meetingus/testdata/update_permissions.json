@@ -1,0 +1,30 @@
+{
+  "provisional": true,
+  "name": "update_permissions",
+  "request": {
+    "method": "POST",
+    "path": "/v1/rooms/as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD/update-permissions",
+    "body": {
+      "data": {
+        "fake-session-3": {
+          "hasPresence": true,
+          "canSend": false,
+          "canAdmin": false,
+          "canReceive": {
+            "base": false,
+            "byUserId": {
+              "bcdefghijklmnopqrstuvwxyz0123456-1": true,
+              "cdefghijklmnopqrstuvwxyz01234567-1": false
+            }
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "status": "sent"
+    }
+  }
+}

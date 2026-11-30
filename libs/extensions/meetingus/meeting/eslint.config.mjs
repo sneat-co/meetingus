@@ -2,9 +2,9 @@ import nx from '@nx/eslint-plugin';
 import baseConfig from '../../../../eslint.config.mjs';
 
 const daily = {
-  group: ['@daily-co/*', '@sneat/ext-meeting/daily'],
+  group: ['@daily-co/*', '@sneat/extension-meetingus-ui/daily'],
   message:
-    'daily-js belongs to the @sneat/ext-meeting/daily entry only, so apps without video never bundle it.',
+    'daily-js belongs to the @sneat/extension-meetingus-ui/daily entry only, so apps without video never bundle it.',
 };
 
 export default [

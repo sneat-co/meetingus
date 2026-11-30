@@ -2,7 +2,7 @@ import type { DailyParticipant } from '@daily-co/daily-js';
 import {
   DailyRoomAdapter,
   DailyRoomAdapterOptions,
-} from '@sneat/ext-meeting/daily';
+} from '@sneat/extension-meetingus-ui/daily';
 // Internal to the daily entry (not exported): tested by path.
 import {
   cameraFailure,
@@ -393,6 +393,36 @@ describe('DailyStage', () => {
     expect(play.mock.calls.length).toBe(before + 1);
     stage.clear();
   });
+
+  it("paints its gutters, empty cells and tiles from the host's tokens, today's colours by default", () => {
+    const stage = new DailyStage(document, {
+      names: true,
+      onPlayFailed: () => undefined,
+    });
+    document.body.append(stage.root);
+    // Three people in two columns: one cell stays empty (the root shows).
+    stage.render(
+      ['a', 'b', 'c'].map((id) => ({
+        sessionId: id,
+        key: id,
+        name: id,
+        isLocal: id === 'a',
+        speaking: false,
+      })),
+    );
+    const css = (el: Element) =>
+      (el.getAttribute('style') ?? '').replace(/\s+/g, '');
+    const root = css(stage.root);
+    expect(root).toContain('background:var(--smr-tiles-bg,#000)');
+    expect(root).not.toMatch(/background:#000/);
+    const tiles = [...stage.root.querySelectorAll('.sneat-daily-tile')];
+    expect(tiles).toHaveLength(3);
+    for (const tile of tiles) {
+      expect(css(tile)).toContain('background:var(--smr-tile-bg,#202124)');
+      expect(css(tile)).toContain('color:var(--smr-tile-text,#e8eaed)');
+    }
+    stage.clear();
+  });
 });
 
 describe('DailyRoomAdapter', () => {
@@ -457,29 +487,64 @@ describe('DailyRoomAdapter', () => {
   });
 
   describe('join', () => {
-    it('joins a viewer with camera and microphone off, never starting or listing devices', async () => {
+    it('joins a viewer with no local input at all, never starting or listing devices', async () => {
       const a = make();
       a.selectDevice('camera', 'cam-2');
+      a.selectDevice('microphone', 'mic-1');
       await flush();
       const enumerate = vi.spyOn(FakeDailyCall.prototype, 'enumerateDevices');
+      const inputs = vi.spyOn(FakeDailyCall.prototype, 'getInputDevices');
       const startCamera = vi.spyOn(FakeDailyCall.prototype, 'startCamera');
-      await joined(a, {
-        startCameraOn: true,
-        startMicOn: true,
-        viewOnly: true,
-      });
-      expect(daily.call.joinOptions).toEqual({
-        url: URL_OK,
-        token: TOKEN,
-        startVideoOff: true,
-        startAudioOff: true,
-      });
-      expect(a.cameraOn()).toBe(false);
-      expect(a.micOn()).toBe(false);
-      expect(enumerate).not.toHaveBeenCalled();
-      expect(startCamera).not.toHaveBeenCalled();
-      enumerate.mockRestore();
-      startCamera.mockRestore();
+      try {
+        daily.camera = 'denied';
+        daily.mic = 'denied';
+        await joined(a, {
+          startCameraOn: true,
+          startMicOn: true,
+          viewOnly: true,
+        });
+        expect(daily.call.joinOptions).toEqual({
+          url: URL_OK,
+          token: TOKEN,
+          startVideoOff: true,
+          startAudioOff: true,
+          videoSource: false,
+          audioSource: false,
+        });
+        expect(a.cameraOn()).toBe(false);
+        expect(a.micOn()).toBe(false);
+        expect(daily.capturing()).toBe(false);
+        // Later device events, toggles and picks change nothing either.
+        daily.call.emit('available-devices-updated', {});
+        daily.call.emit('selected-devices-updated', {});
+        a.setCameraOn(true);
+        a.setMicOn(true);
+        a.selectDevice('camera', 'cam-2');
+        await flush();
+        expect(a.cameraOn()).toBe(false);
+        expect(a.micOn()).toBe(false);
+        expect(daily.capturing()).toBe(false);
+        expect(enumerate).not.toHaveBeenCalled();
+        expect(inputs).not.toHaveBeenCalled();
+        expect(startCamera).not.toHaveBeenCalled();
+      } finally {
+        enumerate.mockRestore();
+        inputs.mockRestore();
+        startCamera.mockRestore();
+      }
+    });
+
+    it('lets go of a preview camera instead of handing it to a viewer', async () => {
+      const a = make();
+      const ac = new AbortController();
+      await a.preview(container, ac.signal);
+      const camera = daily.call.local.video as FakeTrack;
+      ac.abort('join');
+      await a.join(request({ viewOnly: true }));
+      await flush();
+      expect(a.connection().status).toBe('joined');
+      expect(camera.readyState).not.toBe('live');
+      expect(daily.capturing()).toBe(false);
     });
 
     it('loads daily-js only on join, then joins the room URL with the token and the start settings', async () => {
@@ -731,6 +796,65 @@ describe('DailyRoomAdapter', () => {
       ]);
     });
 
+    it("draws your own tile's initials from your name, never from the room's word for you", async () => {
+      const placeholder = () =>
+        (
+          container.querySelector('.sneat-daily-tile[data-local="true"]')
+            ?.firstElementChild as HTMLElement
+        ).textContent;
+      const named = make({
+        participantName: (p) => (p.isLocal ? 'Sam Hughes' : p.providerName),
+      });
+      await joined(named, { selfLabel: 'You' });
+      expect(placeholder()).toBe('SH');
+      await named.leave();
+      named.destroy();
+      container.replaceChildren();
+      const unnamed = make({
+        participantName: (p) => p.providerName || (p.isLocal ? 'You' : ''),
+      });
+      await joined(unnamed, { selfLabel: 'You' });
+      expect(placeholder()).toBe('');
+    });
+
+    it('draws initials with the same rule as the people strip, whole characters only, and says on your caption that it is you', async () => {
+      daily.waiting = [
+        { session_id: 'r1', user_id: 'r1', user_name: 'Mary Ann Smith' },
+        { session_id: 'r2', user_id: 'r2', user_name: '𠮷野 家' },
+      ];
+      const a = make({
+        participantName: (p) => (p.isLocal ? '😀 Sam' : p.providerName),
+      });
+      await joined(a, { selfLabel: 'Вы' });
+      const tiles = Array.from(
+        container.querySelectorAll<HTMLElement>('.sneat-daily-tile'),
+      );
+      const parts = tiles.map((t) => {
+        const [placeholder, , cap] = Array.from(t.children) as HTMLElement[];
+        return [placeholder.textContent, cap.textContent];
+      });
+      expect(parts).toEqual([
+        ['😀S', '😀 Sam (Вы)'],
+        ['MS', 'Mary Ann Smith'],
+        ['𠮷家', '𠮷野 家'],
+      ]);
+    });
+
+    it('captions your own tile with the room word for you when it has no other name', async () => {
+      const a = make({
+        participantName: (p) => p.providerName || (p.isLocal ? 'You' : ''),
+      });
+      await joined(a, { selfLabel: 'Вы' });
+      const mine = container.querySelector(
+        '.sneat-daily-tile[data-local="true"]',
+      ) as HTMLElement;
+      const [placeholder, , cap] = Array.from(mine.children) as HTMLElement[];
+      // A host that hard-codes the English "You" in a Russian room: no "Y".
+      expect(placeholder.textContent).toBe('');
+      expect(cap.textContent).toBe('Вы');
+      expect(cap.hidden).toBe(false);
+    });
+
     it('draws our own tiles: one per connection, live video (yours mirrored), remote voices, names', async () => {
       daily.waiting = [
         { session_id: 'r1', user_id: 'r1', user_name: 'Remote one' },
@@ -802,6 +926,142 @@ describe('DailyRoomAdapter', () => {
       await flush();
       expect(a.connection().status).toBe('joined');
       expect(logs()).toContain('camera-error');
+    });
+
+    it('video required: cameraSending follows the local track being playable; a camera turned on mid-call that is blocked says why (cameraProblem), cleared by the next setCameraOn(true)', async () => {
+      const a = make();
+      await joined(a);
+      expect(a.cameraSending()).toBe(true);
+      a.setCameraOn(false);
+      expect(a.cameraSending()).toBe(false);
+      await flush();
+      expect(a.cameraSending()).toBe(false);
+      daily.camera = 'denied';
+      a.setCameraOn(true);
+      await flush();
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+      expect(a.cameraSending()).toBe(false);
+      daily.camera = 'ok';
+      a.setCameraOn(true);
+      expect(a.cameraProblem()).toBeUndefined();
+      await flush();
+      expect(a.cameraSending()).toBe(true);
+    });
+
+    it('video required (M2): while Daily re-acquires a camera that was blocked, a stale "blocked" snapshot neither reports a problem nor turns the camera off; only a camera-error refuses', async () => {
+      daily.waiting = [{ session_id: 'r1', user_id: 'r1', user_name: 'R' }];
+      const a = make();
+      await joined(a);
+      daily.call.loseCamera('byPermissions');
+      await flush();
+      expect(a.cameraOn()).toBe(false);
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+      // The permission came back; the press; Daily is still acquiring.
+      daily.holdCameraAcquire = true;
+      a.setCameraOn(true, { awaitOutcome: true });
+      expect(a.cameraProblem()).toBeUndefined();
+      // Others talk: every refresh reads the old snapshot (still blocked).
+      daily.call.speak('r1');
+      await flush();
+      daily.call.speak('local');
+      await flush();
+      expect(a.cameraProblem()).toBeUndefined();
+      expect(a.cameraOn()).toBe(true);
+      expect(a.cameraSending()).toBe(false);
+      // The definitive outcome: the camera is sending.
+      daily.call.finishCameraAcquire();
+      await flush();
+      expect(a.cameraOn()).toBe(true);
+      expect(a.cameraSending()).toBe(true);
+      expect(a.cameraProblem()).toBeUndefined();
+      // A real refusal still arrives as a camera-error.
+      daily.call.loseCamera('byPermissions');
+      await flush();
+      daily.camera = 'denied';
+      a.setCameraOn(true, { awaitOutcome: true });
+      await flush();
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+      expect(a.cameraOn()).toBe(false);
+    });
+
+    it('video required (M2): an ordinary setCameraOn(true), without awaitOutcome, reads the snapshot as before (rooms with the option off are unchanged)', async () => {
+      daily.waiting = [{ session_id: 'r1', user_id: 'r1', user_name: 'R' }];
+      const a = make();
+      await joined(a);
+      daily.call.loseCamera('byPermissions');
+      await flush();
+      daily.holdCameraAcquire = true;
+      a.setCameraOn(true);
+      daily.call.speak('r1');
+      await flush();
+      expect(a.cameraOn()).toBe(false);
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+    });
+
+    it('video required (M2): the wait for the camera has its own limit (cameraSettleMs): past it, the snapshot is believed again', async () => {
+      daily.waiting = [{ session_id: 'r1', user_id: 'r1', user_name: 'R' }];
+      const a = make({ cameraSettleMs: 40 });
+      await joined(a);
+      daily.call.loseCamera('byPermissions');
+      await flush();
+      daily.holdCameraAcquire = true;
+      a.setCameraOn(true, { awaitOutcome: true });
+      daily.call.speak('r1');
+      await flush();
+      expect(a.cameraOn()).toBe(true);
+      expect(a.cameraProblem()).toBeUndefined();
+      // Daily never answers: past the limit the old state stands.
+      await new Promise((r) => setTimeout(r, 60));
+      await flush();
+      expect(a.cameraOn()).toBe(false);
+      expect(a.cameraProblem()).toEqual({ reason: 'permission-denied-camera' });
+    });
+
+    it('video required: setReceiving(false) unsubscribes from every remote track (and new ones), true subscribes again', async () => {
+      daily.waiting = [
+        { session_id: 'r1', user_id: 'r1', user_name: 'Remote one' },
+      ];
+      const a = make();
+      await joined(a);
+      a.setReceiving(false);
+      await flush();
+      expect(daily.call.subscribed).toBe(false);
+      expect(daily.call.autoSubscribe).toBe(false);
+      a.setReceiving(true);
+      await flush();
+      expect(daily.call.subscribed).toBe(true);
+      expect(daily.call.autoSubscribe).toBe(true);
+      // Set before the call: applied when it starts.
+      a.setReceiving(false);
+      await a.leave();
+      await joined(a);
+      expect(daily.call.subscribed).toBe(false);
+      expect(daily.call.autoSubscribe).toBe(false);
+    });
+
+    it('video required: setReceiving(false) plays and draws nothing of anyone else, the call connected; true brings them back; kept across calls', async () => {
+      daily.waiting = [
+        { session_id: 'r1', user_id: 'r1', user_name: 'Remote one' },
+      ];
+      const a = make();
+      await joined(a);
+      const theirs = () =>
+        container.querySelectorAll<HTMLElement>('.sneat-daily-tile')[1];
+      expect(playing(theirs().querySelector('audio'))).toBeTruthy();
+      a.setReceiving(false);
+      await flush();
+      expect(a.connection().status).toBe('joined');
+      expect(playing(theirs().querySelector('audio'))).toBeFalsy();
+      expect(playing(theirs().querySelector('video'))).toBeFalsy();
+      a.setReceiving(true);
+      await flush();
+      expect(playing(theirs().querySelector('audio'))).toBe(
+        daily.call.remotes.get('r1')?.tracks['audio'],
+      );
+      a.setReceiving(false);
+      await a.leave();
+      await joined(a);
+      expect(playing(theirs().querySelector('audio'))).toBeFalsy();
     });
 
     it("tells a displaced device apart by Daily's message, released", async () => {

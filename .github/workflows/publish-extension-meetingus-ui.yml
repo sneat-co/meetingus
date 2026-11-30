@@ -1,6 +1,6 @@
-name: Publish @sneat/ext-meeting
+name: Publish @sneat/extension-meetingus-ui
 
-# The one publisher of the npm package @sneat/ext-meeting
+# The one publisher of the npm package @sneat/extension-meetingus-ui
 # (libs/extensions/meetingus/meeting). It used to be published from
 # sneat-co/sneat-apps (libs/meeting, last there: 0.2.0); that copy is deleted.
 #
@@ -21,7 +21,7 @@ on:
     branches: [main]
     paths:
       - libs/extensions/meetingus/meeting/**
-      - .github/workflows/publish-ext-meeting.yml
+      - .github/workflows/publish-extension-meetingus-ui.yml
   workflow_dispatch:
     inputs:
       dry_run:
@@ -33,7 +33,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ext-meeting
+  group: publish-extension-meetingus-ui
   cancel-in-progress: false
 
 jobs:
@@ -41,7 +41,7 @@ jobs:
     uses: sneat-co/cicd/.github/workflows/npm-publish.yml@main
     with:
       working-directory: '.'
-      build-command: pnpm exec nx build ext-meeting --skip-nx-cache
+      build-command: pnpm exec nx build extension-meetingus-ui --skip-nx-cache
       publish-command: |-
         dist=dist/libs/extensions/meetingus/meeting
         name="$(jq -r .name "$dist/package.json")"
@@ -60,4 +60,12 @@ jobs:
         fi
         echo "Publishing $name@$version"
         npm publish "$dist" --access public
+        # Earlier names of this library: deprecate each once (idempotent),
+        # pointing at this one; re-deprecate one whose message names another.
+        for old in "@sneat/ext-meeting" "@sneat/extension-meetingus"; do
+          current="$(NPM_CONFIG_USERCONFIG=/dev/null npm view "$old" deprecated 2>/dev/null || true)"
+          case "$current" in *"$name"*) continue ;; esac
+          npm deprecate "$old" "Renamed to $name; install $name instead." \
+            || echo "::warning::Could not deprecate $old; run npm deprecate by hand."
+        done
     secrets: inherit

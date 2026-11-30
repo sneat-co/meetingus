@@ -30,7 +30,7 @@ const (
 	mark       = "🎙️ AskStage.tv  @chan"
 	// instanceID is UUIDv5(URL namespace, "meetingus-live-stream:"+room),
 	// computed independently (Python uuid.uuid5).
-	instanceID = "d20fd424-648c-5294-a86e-b29767cb5185"
+	instanceID = "657b648b-7cec-531d-aac2-258bfc5bb315"
 )
 
 func secretsIn(s string) []string {
@@ -113,7 +113,9 @@ func TestStartStreamBody(t *testing.T) {
 	if len(s.reqs) != 1 || s.reqs[0].method != http.MethodPost || s.reqs[0].path != "/v1/rooms/"+room+"/live-streaming/start" {
 		t.Fatalf("%+v", s.reqs)
 	}
-	want := `{"instanceId":"` + instanceID + `","layout":{"composition_id":"daily:baseline","composition_params":{"showTextOverlay":true,"text.align_vertical":"bottom","text.content":"` + mark + `"},` +
+	want := `{"instanceId":"` + instanceID + `","width":1920,"height":1080,"layout":{"composition_id":"daily:baseline","composition_params":{` +
+		`"mode":"split","showBannerOverlay":false,"showImageOverlay":false,"showTextOverlay":true,"text.align_vertical":"bottom","text.content":"` + mark + `",` +
+		`"videoSettings.grid.highlightDominant":false,"videoSettings.margin.bottom_gu":0,"videoSettings.preferredParticipantIds":"sess-a,sess-b","videoSettings.showParticipantLabels":false,"videoSettings.split.direction":"auto-by-viewport"},` +
 		`"participants":{"audio":["sess-a","sess-b"],"video":["sess-a","sess-b"]},"preset":"custom"},` +
 		`"rtmpUrl":["` + rtmpURL + "/" + rtmpKey + `","rtmp://b.example.test/app/` + rtmpKey2 + `"],"maxDuration":10800}`
 	if g := normalise(t, []byte(s.reqs[0].body)); g != normalise(t, []byte(want)) {
@@ -176,7 +178,7 @@ func TestStartStreamWithoutOverlay(t *testing.T) {
 	if err := streamClient(t, s, nil).StartStream(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(s.reqs[0].body, `"composition_params":{"showTextOverlay":false}`) || strings.Contains(s.reqs[0].body, "text.content") {
+	if !strings.Contains(s.reqs[0].body, `"showTextOverlay":false`) || strings.Contains(s.reqs[0].body, "text.content") {
 		t.Fatal(s.reqs[0].body)
 	}
 }
@@ -187,7 +189,8 @@ func TestUpdateStreamBodyCarriesNoDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"instanceId":"` + instanceID + `","layout":{"composition_params":{"showTextOverlay":true,"text.align_vertical":"bottom","text.content":"` + mark + `"},"participants":{"audio":["sess-c"],"video":["sess-c"]},"preset":"custom"}}`
+	want := `{"instanceId":"` + instanceID + `","layout":{"composition_params":{"mode":"single","showBannerOverlay":false,"showImageOverlay":false,"showTextOverlay":true,"text.align_vertical":"bottom","text.content":"` + mark + `",` +
+		`"videoSettings.grid.highlightDominant":false,"videoSettings.margin.bottom_gu":0,"videoSettings.preferredParticipantIds":"sess-c","videoSettings.showParticipantLabels":false},"participants":{"audio":["sess-c"],"video":["sess-c"]},"preset":"custom"}}`
 	if s.reqs[0].path != "/v1/rooms/"+room+"/live-streaming/update" || normalise(t, []byte(s.reqs[0].body)) != normalise(t, []byte(want)) {
 		t.Fatalf("%+v", s.reqs)
 	}
@@ -226,6 +229,9 @@ func TestStopStreamIdempotent(t *testing.T) {
 		"no streams to stop",
 		"live streaming instance 6f1c3e2a-1111-5aaa-8bbb-0123456789ab not found",
 		"instanceId " + instanceID + " is not running",
+		// Daily's real answers, captured 2026-11-19 (testdata/README.md item 40).
+		"room " + room + " does not have an active live stream with instance id " + instanceID,
+		"room " + room + " does not have an active live stream",
 	} {
 		s := &streamServer{status: map[string]int{"stop": 400}, errBody: map[string]string{"stop": `{"error":"invalid-request-error","info":` + strconv.Quote(info) + `}`}}
 		if err := streamClient(t, s, nil).StopStream(ctx, room); err != nil {
@@ -240,6 +246,7 @@ func TestStopStreamIdempotent(t *testing.T) {
 		"not json":          `not streaming`,
 		"empty":             `{}`,
 		"streaming refused": `{"error":"invalid-request-error","info":"streaming is not allowed for this domain"}`,
+		"no stream key":     `{"error":"invalid-request-error","info":"room r does not have a stream key configured"}`,
 	} {
 		s := &streamServer{status: map[string]int{"stop": 400}, errBody: map[string]string{"stop": body}}
 		if err := streamClient(t, s, nil).StopStream(ctx, room); p.KindOf(err) != p.KindInvalidRequest {
@@ -262,7 +269,7 @@ func TestStreamValidationBeforeAnyCall(t *testing.T) {
 	s := &streamServer{}
 	c := streamClient(t, s, nil)
 	ctx := context.Background()
-	other := "grpl-abcdefghijklmnopqrstuvwxyz0123456789ABCD" // live-mode room on a test-mode client
+	other := "as-grpl-abcdefghijklmnopqrstuvwxyz0123456789ABCD" // live-mode room on a test-mode client
 	for _, r := range []string{legacy, other} {
 		x := startReq()
 		x.Room = r
@@ -503,8 +510,8 @@ func TestStreamMutationsNeverRetriedWithRetriesOn(t *testing.T) {
 		cl := mk(t, c)
 		_ = cl.StartStream(ctx, startReq())
 		_ = cl.UpdateStream(ctx, p.StreamUpdate{Room: room, Layout: startReq().Layout})
-		_ = cl.StopStream(ctx, room)
-		if len(s.reqs) != 3 {
+		_ = cl.StopStream(ctx, room) // one stop per instance
+		if len(s.reqs) != 4 {
 			t.Fatalf("retried: %d requests", len(s.reqs))
 		}
 	}

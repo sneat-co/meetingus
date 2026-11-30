@@ -125,7 +125,11 @@ func New(cfg Config) (*Feed, error) {
 		cfg.UnmatchedRetention < time.Hour || cfg.UnmatchedRetention > 30*24*time.Hour {
 		return nil, ErrInvalidConfig
 	}
-	return &Feed{cf: cfg}, nil
+	f := &Feed{cf: cfg}
+	if d, ok := cfg.Retry.(*DelayedRetry); ok {
+		d.Bind(cfg.Now, f.Process)
+	}
+	return f, nil
 }
 
 // Outcome is what Ingest did with a delivery.

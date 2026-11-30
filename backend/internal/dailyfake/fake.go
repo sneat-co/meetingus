@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -132,12 +133,41 @@ func (f *Fake) TransitionRecording(roomName string, to RecordingState) error {
 type session struct {
 	id, user, room, meeting string
 	joined, left            time.Time
+	perms                   perms // from the token at Join, changed by update-permissions
 }
 
 type claims struct {
 	room, user string
 	nbf, exp   int64
+	perms      perms
 }
+
+// perms is what a connection may do: send, and receive by Daily's cascade
+// (base, then byUserId, then byParticipantId: the more specific wins; docs
+// daily-participant-permissions).
+type perms struct {
+	send          bool
+	base          bool
+	byUser        map[string]bool
+	byParticipant map[string]bool
+}
+
+// PermissionUpdates is what a session permission update does with the
+// session's earlier receive overrides. Which one Daily does is PROVISIONAL
+// (receive-probe.sh question b); the room sends every sender either way.
+type PermissionUpdates int
+
+const (
+	// PermissionsMerge (default, the pessimistic reading): byUserId and
+	// byParticipantId entries the update does not name keep their earlier
+	// value, so a stale "true" survives an update that leaves it out.
+	PermissionsMerge PermissionUpdates = iota
+	// PermissionsReplace: the update's canReceive replaces the earlier one.
+	PermissionsReplace
+)
+
+// WithPermissionUpdates sets the update-permissions behaviour.
+func WithPermissionUpdates(u PermissionUpdates) Option { return func(f *Fake) { f.permUpdates = u } }
 
 // Fake is the fake Daily service and an http.RoundTripper.
 type Fake struct {
@@ -158,6 +188,9 @@ type Fake struct {
 	hookSeq   int
 	lag       time.Duration
 	expired   map[string]bool // names of rooms removed at their expiry (DELETE still answers 200)
+	// permUpdates is the update-permissions behaviour (WithPermissionUpdates).
+	permUpdates PermissionUpdates
+	permCalls   []PermissionCall // applied update-permissions calls (PermissionCalls)
 }
 
 // DefaultPresenceLag is how long the fake's presence keeps listing an ended
@@ -363,7 +396,7 @@ func (f *Fake) Join(roomName, token string) (string, error) {
 	}
 	f.sesSeq++
 	s := &session{id: "fake-session-" + strconv.Itoa(f.sesSeq), user: c.user, room: roomName,
-		meeting: "fake-meeting-1", joined: f.now()}
+		meeting: "fake-meeting-1", joined: f.now(), perms: c.perms.clone()}
 	r.sessions = append(r.sessions, s)
 	f.emit("participant.joined", s)
 	return s.id, nil
@@ -499,6 +532,8 @@ func (f *Fake) handle(method, path, auth string, in []byte) (int, []byte) {
 		return f.presence(parts[1])
 	case method == http.MethodPost && len(parts) == 3 && parts[0] == "rooms" && parts[2] == "eject":
 		return f.eject(parts[1], in)
+	case method == http.MethodPost && len(parts) == 3 && parts[0] == "rooms" && parts[2] == "update-permissions":
+		return f.updatePermissions(parts[1], in)
 	case method == http.MethodPost && rest == "meeting-tokens":
 		return f.mintToken(in)
 	}
@@ -633,10 +668,12 @@ func (f *Fake) mintToken(in []byte) (int, []byte) {
 			RecordingUI json.RawMessage `json:"enable_recording_ui"`
 			StartCloud  json.RawMessage `json:"start_cloud_recording"`
 			Transcribe  json.RawMessage `json:"auto_start_transcription"`
+			AudioOff    bool            `json:"start_audio_off"`
+			VideoOff    bool            `json:"start_video_off"`
 			Permissions struct {
 				Presence *bool           `json:"hasPresence"`
 				Send     *bool           `json:"canSend"`
-				Receive  map[string]bool `json:"canReceive"`
+				Receive  json.RawMessage `json:"canReceive"`
 				Admin    json.RawMessage `json:"canAdmin"`
 			} `json:"permissions"`
 		} `json:"properties"`
@@ -650,13 +687,21 @@ func (f *Fake) mintToken(in []byte) (int, []byte) {
 			return apiError(http.StatusBadRequest, "owner, recording and admin rights are refused")
 		}
 	}
-	// Our tokens must never hide a participant from presence or mute/deafen them.
-	if pm := pr.Permissions; pm.Presence == nil || !*pm.Presence || pm.Send == nil || !*pm.Send || !pm.Receive["base"] {
-		return apiError(http.StatusBadRequest, "tokens must grant presence, send and receive")
+	// Our tokens must never hide a participant from presence. A sending
+	// token starts with camera and microphone on and receives everyone
+	// ({"base": true} exactly); only a view-only token withholds send, starts
+	// with both off and receives only its byUserId list ({"base": false,
+	// "byUserId": {...}}: never everyone by default).
+	pm := pr.Permissions
+	recv, ok := parseReceive(pm.Receive)
+	if !ok || pm.Presence == nil || !*pm.Presence || pm.Send == nil || pr.AudioOff == *pm.Send || pr.VideoOff == *pm.Send ||
+		recv.byParticipant != nil || *pm.Send != recv.base || *pm.Send == (recv.byUser != nil) {
+		return apiError(http.StatusBadRequest, "tokens must grant presence and send and receive everyone, or (view-only) receive only a byUserId list")
 	}
+	recv.send = *pm.Send
 	f.tokSeq++
 	tok := FakeToken(pr.Room, pr.User, pr.Nbf, pr.Exp, f.tokSeq)
-	f.tokens[tok] = claims{room: pr.Room, user: pr.User, nbf: pr.Nbf, exp: pr.Exp}
+	f.tokens[tok] = claims{room: pr.Room, user: pr.User, nbf: pr.Nbf, exp: pr.Exp, perms: recv}
 	return reply(http.StatusOK, map[string]string{"token": tok})
 }
 
@@ -740,4 +785,202 @@ func (f *Fake) presence(name string) (int, []byte) {
 		data = append(data, entry{s.id, s.user, name, s.joined.UTC().Format("2006-01-02T15:04:05.000Z"), s.meeting})
 	}
 	return reply(http.StatusOK, map[string]any{"total_count": len(data), "data": data})
+}
+
+// parseReceive reads a canReceive object strictly: base (required),
+// byUserId and byParticipantId (optional maps of booleans), nothing else.
+func parseReceive(raw json.RawMessage) (perms, bool) {
+	var v struct {
+		Base          *bool           `json:"base"`
+		ByUser        map[string]bool `json:"byUserId"`
+		ByParticipant map[string]bool `json:"byParticipantId"`
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(&v) != nil || v.Base == nil {
+		return perms{}, false
+	}
+	return perms{base: *v.Base, byUser: v.ByUser, byParticipant: v.ByParticipant}, true
+}
+
+func (p perms) clone() perms {
+	p.byUser, p.byParticipant = maps.Clone(p.byUser), maps.Clone(p.byParticipant)
+	return p
+}
+
+// merge applies an update's receive overrides over p's (PermissionsMerge).
+func (p perms) merge(u perms) perms {
+	out := p.clone()
+	out.send, out.base = u.send, u.base
+	out.byUser = mergeInto(out.byUser, u.byUser)
+	out.byParticipant = mergeInto(out.byParticipant, u.byParticipant)
+	return out
+}
+
+// mergeInto copies src over dst (a nil dst is created when src has entries).
+func mergeInto(dst, src map[string]bool) map[string]bool {
+	if dst == nil && len(src) > 0 {
+		dst = map[string]bool{}
+	}
+	maps.Copy(dst, src)
+	return dst
+}
+
+// PermissionCall is one update-permissions request the fake applied (a 200
+// answer), in arrival order: the room, the session ids it named (sorted),
+// and either RevokeSend (a send revocation, {"canSend": false} for every
+// session) or, for a view-only update, ByUserID: each session's
+// canReceive.byUserId as sent (nil when none was sent).
+type PermissionCall struct {
+	Room       string
+	Sessions   []string
+	RevokeSend bool
+	ByUserID   map[string]map[string]bool
+}
+
+// PermissionCalls returns a copy of every applied update-permissions call.
+func (f *Fake) PermissionCalls() []PermissionCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]PermissionCall, 0, len(f.permCalls))
+	for _, pc := range f.permCalls {
+		pc.Sessions = slices.Clone(pc.Sessions)
+		if pc.ByUserID != nil {
+			by := make(map[string]map[string]bool, len(pc.ByUserID))
+			for k, v := range pc.ByUserID {
+				by[k] = maps.Clone(v)
+			}
+			pc.ByUserID = by
+		}
+		out = append(out, pc)
+	}
+	return out
+}
+
+// updatePermissions handles POST /rooms/{room}/update-permissions with
+// {"data": {<session id>: {hasPresence, canSend, canAdmin, canReceive}}}
+// (docs rooms/session/update-permissions). The fake accepts only what the
+// room ever sends, strictly, for at least one session: either view-only
+// permissions (presence on, send and admin off, a canReceive object) for
+// every session, or a send revocation ({"canSend": false} and nothing else,
+// which leaves presence and receive as they were) for every session; a
+// request mixing the two is refused. Keys that name no live session of the
+// room are ignored (PROVISIONAL, like an eject of a departed session: probe
+// question e). A room with no call answers 404. The answer is
+// {"status":"sent"}; every applied call is recorded (PermissionCalls).
+func (f *Fake) updatePermissions(name string, in []byte) (int, []byte) {
+	r, ok := f.rooms[name]
+	if !ok {
+		return apiError(http.StatusNotFound, "room not found")
+	}
+	var req struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	d := json.NewDecoder(bytes.NewReader(in))
+	d.DisallowUnknownFields()
+	if d.Decode(&req) != nil || len(req.Data) == 0 {
+		return apiError(http.StatusBadRequest, "invalid update-permissions request")
+	}
+	updates := map[string]perms{}
+	revokes := 0
+	call := PermissionCall{Room: name, ByUserID: map[string]map[string]bool{}}
+	for id, raw := range req.Data {
+		var e struct {
+			Presence *bool           `json:"hasPresence"`
+			Send     *bool           `json:"canSend"`
+			Admin    *bool           `json:"canAdmin"`
+			Receive  json.RawMessage `json:"canReceive"`
+		}
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		if d.Decode(&e) != nil {
+			return apiError(http.StatusBadRequest, "invalid update-permissions entry")
+		}
+		call.Sessions = append(call.Sessions, id)
+		if e.Presence == nil && e.Admin == nil && e.Receive == nil && e.Send != nil && !*e.Send {
+			revokes++
+			continue
+		}
+		if e.Presence == nil || !*e.Presence || e.Send == nil || *e.Send || e.Admin == nil || *e.Admin {
+			return apiError(http.StatusBadRequest, "only view-only permissions or a send revocation are accepted")
+		}
+		u, ok := parseReceive(e.Receive)
+		if !ok {
+			return apiError(http.StatusBadRequest, "invalid canReceive")
+		}
+		updates[id] = u
+		call.ByUserID[id] = maps.Clone(u.byUser)
+	}
+	if revokes > 0 && len(updates) > 0 {
+		return apiError(http.StatusBadRequest, "a send revocation cannot be mixed with view-only updates")
+	}
+	if len(r.sessions) == 0 {
+		return reply(http.StatusNotFound, map[string]string{"error": "not-found", "info": "room " + name + " does not seem to be hosting a call currently"})
+	}
+	for _, s := range r.sessions {
+		if _, named := req.Data[s.id]; named && revokes > 0 {
+			s.perms.send = false
+			continue
+		}
+		u, ok := updates[s.id]
+		switch {
+		case !ok:
+		case f.permUpdates == PermissionsReplace:
+			s.perms = u.clone()
+		default:
+			s.perms = s.perms.merge(u)
+		}
+	}
+	slices.Sort(call.Sessions)
+	if revokes > 0 {
+		call.RevokeSend, call.ByUserID = true, nil
+	}
+	f.permCalls = append(f.permCalls, call)
+	return reply(http.StatusOK, map[string]string{"status": "sent"})
+}
+
+// Sends reports whether the live session sessionID may send (its entry
+// token's canSend, cleared by a send revocation). A session that is not live
+// sends nothing.
+func (f *Fake) Sends(sessionID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.purge()
+	for _, r := range f.rooms {
+		for _, s := range r.sessions {
+			if s.id == sessionID {
+				return s.perms.send
+			}
+		}
+	}
+	return false
+}
+
+// Receives reports whether the live session sessionID may receive the
+// participant with provider user id senderUserID, by the session's current
+// permissions and Daily's cascade: base, overridden by byUserId[sender],
+// overridden by byParticipantId[a live session of the sender]. A session
+// that is not live receives nothing.
+func (f *Fake) Receives(sessionID, senderUserID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.purge()
+	for _, r := range f.rooms {
+		for _, s := range r.sessions {
+			if s.id != sessionID {
+				continue
+			}
+			ok := s.perms.base
+			if v, set := s.perms.byUser[senderUserID]; set {
+				ok = v
+			}
+			for _, o := range r.sessions {
+				if v, set := s.perms.byParticipant[o.id]; set && o.user == senderUserID {
+					ok = v
+				}
+			}
+			return ok
+		}
+	}
+	return false
 }

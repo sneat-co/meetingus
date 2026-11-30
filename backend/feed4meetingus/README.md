@@ -47,8 +47,10 @@ marked where it applies.
      dispatcher, never at `room_provider_events` directly.**
    - The signed verification envelope `{"test":"test"}` gets 200 in every
      configuration. Unsigned, it gets 401.
-3. **Other-mode group room: refused.** A signed event of a `grpl-` room on
-   the test feed, or of a `grpt-` room on the live feed:
+3. **Other-mode group room: refused.** A signed event of a `{prefix}grpl-`
+   room (for example `as-grpl-…`; any product prefix, see
+   `p.ParseGroupRoomName`) on the test feed, or of a `{prefix}grpt-` room on
+   the live feed:
    - is not stored and not processed;
    - is logged at ERROR;
    - gets 200 `discarded`. A provider retry can never fix it, and failing
@@ -81,6 +83,19 @@ marked where it applies.
      `room4meetingus.RetryKey(eventID, notBefore)`; the binding must
      schedule at most one task per key (a named task) and treat a repeat as
      success, which collapses the failure path's repeats.
+   - **Production binding: `DelayedRetry`.** `NewDelayedRetry(queue)` is
+     the `EventRetry` backed by the host's delayed tasks
+     (`github.com/strongo/delaying`): `RetryEvent` enqueues one task at
+     `notBefore` (at once when past) carrying the event id; its handler,
+     registered by meetingusext under `RetryTaskKey`
+     ("meetingus-feed-retry"), runs `Process(eventID)` and returns its
+     error so the host runs a failed task again (an unknown event is done,
+     logged). `New` binds the feed's `Process` and clock; `SetContext`
+     prepares the task's context (the host's database selection). The
+     delaying library has no task names, so "one task per `RetryKey`" holds
+     per instance (a repeat of a key still pending there is success, not a
+     second task); a repeat on another instance enqueues a duplicate that
+     `Process` absorbs through `scheduledFor`.
    - **A retry firing a little early is due (carry-over m1, F16b).** A run
      within `TokenSkew` (5 s) before `nextAttemptAt` is the scheduled retry
      itself firing early on a skewed host clock: it processes as due and asks
@@ -281,13 +296,35 @@ its credential-log entries if it changed, and the inbox record. All writes
 are whole documents with distinct keys. Fact reads use one read-only
 transaction.
 
+## Host dispatcher (F13): `dispatch4meetingus`
+
+One Daily webhook URL serves every product (founder rulings 2026-11-20).
+`dispatch4meetingus.New(Config{Now, Secrets, Products, Default})` reads the
+body once (64 KiB; 413 larger, 400 unreadable), verifies it against every
+configured secret (each tagged with its mode: the secret that verifies
+decides test or live, never the URL path), answers the signed
+`{"test":"test"}` envelope 200 itself, and answers any unverified body 401
+without routing it anywhere. A verified event goes by room-name prefix to
+its product (`Route{Prefix, Handler}`; prefixes are configuration,
+non-empty, and a duplicate or overlap is refused); every other name, and an
+event the product declines, goes to the `Default` handler (CommittedMe,
+whose room names are 32 random base64url characters with no prefix). Every
+handler receives the original request: same method, URL, headers and a
+byte-identical body, so CommittedMe's handler verifies it itself exactly as
+before. meetingus's product is `meetingusext.RoomModule.DailyRoute`
+(`api4meetingus.DailyProduct` over the same Feed, under the room's
+`RoomNamePrefix`, "as-"): a name under the prefix that the feed finds
+`NotOurs` is declined with nothing written, so a CommittedMe name that
+happens to start with "as-" still reaches CommittedMe.
+
 ## Later work (not here)
 
-- The webhook dispatcher in sneat-go, F13: `/v0/commitius/webhook/daily/{mode}`
-  must call `Ingest` and forward `NotOurs` bytes to the mentorship handler.
-- Binding `Retry` to a delayed task (at-least-once, retrying a failed task,
-  one task per `RetryKey`), and a sweeper over `ListUnprocessed` + `Process`
-  as the safety net.
+- Mounting the dispatcher in sneat-go (wiring only): POST
+  `/v0/webhooks/daily` and the older `/v0/commitius/webhook/daily/{mode}`
+  both serve the same `dispatch4meetingus.Dispatcher`; the old route stays
+  until Daily is repointed.
+- A sweeper over `ListUnprocessed` + `Process` as the safety net (`Retry`
+  is bound to a delayed task by `DelayedRetry`).
 - The 90-day sweeper of inbox events.
 - The recording interlock (F25) reading `GateRecord.RecordingUnsafe()` and
   the unretired (including superseded) credentials and markers as the safety

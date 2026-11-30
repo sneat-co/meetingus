@@ -25,6 +25,14 @@ type EnterRequest struct {
 	Location
 	RequestID string
 	Role      c.Role
+	// DisplayLabel is the product's default on-screen label for the person
+	// (display title, else full name, else user id), computed by the product
+	// at entry and never stored. A token for an entry that can go on air
+	// carries the caption's effective line when there is a caption
+	// (c.Caption.Effective), else this label, sanitised and cut to
+	// c.MaxCaptionLine grapheme clusters (c.SanitizeCaptionLine); empty sends
+	// none. View-only (audience) tokens never carry a name.
+	DisplayLabel string
 }
 
 // Outcome is the overall result of Enter.
@@ -130,6 +138,10 @@ type step struct {
 	// another participant still in the room (alias is the requester's).
 	checkPeers bool
 	alias      string
+	// receive: a view-only admission's receive list, read by tx2 in its
+	// own transaction (nil for every other kind).
+	receive p.ReceiveFrom
+	label   string // tx2: the display label the token carries
 }
 
 // valid checks every client-supplied field before anything is stored.
@@ -362,6 +374,10 @@ func (e *entry) run(ctx context.Context) EnterResult {
 	// R3-m3: a non-member causes no plan read) and pinned in tx2.
 	e.readAgendaPlan(ctx)
 	s2, err := e.tx2(ctx, s1.epoch)
+	if errors.Is(err, errReceiveRead) {
+		// fail closed: a viewer token without a receive list is never minted
+		return e.abandon(ctx, s1.epoch, c.ReasonProviderUnavailable, false)
+	}
 	if err != nil {
 		return e.abandon(ctx, s1.epoch, serviceReason(err), false)
 	}
@@ -371,7 +387,7 @@ func (e *entry) run(ctx context.Context) EnterResult {
 	}
 	alias, _ := p.ParseAlias(s2.adm.Alias) // a malformed stored alias is refused by the transport as invalid
 	cred, err := e.s.cf.transport.IssueEntryToken(ctx, p.TokenRequest{Room: s2.gate.RoomName, Alias: alias, Slot: s2.adm.Slot,
-		NotBefore: wholeSecond(e.s.now()), Expires: s2.adm.PlannedExpiry})
+		NotBefore: wholeSecond(e.s.now()), Expires: s2.adm.PlannedExpiry, ViewOnly: s2.adm.Kind.ViewOnly(), ReceiveFrom: s2.receive, DisplayName: s2.label})
 	if err != nil {
 		// Only a definite refusal proves no token exists; otherwise the
 		// credential stays in the ledger until a readback retires it.
@@ -493,7 +509,7 @@ type rollover struct {
 func (e *entry) createEpoch(ctx context.Context, tx dal.ReadwriteTransaction, st *step, v verdict, meetingRec record.Record,
 	att *AttemptRecord, attRec record.Record, now time.Time, prior *rollover) error {
 	cf := &e.s.cf
-	name, err := p.GroupRoomName(cf.mode, e.s.entropy)
+	name, err := p.GroupRoomName(cf.roomPrefix, cf.mode, e.s.entropy)
 	if err != nil {
 		return errProvider
 	}
@@ -514,7 +530,7 @@ func (e *entry) createEpoch(ctx context.Context, tx dal.ReadwriteTransaction, st
 	gate := &GateRecord{Epoch: epoch, MeetingKey: meetingKey, Product: string(e.loc.Product), SpaceID: string(e.loc.SpaceID),
 		MeetingID: e.loc.MeetingID, OccurrenceRevision: v.sched.OccurrenceRevision, Account: cf.account, Mode: string(cf.mode),
 		RoomName: name, State: GateOpen, OpensAt: v.sched.OpensAt, StartsAt: v.sched.StartsAt, EndsAt: v.sched.EndsAt,
-		ClosesAt: closesAt(v.sched), Provider: ProviderRecord{State: ProviderNone, UpdatedAt: now},
+		ClosesAt: closesAt(v.sched), MaxConnections: v.sched.MaxConnections, Provider: ProviderRecord{State: ProviderNone, UpdatedAt: now},
 		Participants: []ParticipantEntry{}, Credentials: []CredentialEntry{}, Connections: []ConnectionEntry{},
 		OpenAdmissions: []OpenAdmissionEntry{{AdmissionID: adm.ID, UserID: adm.UserID, Deadline: adm.Deadline}}, Seq: 1, CreatedAt: now}
 	gate.event(EventOpened, "", "", now)
@@ -606,7 +622,7 @@ func (e *entry) joinEpoch(ctx context.Context, tx dal.ReadwriteTransaction, st *
 	case r != "":
 	case gate.openOf(e.req.UserID) >= v.dec.MaxDevices+openAdmissionsSlack:
 		r = c.ReasonTooManyDevices // one person cannot fill the gate with open admissions
-	case gate.freeSlot(e.req.UserID, pe.Alias, v.dec.MaxDevices) == 0:
+	case gate.freeSlot(e.req.UserID, pe.Alias, v.dec.MaxDevices) == 0 && !gate.kindSwitch(e.req.UserID, v.dec.Kind):
 		// every slot looks busy: a cached snapshot of the room decides at
 		// once (refusals allocate nothing); otherwise run takes a readback
 		if sn, ok := e.s.readbacks.cached(roomReadbackKey(e.loc, epoch), now, e.s.cf.readback); ok {
@@ -848,21 +864,37 @@ func (e *entry) tx2(ctx context.Context, epoch int) (st step, err error) {
 		if r == "" {
 			r = e.recheck(v, adm, gate, now)
 		}
+		if r == "" && !adm.Kind.ViewOnly() {
+			// The caption is read in the transaction that commits the
+			// credential the token is minted for: a person who rejected the
+			// moderator's line is refused until both agree. View-only
+			// (audience) entries never go on air: no caption check, no name.
+			a, err := readAttendeeRW(ctx, tx, e.loc, e.req.UserID)
+			if err != nil {
+				return err
+			}
+			st.label, r = captionLabel(a.data, e.req.DisplayLabel)
+		}
 		var alias string
 		var slot int
 		var wait time.Duration
-		supersede := false
+		supersede, replaces := false, false
 		if r == "" {
 			if alias, err = e.aliasFor(gate); err != nil {
 				return err
 			}
 			maxDevices := min(adm.MaxDevices, v.dec.MaxDevices)
-			if slot = gate.freeSlot(e.req.UserID, alias, maxDevices); slot == 0 {
+			if replaces = gate.kindSwitch(e.req.UserID, adm.Kind); replaces {
+				// a kind switch takes the person's one slot at once; its
+				// reveal supersedes the person's other credentials (Replaces)
+				slot = 1
+			} else if slot = gate.freeSlot(e.req.UserID, alias, maxDevices); slot == 0 {
 				switch sc := e.onSnapshot(gate, alias, maxDevices); {
 				case e.snap == nil:
 					r, wait = c.ReasonCheckingDevices, time.Second // a slot was taken since tx1: retry decides it
 				case sc.slot > 0:
-					slot, supersede = sc.slot, true // one readback left the slot out: allocate, never retire (R2-M1 (a))
+					// one readback left the slot out: allocate, never retire (R2-M1 (a))
+					slot, supersede = sc.slot, true
 				default:
 					r, wait, _ = e.noSlot(gate, alias, maxDevices, sc, *e.snap, now) // tx2 writes the gate either way
 				}
@@ -880,6 +912,11 @@ func (e *entry) tx2(ctx context.Context, epoch int) (st step, err error) {
 		}
 		if _, known := gate.participant(e.req.UserID); r == "" && gate.entries()+1+btoi(!known)-btoi(gate.hasOpen(adm.ID)) > MaxGateEntries {
 			r = c.ReasonRoomBusy
+		}
+		if r == "" && adm.Kind.ViewOnly() {
+			if st.receive, err = e.receiveList(ctx, tx, epoch, now); err != nil {
+				return err
+			}
 		}
 		e.pinAgenda(gate) // the requester was admitted by tx1 (R3-m3); the gate is written either way
 		if r != "" {
@@ -913,10 +950,10 @@ func (e *entry) tx2(ctx context.Context, epoch int) (st step, err error) {
 		gate.removeOpen(adm.ID)
 		if _, ok := gate.participant(e.req.UserID); !ok {
 			gate.Participants = append(gate.Participants, ParticipantEntry{UserID: e.req.UserID, Alias: alias, ContactID: adm.ContactID,
-				Kind: string(adm.Kind), FirstAdmissionID: adm.ID})
+				Kind: string(adm.Kind), FirstAdmissionID: adm.ID, Pending: true})
 		}
 		gate.Credentials = append(gate.Credentials, CredentialEntry{AdmissionID: adm.ID, UserID: e.req.UserID, Alias: alias, Slot: slot,
-			PlannedAt: now, PlannedExpiry: adm.PlannedExpiry})
+			PlannedAt: now, PlannedExpiry: adm.PlannedExpiry, ViewOnly: adm.Kind.ViewOnly(), Replaces: replaces})
 		recs := append(o.w.records(e.loc, now), o.admRec)
 		if docRec != nil {
 			recs = append(recs, docRec)
@@ -925,6 +962,27 @@ func (e *entry) tx2(ctx context.Context, epoch int) (st step, err error) {
 		return tx.SetMulti(ctx, recs)
 	})
 	return st, err
+}
+
+// receiveList is a viewer token's receive list, read in tx2 before any
+// write: the people entitled on air now (see SyncViewerReceive; a token
+// minted before a later stage change is corrected by ViewerReceiveWorker's
+// settle ticks). Any failure is errReceiveRead (the entry fails closed).
+func (e *entry) receiveList(ctx context.Context, tx dal.ReadwriteTransaction, epoch int, now time.Time) (p.ReceiveFrom, error) {
+	v, err := e.s.readStageEntitlement(ctx, tx, e.loc)
+	if err == nil && v.room.CurrentEpoch != epoch {
+		err = errStorage
+	}
+	var from p.ReceiveFrom
+	if err == nil {
+		entitled, _ := v.split(now)
+		from, err = receiveFrom(v, entitled, nil)
+	}
+	if err != nil {
+		logus.Warningf(ctx, "meetingus room: viewer receive list not read; entry abandoned: session=%s attempt=%s", e.loc.MeetingID, e.id)
+		return nil, errors.Join(errReceiveRead, err)
+	}
+	return from, nil
 }
 
 func btoi(b bool) int {
@@ -960,6 +1018,9 @@ func (e *entry) tx3(ctx context.Context, epoch int, issued time.Time) (st step, 
 		if r == "" && (i < 0 || gate.Credentials[i].RetiredAt != nil) {
 			r = c.ReasonStorageUnavailable
 		}
+		if r == "" && gate.Credentials[i].SupersededAt != nil {
+			r = c.ReasonCheckingDevices // a newer admission of the person took the slot since tx2: never revealed
+		}
 		if i >= 0 && !issued.IsZero() {
 			at := issued
 			gate.Credentials[i].ActualExpiry = &at
@@ -976,8 +1037,11 @@ func (e *entry) tx3(ctx context.Context, epoch int, issued time.Time) (st step, 
 			r = c.ReasonEnded // as long as the edge allowed: the final seconds (short horizon), not the provider's fault
 		case issued.Sub(now) < MinTokenRemaining:
 			r = c.ReasonTokenTooShort
-		case gate.activeCredentials(e.req.UserID) > min(adm.MaxDevices, v.dec.MaxDevices):
-			r = c.ReasonTooManyDevices // the device limit was lowered after tx2
+		case !gate.Credentials[i].Replaces && gate.activeOfPolarity(e.req.UserID, adm.Kind.ViewOnly()) > min(adm.MaxDevices, v.dec.MaxDevices):
+			// the device limit was lowered after tx2 (the other polarity's
+			// credentials, and every other one for a kind switch, are
+			// replaced on reveal: see GateRecord.reveal)
+			r = c.ReasonTooManyDevices
 		}
 		writes := o.w.records(e.loc, now)
 		if r != "" {
@@ -989,6 +1053,7 @@ func (e *entry) tx3(ctx context.Context, epoch int, issued time.Time) (st step, 
 			return putAttempt(ctx, tx, o.att, o.attRec, attemptStateFor(r), r, now)
 		}
 		adm.State, adm.ActualExpiry, adm.UpdatedAt = AdmissionMinted, &issued, now
+		gate.reveal(gate.Credentials[i], adm.Kind, now) // only a revealed credential changes the person's kind or devices
 		st.res = EnterResult{Outcome: OutcomeAdmitted, Attempt: AttemptAdmitted, Admission: AdmissionMinted, RoomURL: gate.Provider.URL,
 			CredentialExpiresAt: issued, OpensAt: gate.OpensAt, StartsAt: gate.StartsAt, ClosesAt: gate.ClosesAt}
 		if err := tx.SetMulti(ctx, append(writes, o.admRec)); err != nil {

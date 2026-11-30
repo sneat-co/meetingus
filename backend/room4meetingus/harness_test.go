@@ -7,19 +7,20 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/dalgo/recordset"
 	"github.com/dal-go/record"
 	"github.com/dal-go/record/update"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 	"github.com/strongo/logus"
 
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
@@ -81,6 +82,9 @@ type recDB struct {
 	queryErr   func(n int) error          // fails the n-th (1-based) query run outside transactions (Tick)
 	queries    int
 	nextErr    error // fails the first Next of a query run outside transactions
+	// roQueryErr and roNextErr fail a query run in a read-only transaction
+	// (its run, or its first Next).
+	roQueryErr, roNextErr error
 }
 
 func (d *recDB) ExecuteQueryToRecordsReader(ctx context.Context, q dal.Query) (dal.RecordsReader, error) {
@@ -154,6 +158,20 @@ type roTx struct {
 	db *recDB
 }
 
+func (t roTx) ExecuteQueryToRecordsReader(ctx context.Context, q dal.Query) (dal.RecordsReader, error) {
+	t.db.mu.Lock()
+	qe, ne := t.db.roQueryErr, t.db.roNextErr
+	t.db.mu.Unlock()
+	if qe != nil {
+		return nil, qe
+	}
+	r, err := t.ReadTransaction.ExecuteQueryToRecordsReader(ctx, q)
+	if err != nil || ne == nil {
+		return r, err
+	}
+	return nextFailReader{RecordsReader: r, err: ne}, nil
+}
+
 func (t roTx) GetMulti(ctx context.Context, rs []record.Record) error {
 	if err := t.db.check("read", recKeys(rs)...); err != nil {
 		return err
@@ -161,7 +179,7 @@ func (t roTx) GetMulti(ctx context.Context, rs []record.Record) error {
 	return t.ReadTransaction.GetMulti(ctx, rs)
 }
 
-func newRecDB() *recDB { return &recDB{DB: dalgo2memory.New(dalgo2memory.FirestoreProfile())} }
+func newRecDB() *recDB { return &recDB{DB: sneatcoretesting.NewInMemoryTestDB()} }
 
 func (d *recDB) violate(s string) {
 	d.mu.Lock()
@@ -454,6 +472,15 @@ type countingTransport struct {
 	closeErr, ejectErr, getErr atomic.Value // error
 	banErr                     atomic.Value // error
 	banNoop                    atomic.Bool  // BanAlias reports success without banning (a provider that did not apply it)
+	presenceOverride           func() []p.PresentParticipant
+	receives                   atomic.Int32
+	receiveErr                 atomic.Value // error
+	receiveHook                func()
+	ejectMu                    sync.Mutex
+	ejectSizes                 []int      // the number of session ids of every Eject call
+	ejectIDs                   [][]string // the session ids of every Eject call
+	revokes                    atomic.Int32
+	revokeErr                  atomic.Value // error
 }
 
 func loadErr(v *atomic.Value) error {
@@ -477,6 +504,10 @@ func (t *countingTransport) CloseRoom(ctx context.Context, name string) error {
 }
 func (t *countingTransport) Eject(ctx context.Context, room string, ids ...string) error {
 	t.ejects.Add(1)
+	t.ejectMu.Lock()
+	t.ejectSizes = append(t.ejectSizes, len(ids))
+	t.ejectIDs = append(t.ejectIDs, slices.Clone(ids))
+	t.ejectMu.Unlock()
 	if e := loadErr(&t.ejectErr); e != nil {
 		return e
 	}
@@ -498,6 +529,34 @@ func (t *countingTransport) BanAlias(ctx context.Context, room string, a p.Alias
 		return p.BanResult{}, nil
 	}
 	return t.Transport.BanAlias(ctx, room, a)
+}
+
+// UpdateReceive makes countingTransport a p.ReceiveUpdater (viewer bindings
+// need one): counted, failing with receiveErr, the hook run before sending.
+func (t *countingTransport) UpdateReceive(ctx context.Context, room string, ids []string, from p.ReceiveFrom) error {
+	t.receives.Add(1)
+	if t.receiveHook != nil {
+		t.receiveHook()
+	}
+	if e := loadErr(&t.receiveErr); e != nil {
+		return e
+	}
+	return t.Transport.(p.ReceiveUpdater).UpdateReceive(ctx, room, ids, from)
+}
+
+// RevokeSend makes countingTransport a p.SendRevoker: counted, failing
+// with revokeErr.
+func (t *countingTransport) RevokeSend(ctx context.Context, room string, ids ...string) error {
+	t.revokes.Add(1)
+	if e := loadErr(&t.revokeErr); e != nil {
+		return e
+	}
+	return t.Transport.(p.SendRevoker).RevokeSend(ctx, room, ids...)
+}
+
+// StreamInstanceID passes p.StreamInstanceNamer through to the Daily client.
+func (t *countingTransport) StreamInstanceID(room string, o p.StreamOrientation) string {
+	return t.Transport.(p.StreamInstanceNamer).StreamInstanceID(room, o)
 }
 
 // providerCalls counts every lifecycle-relevant provider call.
@@ -527,6 +586,9 @@ func (t *countingTransport) Presence(ctx context.Context, room string) ([]p.Pres
 	}
 	if e := loadErr(&t.presenceErr); e != nil {
 		return nil, e
+	}
+	if t.presenceOverride != nil {
+		return t.presenceOverride(), nil
 	}
 	return t.Transport.Presence(ctx, room)
 }
@@ -718,4 +780,10 @@ func (e *env) put(key *record.Key, data any) {
 	}); err != nil {
 		e.t.Fatal(err)
 	}
+}
+
+// activeCredentials counts the user's active credentials (unretired and not
+// superseded), of either polarity.
+func (g *GateRecord) activeCredentials(userID string) int {
+	return g.activeOfPolarity(userID, false) + g.activeOfPolarity(userID, true)
 }

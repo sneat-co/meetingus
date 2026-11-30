@@ -38,6 +38,18 @@
     --smc-max-w: none;
     --smc-size: 0.875rem;
   }
+  /* A notice alone (or beside the "Decide later" chip) lies over the
+     video, not in the prompt's narrow column: as wide as the stage allows,
+     so a long line (German, Russian) wraps to two or three lines and never
+     climbs above the stage. */
+  :host-context(sneat-meeting-room[data-view='call']):has(
+    > :is(
+      :not([data-shows], [hidden], [data-empty]),
+      [data-shows='chip']:has(> .notice:not(.blank))
+    )
+  ) {
+    width: 100%;
+  }
   /* A wide invitation: the prompt fits the window (its text scrolls). */
   :host-context(sneat-meeting-room[data-view='invite']) {
     --smc-fit: 1;
@@ -51,13 +63,41 @@
     box-sizing: border-box;
     height: 100%;
     padding: 18px 18px 14px;
-    border-left: 1px solid rgb(255 255 255 / 0.14);
+    /* Its own surface over the stage, dark unless the host sets one
+       (--sneat-meeting-room-stage-panel[-color]): a light stage's dark
+       words never land on the dark panel. */
+    --smr-stage-panel: var(--sneat-meeting-room-stage-panel, #14151a);
+    --smr-stage-panel-text: var(
+      --sneat-meeting-room-stage-panel-color,
+      #e9eaee
+    );
+    --smr-text: var(--smr-stage-panel-text);
+    --smr-surface: color-mix(in srgb, var(--smr-text) 10%, transparent);
+    --smr-line: color-mix(in srgb, var(--smr-text) 28%, transparent);
+    --smc-fade: var(--smr-stage-panel);
+    border-left: 1px solid var(--smr-line);
     border-radius: 0 var(--smr-radius, 12px) var(--smr-radius, 12px) 0;
-    background: #14151a;
-    --smr-text: var(--smr-stage-text, #e9eaee);
-    --smr-surface: rgb(255 255 255 / 0.1);
-    --smr-line: rgb(255 255 255 / 0.28);
-    --smc-fade: #14151a;
+    background: var(--smr-stage-panel);
+    color: var(--smr-text);
+    /* A result or notice over the prompt takes its own height; the prompt
+       keeps the rest, so its foot stays on the stage. */
+    display: flex;
+    flex-direction: column;
+    > section {
+      flex: 1 1 0;
+      min-height: 0;
+      height: auto;
+    }
+    > .dismiss {
+      align-self: flex-start;
+    }
+  }
+  /* A problem has no text of its own to shrink: with a result over it,
+     it scrolls inside the stage. */
+  :host-context(sneat-meeting-room[data-view='call'])
+    ::ng-deep
+    > [data-shows='problem']:not([data-flow]) {
+    overflow-y: auto;
   }
   /* "Scroll for more", the one hint: over the text's foot. */
   :host ::ng-deep section .more {
@@ -69,6 +109,26 @@
     font-size: 0.8125rem;
     font-weight: 600;
   }
+  /* A notice with no prompt (a "no" being retried), or one beside the
+     "Decide later" chip: a line over the stage's foot, legible on the
+     video, clear of the tiles' names. */
+  :host-context(sneat-meeting-room[data-view='call'])
+    ::ng-deep
+    > :is(
+      :not([data-shows], [hidden], [data-empty]),
+      [data-shows='chip']:has(> .notice:not(.blank))
+    ) {
+    align-self: flex-end;
+    max-width: min(36rem, calc(100% - 20px));
+    box-sizing: border-box;
+    margin: 10px;
+    padding: 8px 14px;
+    border-radius: var(--smr-radius, 12px);
+    max-height: calc(var(--smr-stage-h) - 20px);
+    overflow-y: auto;
+    background: rgb(0 0 0 / 0.75);
+    --smr-text: #fff;
+  }
   /* The tiles' names sit bottom left; the chip keeps clear of them. */
   :host-context(sneat-meeting-room[data-view='call'])
     ::ng-deep
@@ -79,4 +139,17 @@
     --smr-surface: rgb(0 0 0 / 0.7);
     --smr-line: rgb(255 255 255 / 0.35);
   }
+}
+/* Nothing in the slot to see: out of sight and out of the layout, never
+   display: none (the consent's empty status lines stay announced). Here,
+   so the room needs no theme file for it; over the views' own looks. */
+:host:not(:has(> :not([hidden], [data-empty]))) {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0 !important;
 }

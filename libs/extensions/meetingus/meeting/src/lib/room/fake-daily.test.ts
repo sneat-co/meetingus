@@ -16,7 +16,7 @@ import type {
   DailyParticipant,
   DailyTrackState,
 } from '@daily-co/daily-js';
-import type { DailyApi, DailyCallPort } from '@sneat/ext-meeting/daily';
+import type { DailyApi, DailyCallPort } from '@sneat/extension-meetingus-ui/daily';
 
 let nextTrack = 1;
 
@@ -126,6 +126,8 @@ export const DAILY_METHODS_USED = new Set([
   'getInputDevices',
   'on',
   'off',
+  'updateParticipants',
+  'setSubscribeToTracksAutomatically',
 ]);
 
 export class FakeDailyCall {
@@ -275,14 +277,70 @@ export class FakeDailyCall {
     return this.destroyDone;
   }
 
+  /** Remote tracks are subscribed (`updateParticipants` '*' setSubscribedTracks). */
+  subscribed = true;
+  /** `setSubscribeToTracksAutomatically`. */
+  autoSubscribe = true;
+  /** A held camera acquisition (`FakeDaily.holdCameraAcquire`). */
+  private pendingCamera: (() => void) | undefined;
+
+  updateParticipants(
+    updates: Record<string, { setSubscribedTracks?: unknown }>,
+  ) {
+    this.alive();
+    const all = updates['*']?.setSubscribedTracks;
+    if (all !== undefined) {
+      this.subscribed = all !== false;
+      void tick().then(() => {
+        for (const r of this.remotes.values()) {
+          this.emit('participant-updated', {
+            participant: this.remoteParticipant(r),
+          });
+        }
+      });
+    }
+    return this;
+  }
+
+  setSubscribeToTracksAutomatically(enabled: boolean) {
+    this.alive();
+    this.autoSubscribe = enabled;
+    return this;
+  }
+
+  /** The held camera acquisition completes (see `holdCameraAcquire`). */
+  finishCameraAcquire(): void {
+    const done = this.pendingCamera;
+    this.pendingCamera = undefined;
+    done?.();
+  }
+
+  /**
+   * The browser takes the camera away in the call (permission revoked, or
+   * the device unplugged): the local video reads `blocked`.
+   */
+  loseCamera(by: 'byPermissions' | 'byDeviceMissing' = 'byPermissions'): void {
+    this.local.video?.stop();
+    this.local.video = undefined;
+    this.local.videoOn = false;
+    this.local.videoBlocked = { [by]: true } as DailyTrackState['blocked'];
+    this.emitLocalUpdated();
+  }
+
   setLocalVideo(on: boolean) {
     this.alive();
+    if (on && this.daily.holdCameraAcquire) {
+      this.daily.holdCameraAcquire = false;
+      this.pendingCamera = () => this.setLocalVideo(true);
+      return this;
+    }
     if (on && this.daily.camera !== 'ok') {
       void tick().then(() => this.cameraError(['video']));
       return this;
     }
     if (on && (!this.local.video || this.local.video.readyState === 'ended')) {
       this.local.video = this.daily.track('video');
+      this.local.videoBlocked = undefined;
     }
     this.local.videoOn = on;
     void tick().then(() => this.emitLocalUpdated());
@@ -559,8 +617,12 @@ export class FakeDailyCall {
       local: false,
       owner: false,
       tracks: {
-        audio: this.trackState(r.audio !== false, r.tracks['audio'], undefined),
-        video: this.trackState(r.video !== false, r.tracks['video'], undefined),
+        audio: this.subscribed
+          ? this.trackState(r.audio !== false, r.tracks['audio'], undefined)
+          : { subscribed: false, state: 'off', off: { byUser: false } },
+        video: this.subscribed
+          ? this.trackState(r.video !== false, r.tracks['video'], undefined)
+          : { subscribed: false, state: 'off', off: { byUser: false } },
       },
     } as unknown as DailyParticipant;
   }
@@ -601,6 +663,12 @@ export class FakeDaily implements DailyApi {
   mic: DeviceScript = 'ok';
   startCameraRejects = false;
   startCameraHangs = false;
+  /**
+   * `setLocalVideo(true)` does not change the snapshot until
+   * `call.finishCameraAcquire()`: the local video still reads as it was
+   * (`blocked`, say) while Daily re-acquires the camera, as real daily-js does.
+   */
+  holdCameraAcquire = false;
   nextJoin:
     | 'ok'
     | 'reject'

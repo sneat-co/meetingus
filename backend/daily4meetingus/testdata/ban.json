@@ -3,7 +3,7 @@
   "name": "ban",
   "request": {
     "method": "POST",
-    "path": "/v1/rooms/grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD/eject",
+    "path": "/v1/rooms/as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD/eject",
     "body": {
       "user_ids": [
         "abcdefghijklmnopqrstuvwxyz012345-1"

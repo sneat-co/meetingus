@@ -42,6 +42,11 @@ import { IMeetingRoomLabels } from './meeting-room-view';
 export class MeetingRoomSettingsComponent {
   readonly devices = input.required<IMeetingMediaDevices>();
   readonly labels = input.required<IMeetingRoomLabels>();
+  /**
+   * Also lists a single camera: a cut-off device's Settings shows the
+   * camera it has, never an empty panel. Other kinds still need a choice.
+   */
+  readonly withSingle = input(false);
   readonly selected = output<{ kind: MeetingDeviceKind; id: string }>();
 
   protected readonly groups = computed(() => {
@@ -57,7 +62,11 @@ export class MeetingRoomSettingsComponent {
       g('camera', l.camera, d.cameras, d.selectedCameraId),
       g('microphone', l.microphone, d.microphones, d.selectedMicrophoneId),
       g('speaker', l.speakers, d.speakers, d.selectedSpeakerId),
-    ].filter((x) => x.items.length > 1);
+    ].filter(
+      (x) =>
+        x.items.length > 1 ||
+        (this.withSingle() && x.kind === 'camera' && x.items.length > 0),
+    );
   });
 
   protected pick(kind: MeetingDeviceKind, event: Event): void {

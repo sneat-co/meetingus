@@ -1,0 +1,70 @@
+/* The room's motion, apart from its layout (see meeting-room-motion.ts for
+   the column's slide and the stage's glide). What a state brings fades in;
+   the consent element rises in and fades out. Only opacity and transform,
+   so nothing around moves; the room's [delight] layoutTransition turns it
+   off, and reduced motion makes every change instant. */
+@keyframes smr-fade {
+  from {
+    opacity: 0;
+  }
+}
+/* Two names for one rise: a new shape restarts it (prompt to chip). */
+@keyframes smr-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes smr-rise-again {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+:host([data-motion]) {
+  --smr-motion: 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  .overlay,
+  .line,
+  sneat-meeting-room-controls,
+  sneat-meeting-room-people {
+    animation: smr-fade var(--smr-motion);
+  }
+  .ended {
+    animation: smr-rise var(--smr-motion);
+  }
+  ::ng-deep .consent,
+  ::ng-deep .consent > * {
+    transition:
+      opacity 0.18s ease,
+      display 0.18s allow-discrete;
+  }
+  ::ng-deep .consent > :is([hidden], [data-empty]) {
+    opacity: 0;
+  }
+  /* An empty slot is out of sight (kept in the accessibility tree, see
+     meeting-room.component.scss): nothing of it moves. */
+  ::ng-deep .consent:not(:has(> :not([hidden], [data-empty]))) {
+    transition: none;
+  }
+  ::ng-deep .consent > [data-shows='prompt'] {
+    animation: smr-rise var(--smr-motion);
+  }
+  ::ng-deep .consent > :not([data-shows='prompt']) {
+    animation: smr-rise-again var(--smr-motion);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :host([data-motion]) {
+    .overlay,
+    .line,
+    .ended,
+    sneat-meeting-room-controls,
+    sneat-meeting-room-people,
+    ::ng-deep .consent,
+    /* :is() as specific as the rules above, so it wins over each. */
+    ::ng-deep .consent > :is(*, :not([data-shows='prompt'])) {
+      animation: none;
+      transition: none;
+    }
+  }
+}

@@ -147,12 +147,16 @@ type ProductBinding struct {
 	Roster c.SessionRosterSource
 	// Kinds are the participant kinds the product's decisions may carry.
 	// Optional: empty means c.GroupKinds (member and mentor), the behaviour
-	// before show kinds existed. A show product sets c.ShowKinds. A decision
-	// of any other kind is malformed (authority_unavailable).
+	// before show kinds existed. A show product sets c.ShowKinds, plus
+	// c.KindViewer to admit view-only viewers (only a RoomShow binding may
+	// list it, and the transport must implement p.ReceiveUpdater: a viewer
+	// receives only who is on stage, updated live). A decision of any other
+	// kind is malformed (authority_unavailable).
 	Kinds c.KindSet
 	// Room is the provider room profile of the product's rooms. Optional:
 	// empty is RoomGroup (12 connections, the behaviour before show rooms);
-	// a show product sets RoomShow (10).
+	// a show product sets RoomShow (30: 10 staff and stage, 20 viewers). A
+	// product lowers one room's cap through c.Schedule.MaxConnections.
 	Room RoomKind
 	// InProcessOnly hides the product from the generic HTTP room endpoints
 	// (room_enter, room_state, agenda, consent): they answer for it exactly
@@ -207,6 +211,14 @@ func (k RoomKind) Profile(expiresAt time.Time) p.RoomProfile {
 
 // MaxConnections is the kind's connection cap.
 func (k RoomKind) MaxConnections() int { return k.Profile(time.Time{}).MaxConnections }
+
+// roomProfile is the provider room profile of the epoch, expiring at
+// expiresAt: the room kind's, lowered to the epoch's pinned per-room cap
+// (GateRecord.MaxConnections, from c.Schedule.MaxConnections) when it has
+// one. Room creation and every readback compare against it.
+func (g *GateRecord) roomProfile(k RoomKind, expiresAt time.Time) p.RoomProfile {
+	return k.Profile(expiresAt).WithMaxConnections(g.MaxConnections)
+}
 
 // IntentFailure describes an entry whose intent could not be written.
 type IntentFailure struct {
@@ -272,6 +284,8 @@ type config struct {
 	sweep        time.Duration // the longest an open epoch goes without a lifecycle sweep (Tick)
 	feed         *ProviderFeed
 	invalidate   func(context.Context, c.Subject)
+	receiveRetry ReceiveRetry
+	roomPrefix   string // the product prefix of the room names this service creates
 	bad          bool
 }
 
@@ -337,6 +351,26 @@ func (s *Service) ProviderFeed() (FeedSettings, bool) {
 	return FeedSettings{Now: s.cf.now, Mode: s.cf.mode, ProviderFeed: *s.cf.feed}, true
 }
 
+// WithReceiveRetry sets the port through which a ViewerReceiveWorker of the
+// room enqueues delayed viewer-receive retries (ReceiveRetryTask). Optional:
+// without it nothing is enqueued, the behaviour before. A
+// *DelayedReceiveRetry is meetingusext's delaying-backed binding.
+func WithReceiveRetry(r ReceiveRetry) Option { return func(cf *config) { cf.receiveRetry = r } }
+
+// ReceiveRetry returns the WithReceiveRetry port (nil without one), for the
+// module to register its delayed handler.
+func (s *Service) ReceiveRetry() ReceiveRetry { return s.cf.receiveRetry }
+
+// WithRoomNamePrefix sets the product prefix of the provider room names
+// this service creates (p.ValidRoomNamePrefix; default
+// p.DefaultRoomNamePrefix, "as-"): names are {prefix}grpl-… / {prefix}grpt-… (as-grpl-… by default).
+// The Daily webhook dispatcher routes the room's events back to meetingus by
+// the same prefix (RoomNamePrefix). Rooms already created keep their names.
+func WithRoomNamePrefix(prefix string) Option { return func(cf *config) { cf.roomPrefix = prefix } }
+
+// RoomNamePrefix is the product prefix of the room names this service creates.
+func (s *Service) RoomNamePrefix() string { return s.cf.roomPrefix }
+
 // Option configures a Service.
 type Option func(*config)
 
@@ -371,8 +405,11 @@ func WithIntentRecovery(r IntentRecovery) Option { return func(cf *config) { cf.
 // WithStageInvalidation sets an optional, best-effort in-process hint after
 // SetStage commits a revision or Revoke commits a new revocation. The InTx
 // methods leave notification to the transaction owner. The observer runs
-// inline, may receive a canceled context, and must return promptly and
-// allow concurrent calls. Delivery is neither durable nor ordered.
+// inline, may receive a canceled context, and must allow concurrent calls;
+// it should return promptly, and may block for a bounded time (a
+// ViewerReceiveWorker with SyncOnHint syncs the room inline: up to 3 syncs,
+// each at most its SyncTimeout plus another SyncTimeout when it ejects). Delivery is neither
+// durable nor ordered.
 func WithStageInvalidation(fn func(context.Context, c.Subject)) Option {
 	return func(cf *config) { cf.invalidate = fn }
 }
@@ -440,10 +477,14 @@ func (cf *config) validate() error {
 		within(cf.poll, time.Millisecond, 5*time.Second) && within(cf.work, 10*time.Second, 10*time.Minute) &&
 		within(cf.readback, time.Second, time.Minute) &&
 		within(cf.confirm, max(5*time.Second, cf.readback), 5*time.Minute) && within(cf.settle, time.Second, time.Minute) && cf.limiter != nil &&
-		within(cf.sweep, 5*time.Second, 10*time.Minute)
+		within(cf.sweep, 5*time.Second, 10*time.Minute) && p.ValidRoomNamePrefix(cf.roomPrefix)
+	// a binding that admits viewers needs live receive updates: without
+	// them a viewer would keep receiving whoever was on stage at entry
+	_, receives := cf.transport.(p.ReceiveUpdater)
 	for id, b := range cf.products {
 		ok = ok && productPattern.MatchString(string(id)) && id != UnservedProduct && b.Authority != nil && b.Schedule != nil && b.validSubject() && (!b.ConsentMemberStatusVisible || b.Disclosure != nil && b.Roster != nil) &&
-			b.Kinds.Validate() == nil && b.Room.Validate() == nil
+			b.Kinds.Validate() == nil && b.Room.Validate() == nil && (b.Room == RoomShow || !slices.Contains(b.Kinds, c.KindViewer)) &&
+			(!slices.Contains(b.Kinds, c.KindViewer) || receives)
 	}
 	if !ok {
 		return ErrInvalidConfig

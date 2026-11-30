@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	roomName = "grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+	roomName = "as-grpt-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
 	base     = "https://api.fake.test"
 )
 
@@ -151,21 +151,21 @@ func TestRoutingAuthAndValidation(t *testing.T) {
 func TestJoinRulesAndCap(t *testing.T) {
 	f, clk := newFake()
 	call(t, f, "POST", "/v1/rooms", createBody(roomName, 1800003600, 12, false))
-	call(t, f, "POST", "/v1/rooms", createBody("grpt-other0123456789012345678901234567890123", 1800003600, 12, false))
+	call(t, f, "POST", "/v1/rooms", createBody("as-grpt-other0123456789012345678901234567890123", 1800003600, 12, false))
 	now := t0.Unix()
 	if _, err := f.Join(roomName, "nope"); !errors.Is(err, ErrTokenInvalid) {
 		t.Fatal(err)
 	}
 	tok := mint(t, f, roomName, "alias-a", now, now+120)
-	if _, err := f.Join("grpt-other0123456789012345678901234567890123", tok); !errors.Is(err, ErrWrongRoom) {
+	if _, err := f.Join("as-grpt-other0123456789012345678901234567890123", tok); !errors.Is(err, ErrWrongRoom) {
 		t.Fatal(err)
 	}
 	future := mint(t, f, roomName, "alias-a", now+60, now+120)
 	if _, err := f.Join(roomName, future); !errors.Is(err, ErrTokenNotYetValid) {
 		t.Fatal(err)
 	}
-	ghost := mint(t, f, "grpt-ghost0123456789012345678901234567890123", "alias-a", now, now+120)
-	if _, err := f.Join("grpt-ghost0123456789012345678901234567890123", ghost); !errors.Is(err, ErrRoomNotFound) {
+	ghost := mint(t, f, "as-grpt-ghost0123456789012345678901234567890123", "alias-a", now, now+120)
+	if _, err := f.Join("as-grpt-ghost0123456789012345678901234567890123", ghost); !errors.Is(err, ErrRoomNotFound) {
 		t.Fatal(err)
 	}
 	// 12 connections from the same alias (multi-device): all allowed; the 13th refused.
@@ -578,5 +578,64 @@ func TestEjectBanAndExpiryUpdate(t *testing.T) {
 		if st, _, _ := call(t, g, "POST", "/v1/rooms/"+roomName, b); st != 400 {
 			t.Fatal(b, st)
 		}
+	}
+}
+
+// A view-only token withholds send, starts with camera and microphone off
+// and receives only a byUserId list; a sending token starts with both on and
+// receives everyone. Any other mix is refused.
+func TestViewOnlyTokenRules(t *testing.T) {
+	const view = `{"hasPresence":true,"canSend":false,"canReceive":{"base":false,"byUserId":{"a-1":true}},"canAdmin":false}`
+	off := `,"start_audio_off":true,"start_video_off":true`
+	viewWith := func(recv string) string {
+		return `{"hasPresence":true,"canSend":false,"canReceive":` + recv + `,"canAdmin":false}`
+	}
+	sendWith := func(recv string) string {
+		return `{"hasPresence":true,"canSend":true,"canReceive":` + recv + `,"canAdmin":false}`
+	}
+	for _, tc := range []struct {
+		extra, perms string
+		status       int
+	}{
+		{`,"start_audio_off":true,"start_video_off":true`, view, 200},
+		{``, okPerms, 200},
+		{`,"start_audio_off":false,"start_video_off":false`, okPerms, 200},
+		{``, view, 400},                           // send-less without media off
+		{`,"start_audio_off":true`, view, 400},    // only the microphone off
+		{`,"start_video_off":true`, view, 400},    // only the camera off
+		{`,"start_audio_off":true`, okPerms, 400}, // a sender muted at join
+		{`,"start_video_off":true`, okPerms, 400}, // a sender with the camera off at join
+		{`,"start_audio_off":true,"start_video_off":true`, okPerms, 400},
+		{off, viewWith(`{"base":false,"byUserId":{}}`), 200},                      // a viewer receiving nobody
+		{off, viewWith(`{"base":true}`), 400},                                     // a viewer receiving everyone
+		{off, viewWith(`{"base":true,"byUserId":{"a-1":false}}`), 400},            // everyone but some
+		{off, viewWith(`{"base":false}`), 400},                                    // no list
+		{off, viewWith(`{"byUserId":{"a-1":true}}`), 400},                         // no base
+		{off, viewWith(`{"base":false,"byUserId":{},"byParticipantId":{}}`), 400}, // not what the room sends
+		{off, viewWith(`{"base":false,"byUserId":{},"extra":1}`), 400},            // unknown field
+		{off, viewWith(`{"base":false,"byUserId":{"a-1":"yes"}}`), 400},           // not a boolean
+		{``, sendWith(`{"base":true,"byUserId":{"a-1":false}}`), 400},             // a sender with a list
+		{``, sendWith(`{"base":false}`), 400},                                     // a deaf sender
+	} {
+		f, _ := newFake()
+		if st, b, _ := call(t, f, "POST", "/v1/meeting-tokens", tokenBody(roomName, "alias-1", tc.extra, tc.perms)); st != tc.status {
+			t.Fatal(tc.extra, tc.perms, st, b)
+		}
+	}
+}
+
+// The view-only fixture is served, and its token joins the room.
+func TestViewerFixtureServedByFake(t *testing.T) {
+	f, _ := newFake()
+	for _, name := range []string{"create_room", "meeting_token_viewer"} {
+		fx := loadFixture(t, name)
+		st, got, _ := call(t, f, fx.Request.Method, fx.Request.Path, string(fx.Request.Body))
+		if st != fx.Response.Status {
+			t.Fatalf("%s: status %d (%s)", name, st, got)
+		}
+		sameJSON(t, []byte(got), fx.Response.Body)
+	}
+	if _, err := f.Join(roomName, FakeToken(roomName, "abcdefghijklmnopqrstuvwxyz012345-1", 1800000000, 1800000060, 1)); err != nil {
+		t.Fatal(err)
 	}
 }

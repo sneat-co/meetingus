@@ -11,16 +11,29 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
 
 const (
 	// MaxGroupConnections is the group room connection cap.
 	MaxGroupConnections = 12
-	// MaxShowConnections is the show room connection cap (askstage spec
-	// show-length-limit, REQ room-size: the host, the caller on air and
-	// backstage). It is below MaxGroupConnections, so a show profile is a
-	// valid group-shaped profile.
-	MaxShowConnections = 10
+	// MaxShowStaffConnections is the show room's share for the host, the
+	// caller on air and backstage (askstage spec show-length-limit, REQ
+	// room-size).
+	MaxShowStaffConnections = 10
+	// MaxShowViewerConnections is the show room's share for view-only
+	// viewers (askstage spec video-without-stream).
+	MaxShowViewerConnections = 20
+	// MaxShowConnections is the show room connection cap: staff and stage
+	// plus viewers (10 + 20).
+	MaxShowConnections = MaxShowStaffConnections + MaxShowViewerConnections
+	// MaxRoomConnections is the largest cap any room profile may carry (the
+	// larger of the group and show caps).
+	MaxRoomConnections = max(MaxGroupConnections, MaxShowConnections)
+	// MaxEjectIDs is the most provider session ids one Transport.Eject call
+	// accepts; a caller ejecting more sends batches.
+	MaxEjectIDs = 100
 	// MaxTokenLifetime is the hard cap on a token's validity (expiry minus not-before).
 	MaxTokenLifetime = 2 * time.Minute
 	// DefaultTokenLifetime applies when a request leaves Expires zero.
@@ -43,8 +56,19 @@ var (
 	roomNamePattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 	aliasPattern     = regexp.MustCompile(`^[A-Za-z0-9_-]{32}$`)
 	opaqueIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-	groupNamePattern = regexp.MustCompile(`^grp([lt])-[A-Za-z0-9_-]{40}$`)
+	groupNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]{0,14}-grp([lt])-[A-Za-z0-9_-]{40}$`)
+	prefixPattern    = regexp.MustCompile(`^[a-z][a-z0-9]{0,14}-$`)
 )
+
+// DefaultRoomNamePrefix is the product prefix of group room names when the
+// room is configured with no other (room4meetingus.WithRoomNamePrefix;
+// founder ruling 2026-11-20: AskStage's "as-", "cm-" later). The Daily
+// webhook dispatcher routes a provider event to its product by it.
+const DefaultRoomNamePrefix = "as-"
+
+// ValidRoomNamePrefix reports whether prefix can lead a group room name: a
+// lower-case letter, up to 14 more lower-case letters or digits, then "-".
+func ValidRoomNamePrefix(prefix string) bool { return prefixPattern.MatchString(prefix) }
 
 // ValidRoomName reports whether name is an opaque URL-safe room name.
 func ValidRoomName(name string) bool { return roomNamePattern.MatchString(name) }
@@ -118,35 +142,42 @@ func (a *Alias) UnmarshalText(b []byte) error {
 type Mode string
 
 const (
-	ModeLive Mode = "live" // grpl-
-	ModeTest Mode = "test" // grpt-
+	ModeLive Mode = "live" // {prefix}grpl-
+	ModeTest Mode = "test" // {prefix}grpt-
 )
 
-// GroupRoomName builds a generic group room name from a mode and 30 random
-// bytes read from r: "grpl-"/"grpt-" plus 40 base64url characters (45 total).
-// It can never equal a 32-character mentorship name. Do not wrap it in a retry
+// GroupRoomName builds a generic group room name from a product prefix
+// (ValidRoomNamePrefix), a mode and 30 random bytes read from r: the prefix,
+// "grpl-"/"grpt-", then 40 base64url characters (48 total with "as-"). It
+// can never equal a 32-character mentorship name. Do not wrap it in a retry
 // loop with a non-crypto reader: an entropy failure is reported, not retried.
-func GroupRoomName(mode Mode, r io.Reader) (string, error) {
-	var prefix string
+func GroupRoomName(prefix string, mode Mode, r io.Reader) (string, error) {
+	var marker string
 	switch mode {
 	case ModeLive:
-		prefix = "grpl-"
+		marker = "grpl-"
 	case ModeTest:
-		prefix = "grpt-"
-	default:
+		marker = "grpt-"
+	}
+	if marker == "" || !ValidRoomNamePrefix(prefix) {
 		return "", NewError(KindInvalidRequest, "group_room_name", 0)
 	}
 	var b [30]byte
 	if _, err := io.ReadFull(r, b[:]); err != nil {
 		return "", NewError(KindUnavailable, "group_room_name", 0)
 	}
-	return prefix + base64.RawURLEncoding.EncodeToString(b[:]), nil
+	return prefix + marker + base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
 
 // NewGroupRoomName uses crypto/rand.
-func NewGroupRoomName(mode Mode) (string, error) { return GroupRoomName(mode, rand.Reader) }
+func NewGroupRoomName(prefix string, mode Mode) (string, error) {
+	return GroupRoomName(prefix, mode, rand.Reader)
+}
 
-// ParseGroupRoomName recognises a generic group room name and its mode.
+// ParseGroupRoomName recognises a generic group room name, under any valid
+// product prefix, and its mode. A name without a prefix (the form before
+// 2026-11-20, "grpl-…") is not one: no such room was ever created in
+// production.
 func ParseGroupRoomName(name string) (Mode, bool) {
 	m := groupNamePattern.FindStringSubmatch(name)
 	if m == nil {
@@ -179,9 +210,20 @@ func ShowProfile(expiresAt time.Time) RoomProfile {
 	return p
 }
 
-// Validate checks the profile is the permitted group profile.
+// WithMaxConnections lowers the profile's cap to n (a per-room cap, for
+// example AskStage's demo room of 6). Zero, or n at or above the current
+// cap, leaves the profile unchanged: a per-room cap never raises a room.
+func (p RoomProfile) WithMaxConnections(n int) RoomProfile {
+	if n > 0 && n < p.MaxConnections {
+		p.MaxConnections = n
+	}
+	return p
+}
+
+// Validate checks the profile is a permitted group-shaped profile, with
+// 1..MaxRoomConnections connections.
 func (p RoomProfile) Validate() error {
-	if !p.Private || p.MaxConnections < 1 || p.MaxConnections > MaxGroupConnections ||
+	if !p.Private || p.MaxConnections < 1 || p.MaxConnections > MaxRoomConnections ||
 		p.ExpiresAt.Unix() <= 0 || p.ExpiresAt.Nanosecond() != 0 ||
 		!p.EjectAtExpiry || p.RecordingEnabled || !p.EnforceUniqueUserIDs {
 		return NewError(KindInvalidProfile, "validate_profile", 0)
@@ -224,16 +266,38 @@ func SplitUserID(userID string) (alias Alias, slot int, ok bool) {
 
 // TokenRequest asks for a participant entry token. Alias is the opaque
 // per-room alias (see NewAlias); Slot is the device slot, 1..MaxDeviceSlot. The
-// provider user id is UserID(Alias, Slot); no display name is ever sent. Tokens
+// provider user id is UserID(Alias, Slot). A display name (DisplayName) is
+// sent only for entries that can go on air; view-only (audience) tokens
+// carry none and stay opaque aliases. Tokens
 // are never owner tokens and carry no recording rights. Zero NotBefore means "now" and zero
 // Expires means NotBefore + DefaultTokenLifetime (see WithDefaults).
+//
+// ViewOnly asks for a view-only token (a show viewer,
+// contract4meetingus.KindViewer): it may receive and is present, but may not
+// send, and joins with camera and microphone off. False is the participant
+// token, unchanged.
+//
+// ReceiveFrom is what a view-only token may receive (see ReceiveFrom): it is
+// REQUIRED (non-nil) for a ViewOnly request and must be nil for any other,
+// so a viewer token that receives everyone cannot be minted by mistake.
 type TokenRequest struct {
-	Room      string
-	Alias     Alias
-	Slot      int
-	NotBefore time.Time
-	Expires   time.Time
+	Room        string
+	Alias       Alias
+	Slot        int
+	NotBefore   time.Time
+	Expires     time.Time
+	ViewOnly    bool
+	ReceiveFrom ReceiveFrom
+	// DisplayName is the on-screen name the token gives a participant who
+	// can go on air (the caption's effective line or the product's default
+	// label); empty sends none. A contract4meetingus.ValidLine line of at most
+	// MaxDisplayNameLen grapheme clusters; refused on a ViewOnly request.
+	DisplayName string
 }
+
+// MaxDisplayNameLen bounds TokenRequest.DisplayName, in grapheme clusters
+// (the room's caption limit).
+const MaxDisplayNameLen = c.MaxDisplayNameLen
 
 // WithDefaults fills a zero NotBefore with now (whole seconds) and a zero
 // Expires with NotBefore + DefaultTokenLifetime.
@@ -255,7 +319,9 @@ func (r TokenRequest) Validate() error {
 	if !ValidRoomName(r.Room) || !aliasPattern.MatchString(r.Alias.v) || r.Slot < 1 || r.Slot > MaxDeviceSlot ||
 		len(r.UserID()) > MaxProviderUserIDLen ||
 		r.NotBefore.Unix() <= 0 || r.NotBefore.Nanosecond() != 0 || r.Expires.Nanosecond() != 0 ||
-		!r.Expires.After(r.NotBefore) || r.Expires.Sub(r.NotBefore) > MaxTokenLifetime {
+		!r.Expires.After(r.NotBefore) || r.Expires.Sub(r.NotBefore) > MaxTokenLifetime ||
+		r.ViewOnly && r.ReceiveFrom.Validate() != nil || !r.ViewOnly && r.ReceiveFrom != nil ||
+		(r.DisplayName != "" && (r.ViewOnly || !c.ValidLine(r.DisplayName, MaxDisplayNameLen))) {
 		return NewError(KindInvalidRequest, "validate_token", 0)
 	}
 	return nil
@@ -330,7 +396,7 @@ type Transport interface {
 	// accepts in one page return the partial list WITH a KindTruncated
 	// error: read it as "everyone shown".
 	Presence(ctx context.Context, room string) ([]PresentParticipant, error)
-	// Eject disconnects the given provider sessions. It does not stop a
+	// Eject disconnects the given provider sessions (1..MaxEjectIDs). It does not stop a
 	// rejoin. Sessions that are not live (presence lists departed ones for
 	// ~30 s) are KindNotLive: nothing to eject for them.
 	Eject(ctx context.Context, room string, providerSessionIDs ...string) error

@@ -166,6 +166,49 @@ Admission states: `pending`, `minting`, `held` (reserved), `minted`, `joined`
    on air each require their own authorization. Meetingus records the
    admitted kind in `AdmissionRecord.kind` and the epoch gate’s participant
    `kind`. Other products choose the kinds their rooms admit.
+   **Guests** (`c.KindGuest`, in `c.ShowKinds`; owner approved storage S4,
+   2026-11-19): a show guest invited ahead of time. Like a host or
+   moderator, a guest is admitted in the schedule's normal window (from
+   `OpensAt`, the backstage check-in), gets a sending token and is not
+   turn-gated (the speaker gate below is for `speaker` only). A guest is on
+   air only when the host lists them on the stage, and `OnAirLayout` still
+   removes them without an affirmative broadcast consent.
+   **Viewers** (`c.KindViewer`, askstage video-without-stream): a show
+   binding (`Room: RoomShow`, config refuses it elsewhere) admits view-only
+   viewers by listing the kind (`Kinds: append(c.ShowKinds(), c.KindViewer)`).
+   A viewer's token is view-only (`TokenRequest.ViewOnly`: Daily
+   `permissions.canSend` false, `start_audio_off` and `start_video_off`
+   true); a viewer never passes `BroadcastGateInTx` and is never put on air
+   (`OnAirLayout` lists them in `Removed`). **A viewer receives only the
+   stage** (see "Viewers receive only the stage" below). Both judge a person by their
+   latest minted admission's kind (`ParticipantEntry.CurrentKind`, written
+   in tx3 when the credential is revealed, only when it differs from the
+   first admission's `kind`; a failed mint or a tx3 refusal changes nothing).
+   **Kind switch:** a binding that admits viewers allows one device per
+   person (a decision with `maxDevices` other than 1 is
+   `authority_unavailable`), so a person only ever has slot 1. An admission
+   whose polarity (view-only or sending) differs from the person's latest
+   revealed admission, or from any active credential of theirs (an
+   unrevealed one included; `CredentialEntry.viewOnly`), takes slot 1 at
+   once, without waiting for presence. Only its reveal (tx3) supersedes the
+   other polarity's credentials on the gate; nothing is written to the
+   connections document (no readback proved those devices gone), and tx3
+   never reveals a credential superseded since tx2 (`checking_devices`).
+   The new token's provider user id is slot 1's, so the provider
+   (`enforce_unique_user_ids`) drops the old connection when the new one
+   joins; a join both credentials cover is attributed to the active one
+   (in any room: after a readback's slot reuse too). A switch's reveal
+   supersedes every other credential of the person (`replaces`), so a
+   refused switch never blocks the next one. Accepted (spec, no ejection):
+   a person may still join with an older, still valid sending token after
+   switching to viewer; the ledger attributes that join to the viewer
+   credential, while the gate keeps them off air and out of broadcast.
+   A first admission is `pending` on the participant entry until its
+   credential is revealed: a pending person is never on air, never past the
+   broadcast gate and not counted by `AdmittedPeople`. A show room holds 30
+   connections (`p.MaxShowConnections`: 10 staff and stage plus 20 viewers). `Service.AdmittedPeople(ctx, subject)`
+   counts the distinct people admitted across the room's epochs (AskStage's
+   demo participants count).
    **A speaker is checked by the room itself** (show kinds): their own
    accepted, unexpired stage turn (`turn_required` otherwise) and a broadcast
    "yes" on their attendee record (`consent_required` otherwise), at every
@@ -181,9 +224,13 @@ Admission states: `pending`, `minting`, `held` (reserved), `minted`, `joined`
    schedule leaves the refusal without an instant).
 8. **Schedule validity.** Other meeting id, empty revision, no opening,
    opening after start, end not after start, opening-to-end span over 23 h,
-   extension outside 0..60 min, unknown session kind, or a roster over 256
-   ids or with a malformed id:
-   `schedule_unavailable`. A cancelled occurrence is `cancelled`.
+   extension outside 0..60 min, unknown session kind, a roster over 256
+   ids or with a malformed id, or a per-room cap (`MaxConnections`) below
+   zero or above the binding's room kind cap:
+   `schedule_unavailable`. A nonzero `c.Schedule.MaxConnections` lowers the
+   provider room's `max_participants` (AskStage: a demo room of 6); the
+   epoch pins it (`GateRecord.MaxConnections`) and room creation and timing
+   readback compare against the pinned value. A cancelled occurrence is `cancelled`.
 9. **Window.** `now >= OpensAt` enters (T-5 exactly allocates); earlier is
    `opens_later` with zero provider calls and zero documents under the space
    (only the neutral intent; tested by scanning every committed write).
@@ -192,7 +239,12 @@ Admission states: `pending`, `minting`, `held` (reserved), `minted`, `joined`
    `EndsAt + ExtensionMinutes` everything is `ended`. The provider room
    expiry is `EndsAt + ExtensionMinutes`, truncated to whole seconds.
 10. **Room name and locator.** The name comes from crypto entropy
-    (`GroupRoomName`); an entropy failure is `provider_unavailable`. An
+    (`GroupRoomName`): the product prefix (`WithRoomNamePrefix`, default
+    `as-`, founder ruling 2026-11-20, so the Daily webhook dispatcher can
+    route by it), `grpl-`/`grpt-` for the mode, then 40 base64url
+    characters. Rooms named before the prefix (`grpt-…`) are no longer
+    recognised; none exists in production, so nothing is migrated. An
+    entropy failure is `provider_unavailable`. An
     existing locator under the generated name is `storage_unavailable` (an
     operational error, never resolved by priority).
 11. **One provider claimant.** The gate's provider record holds a claim for
@@ -319,6 +371,146 @@ Admission states: `pending`, `minting`, `held` (reserved), `minted`, `joined`
     least 32 bytes) over the room name and `{epoch}:{userID}`, so a person's
     alias differs per epoch. This deviates from plan b-1 (alias per room) and
     needs confirmation.
+
+## Viewers receive only the stage (founder ruling 2026-11-19, "Fix in MVP")
+
+A view-only viewer in a show room receives ONLY the people currently on
+stage and entitled to be broadcast; backstage (guests preparing, staff off
+stage) stays private from them, and this follows the stage live, without
+viewers reconnecting. No stored field or collection is added: everything is
+derived from the stage, the gate and the attendee records.
+
+- **One rule.** `readStageEntitlement` (extracted from `OnAirLayout`, whose
+  behaviour is unchanged) reads the room, the current gate and each on-air
+  person's revocation and attendee record; `stageView.split` leaves out the
+  revoked, the ejected, viewers and unrevealed people (`offAir`), anyone
+  without broadcast consent, and the caller whose turn has ended. The stream
+  picture and what viewers receive use the same answer.
+- **The list.** `receiveFrom` gives `p.ReceiveFrom`: `UserID(alias, 1)` true
+  for each entitled person (a viewer binding forces one device per person;
+  any other slot of an entitled person fails closed), and an explicit false
+  for every other sender known (present non-viewer sessions, the rest of the
+  stage, the gate's other non-viewer participants), at most 30 entries.
+  Absent means "not received" (`base: false`), and the explicit falses make
+  the list correct whether the provider replaces or merges an update.
+- **At entry.** A viewer admission reads the entitlement in tx2 and passes
+  the list in `TokenRequest.ReceiveFrom` (required for view-only, refused
+  otherwise). A failed read abandons the entry with `provider_unavailable`.
+- **Live.** `SyncViewerReceive(ctx, subject)` reads the entitlement, then
+  presence, then the entitlement again (starting over, at most 3 times, if
+  the epoch, revision or entitled people moved; `ErrStageMoving`); viewers
+  are present sessions whose latest active credential is view-only (an
+  unattributed session is never touched); one `UpdateReceive` for all of
+  them (none without viewers); then it verifies by reading again and resends
+  (at most 3 sends) if the list changed. `RecheckAt` is the running turn's
+  end. A room nobody entered, and a closing or closed gate, is `Idle`.
+- **Worker.** `NewViewerReceiveWorker(s, ViewerReceiveLimits{})`, `Hint`
+  (non-blocking, coalescing; call it on every stage, revocation, consent,
+  presence and video-invalidation change) and `Start(ctx)`. After a hint it
+  syncs every 3 s for `p.MaxTokenLifetime + p.TokenSkew` (a token minted from
+  the previous stage can still join until then), every 15 s while the gate
+  is open, at `RecheckAt`, and with backoff (1 s doubling to 5 s) after a
+  failure. **Fail closed:** when a NARROWING update (one that stops viewers
+  receiving someone, any failure within the settle window, or any failure
+  before this worker has confirmed a list, e.g. after a restart) keeps
+  failing for 10 s, the viewer sessions are ejected (`Transport.Eject`) and
+  an ERROR is logged; viewers re-enter with a token of the current stage.
+- **Delayed retry (founder ruling 2026-11-20, in place of always-on CPU).**
+  With `WithReceiveRetry(port)` on the room, a failed sync enqueues ONE
+  delayed task `RetryDelay` (3 s) out per failure streak, entitled set and
+  viewer set (`ReceiveRetryTask`: subject, provider room, the viewer
+  session ids, attempt, the first failure that counts toward the eject,
+  `Entitled` = the sorted user ids viewers should receive, and whether the
+  update was known not to narrow). Without the port nothing is enqueued
+  (the behaviour before). `RunReceiveRetry(task)`, on any instance, re-runs
+  the room's sync; success (or a closed room) ends the chain, and so does a
+  new epoch. A moved target does NOT end it (review B1): the target can move
+  by time alone, a turn ending drops its holder with no write and no hint,
+  so the task carries on with the new `Entitled`, keeps `FirstFailure`, and
+  counts the failure as a narrowing when someone left the list. Failures
+  are judged by one rule shared with the worker (`failureCounts`). Each
+  attempt in which presence answered refreshes the task's viewers (only
+  view-only sessions), so a chain that started without known viewers can
+  still eject; one with none known past `EjectAfter` logs an ERROR. Once
+  `EjectAfter` (10 s) has passed since `FirstFailure` the viewers are
+  ejected; else attempt+1 is enqueued, and the last attempt
+  (`MaxRetryAttempts`, 10) logs an ERROR. A duplicate delivery to the same
+  instance is a no-op; elsewhere it changes nothing more (full-state sync,
+  eject of gone sessions is fine). `RunDue` on Tick stays the backstop. The
+  payload is not signed: the host's task endpoint must accept Cloud Tasks
+  only.
+  - **Who is ejected.** Only view-only viewer sessions (`viewerSessions`)
+    are ever in a task or ejected; a view-only session never becomes a
+    sender (`UpdateReceive` keeps it view-only), so the host and on-air
+    speakers are never ejected.
+  - **Storage down.** The worker reaches the eject with storage down only
+    from its own memory of the viewers (an instance that synced the room
+    before). The retry task carries the viewer sessions, so any instance
+    ejects them once `EjectAfter` has passed even when the entitlement
+    cannot be read: the Daily eject needs no storage. An eject writes no
+    record (none is added).
+  - **Binding.** `NewDelayedReceiveRetry(queue)` is the delaying-backed
+    port; meetingusext registers its handler under
+    `ReceiveRetryTaskKey` ("meetingus-receive-retry"), and
+    `NewViewerReceiveWorker` binds the worker that runs the tasks.
+- **Many instances.** Cloud Run runs up to 100 instances; nothing assumes
+  one writer. Every update is a full-state idempotent set built from storage
+  and verified after sending; the worker's memory is an optimisation only.
+- **Config.** `New` refuses a binding admitting `c.KindViewer` unless the
+  transport implements `p.ReceiveUpdater`.
+- **Provider gate.** The Daily shapes are provisional until
+  `daily4meetingus/testdata/receive-probe.sh` answers README item 48.
+
+## Narrow before the write (founder ruling L68, 2026-11-20, "Approve, accept the gap")
+
+When a guest withdraws broadcast consent, or the host takes the guest off
+stage, the product's WRITE can fail while READS keep working; every reader
+(the receive worker and retry, entry tokens) would then go on serving the
+old state, and the guest's connection is a full sender. So the product
+narrows first, from the request's intent, and only then writes:
+
+```go
+res, err := svc.NarrowNow(ctx, subject, []string{guestUserID})
+// then write the change (and retry the write); err: a provider call failed
+```
+
+- **What it does.** Reads the room, its gate and (when it can) the stage
+  entitlement, then presence. Every live session of an excluded person gets
+  a send revocation (`p.SendRevoker.RevokeSend`, batches of
+  `p.MaxEjectIDs`); nobody else is touched, so the host keeps sending unless
+  the host is excluded. When the binding admits viewers, every view-only
+  viewer gets the worker's full-state `UpdateReceive` with today's
+  entitlement MINUS the excluded (batches of `p.MaxShowConnections`).
+- **Never widens, idempotent, no writes.** The list is the narrower of the
+  stored state and the exclusion; a revocation only removes a right. Any
+  number of instances may repeat it. It writes no record.
+- **Fail closed.** If the stage or consent records cannot be read (or an
+  entitled person holds a slot other than 1), viewers are sent a list that
+  receives nobody (`Narrowing.FailClosed`). If even the room and gate cannot
+  be read, nothing is known to call the provider with: the read error is
+  returned and no provider call is made.
+- **Errors.** A provider failure is returned (both kinds of call are still
+  attempted); a truncated presence listing narrows the sessions shown and
+  returns `p.KindTruncated`. `KindNotLive` and `KindNotFound` (no call) are
+  nothing to narrow. Bad input (no ids, more than 30, a malformed id), an
+  unbound product, or a transport without `p.SendRevoker` is
+  `ErrInvalidRequest`; another account's gate is refused; no room or a gate
+  that is not open is `Idle`.
+- **The caller writes whatever `NarrowNow` returns.** No error from it is a
+  reason to skip or refuse the write: the write is the lasting narrowing,
+  and `NarrowNow` only shortens the window before it. Log the error and keep
+  the write's retry (which calls `NarrowNow` again). `ErrInvalidRequest` and
+  a refused gate are caller or configuration bugs to fix, not to retry.
+- **Accepted gap (i), a bounded window.** Until the product's write lands,
+  storage says the old thing: a later `SyncViewerReceive` (another instance,
+  a new viewer, a delayed retry) can re-widen viewers to the excluded
+  person, and a re-entry of that person gets a sending token from the stale
+  state (the revocation lasts for the session only). Both end when the write
+  lands; the product's retry calls `NarrowNow` again, which revokes a
+  re-entered session too (`TestNarrowNowRejoinFromStaleState`). The receive
+  worker and its retry stay the fail-closed backstop.
+- **Provider gate.** The revocation shape is provisional until
+  `daily4meetingus/testdata/README.md` item 48a is probed.
 
 ## Connection facts
 

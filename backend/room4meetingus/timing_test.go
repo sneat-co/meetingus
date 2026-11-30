@@ -19,6 +19,9 @@ type timingTransport struct {
 	calls  int
 	hook   func()
 	result func(p.Room, error) (p.Room, error)
+	// outlive blocks until the provider context is done, so a test can
+	// return a success the caller's deadline has already expired.
+	outlive bool
 }
 
 func (t *timingTransport) SetRoomExpiry(ctx context.Context, name string, at time.Time) (p.Room, error) {
@@ -29,6 +32,9 @@ func (t *timingTransport) SetRoomExpiry(ctx context.Context, name string, at tim
 	r, e := t.Transport.SetRoomExpiry(ctx, name, at)
 	if t.hook != nil {
 		t.hook()
+	}
+	if t.outlive {
+		<-ctx.Done()
 	}
 	if t.result != nil {
 		return t.result(r, e)
@@ -427,7 +433,10 @@ func TestTimingProviderDeadlineCannotConfirmLateSuccess(t *testing.T) {
 	e, tr, s := timingWorld(t)
 	before := e.gate(1)
 	e.svc.cf.settle = time.Millisecond
-	tr.result = func(r p.Room, err error) (p.Room, error) { time.Sleep(3 * time.Millisecond); return r, err }
+	// Return success only after the provider deadline has fired: a done
+	// context reports its error, so the outcome does not race a real sleep.
+	tr.outlive = true
+	tr.result = func(r p.Room, _ error) (p.Room, error) { return r, nil }
 	if out, err := e.svc.ReconcileRoomTiming(e.ctx, subj, closesAt(s)); !errors.Is(err, context.DeadlineExceeded) || out.Confirmed {
 		t.Fatal(out, err)
 	}

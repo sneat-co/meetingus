@@ -8,7 +8,7 @@ import {
   agendaTimeline as timeline,
   agendaView,
   runningAgenda as running,
-} from '@sneat/ext-meeting/testing';
+} from '@sneat/extension-meetingus-ui/testing';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {

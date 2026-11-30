@@ -6,11 +6,13 @@ import (
 
 	"github.com/sneat-co/meetingus/backend/api4meetingus"
 	"github.com/sneat-co/meetingus/backend/const4meetingus"
+	"github.com/sneat-co/meetingus/backend/dispatch4meetingus"
 	"github.com/sneat-co/meetingus/backend/feed4meetingus"
 	"github.com/sneat-co/meetingus/backend/room4meetingus"
 	"github.com/sneat-co/meetingus/backend/roomagenda4meetingus"
 	"github.com/sneat-co/meetingus/backend/roomconsent4meetingus"
 	"github.com/sneat-co/sneat-go-core/extension"
+	"github.com/strongo/delaying"
 )
 
 func registerAbout(handle extension.HTTPHandleFunc) {
@@ -38,7 +40,10 @@ func Module() extension.Config {
 // some product binding sets ConsentMemberStatusVisible. It is additive:
 // hosts that call Module are unaffected. The membership-end withdrawer and the recording
 // interlock's read side are roomconsent4meetingus.New(room) (WithdrawInTx,
-// Withdraw, MayRecordNow), for hosts to wire.
+// Withdraw, MayRecordNow), for hosts to wire. With delaying-backed ports
+// (feed4meetingus.NewDelayedRetry as ProviderFeed.Retry,
+// room4meetingus.NewDelayedReceiveRetry through WithReceiveRetry) it also
+// registers their delayed handlers (RoomModule.RegisterDelays).
 func ModuleWithRoom(opts ...room4meetingus.Option) (extension.Config, error) {
 	m, err := NewRoomModule(opts...)
 	if err != nil {
@@ -65,6 +70,20 @@ type RoomModule struct {
 	// This is a trusted host capability, not an HTTP route or a scheduler;
 	// callers supply the owning DB context and preserve Process retry semantics.
 	ProcessProviderEvent func(context.Context, string) (feed4meetingus.EventState, error)
+	// RegisterDelays registers the room's delayed-task handlers with the
+	// host's delayed-function registry: feed4meetingus.RetryTaskKey when the
+	// provider feed's Retry is a *feed4meetingus.DelayedRetry, and
+	// room4meetingus.ReceiveRetryTaskKey when the room's WithReceiveRetry
+	// port is a *room4meetingus.DelayedReceiveRetry. Config.Register calls
+	// it with extension.RegistrationArgs.MustRegisterDelayFunc; a host that
+	// does not register Config calls it once itself (never both: a key is
+	// registered once). Nil when there is nothing to register.
+	RegisterDelays func(mustRegister func(key string, fn any) delaying.Delayer)
+	// DailyRoute registers meetingus with the shared Daily webhook
+	// dispatcher (dispatch4meetingus.Config.Products): the room's
+	// RoomNamePrefix and a handler that ingests through the SAME Feed as
+	// Config's provider-event route. Nil without a feed.
+	DailyRoute *dispatch4meetingus.Route
 }
 
 // NewRoomModule is ModuleWithRoom that also returns the room service. It is
@@ -83,13 +102,21 @@ func moduleWithRoom(svc *room4meetingus.Service) (RoomModule, error) {
 		extension.RegisterRoutes(registerAbout),
 		extension.RegisterRoutes(func(handle extension.HTTPHandleFunc) { api4meetingus.RegisterRoomRoutes(handle, svc) }),
 	}
+	var delays []func(func(string, any) delaying.Delayer)
+	if d, ok := svc.ReceiveRetry().(*room4meetingus.DelayedReceiveRetry); ok {
+		delays = append(delays, d.Register)
+	}
 	if fs, ok := svc.ProviderFeed(); ok {
+		if d, ok := fs.Retry.(*feed4meetingus.DelayedRetry); ok {
+			delays = append(delays, d.Register)
+		}
 		feed, err := feed4meetingus.New(feed4meetingus.Config{Now: fs.Now, Mode: fs.Mode, Verifier: fs.Verifier, Parser: fs.Parser,
 			Retry: fs.Retry, OnPresenceChanged: fs.OnPresenceChanged})
 		if err != nil {
 			return RoomModule{}, err
 		}
 		m.ProcessProviderEvent = feed.Process
+		m.DailyRoute = &dispatch4meetingus.Route{Prefix: svc.RoomNamePrefix(), Handler: api4meetingus.DailyProduct(feed)}
 		routes = append(routes, extension.RegisterRoutes(func(handle extension.HTTPHandleFunc) {
 			api4meetingus.RegisterProviderEventsRoute(handle, feed)
 		}))
@@ -110,6 +137,14 @@ func moduleWithRoom(svc *room4meetingus.Service) (RoomModule, error) {
 				api4meetingus.RegisterConsentMembersRoute(handle, cs)
 			}))
 		}
+	}
+	if len(delays) > 0 {
+		m.RegisterDelays = func(mustRegister func(string, any) delaying.Delayer) {
+			for _, register := range delays {
+				register(mustRegister)
+			}
+		}
+		routes = append(routes, extension.RegisterDelays(m.RegisterDelays))
 	}
 	m.Config = extension.NewExtension(const4meetingus.ExtensionID, routes...)
 	return m, nil

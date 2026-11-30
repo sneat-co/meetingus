@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
 	"github.com/sneat-co/sneat-go-core/facade"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 	"github.com/sneat-co/meetingus/backend/contract4meetingus/roomtest"
@@ -96,7 +96,7 @@ func TestNoDatabaseInContext(t *testing.T) {
 }
 
 func TestReadOnlyWrapper(t *testing.T) {
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	ctx := context.Background()
 	k := record.NewKeyWithID("c", "d")
 	err := db.RunReadonlyTransaction(ctx, func(ctx context.Context, tx dal.ReadTransaction) error {

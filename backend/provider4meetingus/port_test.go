@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -112,7 +113,7 @@ func TestProfile(t *testing.T) {
 	bad := []func(*RoomProfile){
 		func(p *RoomProfile) { p.Private = false },
 		func(p *RoomProfile) { p.MaxConnections = 0 },
-		func(p *RoomProfile) { p.MaxConnections = 13 },
+		func(p *RoomProfile) { p.MaxConnections = MaxRoomConnections + 1 },
 		func(p *RoomProfile) { p.ExpiresAt = time.Time{} },
 		func(p *RoomProfile) { p.ExpiresAt = time.Unix(1800003600, 5) },
 		func(p *RoomProfile) { p.EjectAtExpiry = false },
@@ -170,7 +171,7 @@ func TestTokenWindowAndDefaults(t *testing.T) {
 	if r.NotBefore.Unix() != 1800000000 || r.NotBefore.Nanosecond() != 0 || r.Expires.Sub(r.NotBefore) != DefaultTokenLifetime {
 		t.Fatal(r)
 	}
-	if r.WithDefaults(now.Add(time.Hour)) != r { // explicit values are kept
+	if !reflect.DeepEqual(r.WithDefaults(now.Add(time.Hour)), r) { // explicit values are kept
 		t.Fatal("overwritten")
 	}
 	if r.UserID() != aliasText+"-2" || len(r.UserID()) > MaxProviderUserIDLen {
@@ -224,7 +225,7 @@ func TestExpiryBound(t *testing.T) {
 
 func TestAliases(t *testing.T) {
 	const k32 = "0123456789abcdef0123456789abcdef"
-	const roomA, roomB = "grpt-room-aaaaaaaaaaaa", "grpt-room-bbbbbbbbbbbb"
+	const roomA, roomB = "as-grpt-room-aaaaaaaaaaaa", "as-grpt-room-bbbbbbbbbbbb"
 	key := NewSecret(k32)
 	a, err := NewAlias(key, roomA, "subject-1")
 	if err != nil || len(a.String()) != AliasLen || a.IsZero() {
@@ -243,7 +244,7 @@ func TestAliases(t *testing.T) {
 	}
 	// review m3: short keys, invalid room names (including a NUL) and empty subjects are refused
 	for _, c := range [][3]string{{"", roomA, "s"}, {k32[:31], roomA, "s"}, {k32, "", "s"}, {k32, "short", "s"},
-		{k32, "grpt-room-aaaa\x00aaaaaaa", "s"}, {k32, roomA, ""}} {
+		{k32, "as-grpt-room-aaaa\x00aaaaaaa", "s"}, {k32, roomA, ""}} {
 		if _, err := NewAlias(NewSecret(c[0]), c[1], c[2]); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatal(c, err)
 		}
@@ -305,12 +306,12 @@ func TestUserIDs(t *testing.T) {
 func TestGroupRoomNames(t *testing.T) {
 	mentor := regexp.MustCompile(`^[A-Za-z0-9_-]{32}$`)
 	fixed := bytes.NewReader(bytes.Repeat([]byte{0xfb}, 60))
-	l, err := GroupRoomName(ModeLive, fixed)
-	if err != nil || !strings.HasPrefix(l, "grpl-") || len(l) != 45 || l != "grpl-"+strings.Repeat("-", 0)+l[5:] {
+	l, err := GroupRoomName("as-", ModeLive, fixed)
+	if err != nil || !strings.HasPrefix(l, "as-grpl-") || len(l) != 48 {
 		t.Fatal(l, err)
 	}
-	tn, err := GroupRoomName(ModeTest, fixed)
-	if err != nil || !strings.HasPrefix(tn, "grpt-") || len(tn) != 45 {
+	tn, err := GroupRoomName("cm-", ModeTest, fixed)
+	if err != nil || !strings.HasPrefix(tn, "cm-grpt-") || len(tn) != 48 {
 		t.Fatal(tn, err)
 	}
 	for i := 0; i < 200; i++ {
@@ -318,28 +319,40 @@ func TestGroupRoomNames(t *testing.T) {
 		if i%2 == 1 {
 			mode = ModeTest
 		}
-		n, err := NewGroupRoomName(mode)
-		if err != nil || !ValidRoomName(n) || mentor.MatchString(n) || len(n) != 45 {
+		n, err := NewGroupRoomName(DefaultRoomNamePrefix, mode)
+		if err != nil || !ValidRoomName(n) || mentor.MatchString(n) || len(n) != 48 {
 			t.Fatal(n, err)
 		}
 		if m, ok := ParseGroupRoomName(n); !ok || m != mode {
 			t.Fatal(n, m, ok)
 		}
 	}
+	// the longest prefix still fits a room name
+	long, err := GroupRoomName("a"+strings.Repeat("b", 14)+"-", ModeLive, bytes.NewReader(make([]byte, 30)))
+	if _, ok := ParseGroupRoomName(long); err != nil || !ok || !ValidRoomName(long) {
+		t.Fatal(long, err)
+	}
 	// a 32-char mentorship name is never a group name, and vice versa
 	if _, ok := ParseGroupRoomName(strings.Repeat("a", 32)); ok {
 		t.Fatal("mentor name parsed as group")
 	}
-	if _, ok := ParseGroupRoomName("grpx-" + strings.Repeat("a", 40)); ok {
-		t.Fatal("bad prefix")
+	for _, bad := range []string{"as-grpx-" + strings.Repeat("a", 40), "grpl-" + strings.Repeat("a", 40), "As-grpl-" + strings.Repeat("a", 40), "as-grpl-" + strings.Repeat("a", 39)} {
+		if _, ok := ParseGroupRoomName(bad); ok {
+			t.Fatal("parsed", bad)
+		}
 	}
-	if _, ok := ParseGroupRoomName("grpl-" + strings.Repeat("a", 39)); ok {
-		t.Fatal("short")
+	for _, prefix := range []string{"", "as", "-", "1a-", "As-", "a" + strings.Repeat("b", 15) + "-"} {
+		if ValidRoomNamePrefix(prefix) {
+			t.Fatal("valid prefix", prefix)
+		}
+		if _, err := GroupRoomName(prefix, ModeLive, fixed); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatal(prefix, err)
+		}
 	}
-	if _, err := GroupRoomName("other", fixed); !errors.Is(err, ErrInvalidRequest) {
+	if _, err := GroupRoomName("as-", "other", fixed); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatal(err)
 	}
-	if _, err := GroupRoomName(ModeLive, io.LimitReader(fixed, 3)); !errors.Is(err, ErrUnavailable) {
+	if _, err := GroupRoomName("as-", ModeLive, io.LimitReader(fixed, 3)); !errors.Is(err, ErrUnavailable) {
 		t.Fatal(err)
 	}
 }

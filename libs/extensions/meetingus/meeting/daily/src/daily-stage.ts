@@ -1,4 +1,9 @@
-import { MEETING_MEDIA_ROOT_CLASS } from '@sneat/ext-meeting';
+import {
+  MEETING_MEDIA_ROOT_CLASS,
+  initialsOf,
+  isSelfLabel,
+  ownInitials,
+} from '@sneat/extension-meetingus-ui';
 
 /** One connection as the stage draws it. */
 export interface IDailyTile {
@@ -32,14 +37,6 @@ const isAutoplayBlock = (e: unknown): boolean =>
 const streamOf = (track: MediaStreamTrack): MediaStream | undefined =>
   typeof MediaStream === 'function' ? new MediaStream([track]) : undefined;
 
-const initials = (name: string) =>
-  name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() ?? '')
-    .join('');
-
 /** Columns for n tiles: 1, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4 … */
 export function stageColumns(n: number): number {
   if (n <= 1) return 1;
@@ -57,6 +54,11 @@ export function stageColumns(n: number): number {
  */
 export class DailyStage {
   readonly root: HTMLElement;
+  /**
+   * The room's word for your own tile ("You"): a name that is only this
+   * word gives your tile no initials (never a "Y").
+   */
+  selfLabel: string | undefined;
   private readonly tiles = new Map<string, ITileNodes>();
   private sinkId: string | undefined;
   /** Waiting for the person's next press to play voices the browser held back. */
@@ -73,9 +75,13 @@ export class DailyStage {
     const root = doc.createElement('div');
     root.className = MEETING_MEDIA_ROOT_CLASS;
     root.dataset['provider'] = 'daily';
+    // The gutters and an empty cell show the root: a host themes it (and
+    // the tiles) with --smr-tiles-bg, --smr-tile-bg and --smr-tile-text
+    // (meeting-room-theme.css maps --sneat-meeting-room-tiles[-…]).
     root.style.cssText =
       'display:grid;gap:4px;padding:4px;box-sizing:border-box;' +
-      'background:#000;overflow:hidden;width:100%;height:100%';
+      'background:var(--smr-tiles-bg,#000);overflow:hidden;width:100%;' +
+      'height:100%';
     this.root = root;
   }
 
@@ -146,7 +152,8 @@ export class DailyStage {
     box.className = 'sneat-daily-tile';
     box.style.cssText =
       'position:relative;overflow:hidden;border-radius:8px;min-width:0;' +
-      'min-height:0;background:#202124;color:#e8eaed;display:grid;' +
+      'min-height:0;background:var(--smr-tile-bg,#202124);' +
+      'color:var(--smr-tile-text,#e8eaed);display:grid;' +
       'place-items:center';
     const video = doc.createElement('video');
     video.autoplay = true;
@@ -172,13 +179,26 @@ export class DailyStage {
     return nodes;
   }
 
+  /** "Sam Hughes (You)"; just "You" when that is the only name. */
+  private ownCaption(name: string): string {
+    const label = this.selfLabel?.trim();
+    const n = name.trim();
+    if (!label) return n;
+    return !n || isSelfLabel(n, label) ? label : `${n} (${label})`;
+  }
+
   private update(nodes: ITileNodes, tile: IDailyTile): void {
     nodes.box.dataset['alias'] = tile.key;
     nodes.box.dataset['local'] = tile.isLocal ? 'true' : 'false';
     nodes.box.style.boxShadow = tile.speaking ? 'inset 0 0 0 3px #8ab4f8' : '';
-    nodes.placeholder.textContent = initials(tile.name);
-    nodes.caption.textContent = tile.name;
-    nodes.caption.hidden = !this.options.names || !tile.name;
+    nodes.placeholder.textContent = tile.isLocal
+      ? ownInitials(tile.name, this.selfLabel)
+      : tile.name.trim()
+        ? initialsOf(tile.name)
+        : '';
+    const caption = tile.isLocal ? this.ownCaption(tile.name) : tile.name;
+    nodes.caption.textContent = caption;
+    nodes.caption.hidden = !this.options.names || !caption;
     nodes.video.style.transform = tile.isLocal ? 'scaleX(-1)' : '';
     if (tile.video !== nodes.videoTrack) {
       nodes.videoTrack = tile.video;

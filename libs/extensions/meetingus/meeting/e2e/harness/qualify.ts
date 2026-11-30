@@ -12,7 +12,7 @@ import {
   signal,
 } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
-import { DailyRoomAdapter } from '@sneat/ext-meeting/daily';
+import { DailyRoomAdapter } from '@sneat/extension-meetingus-ui/daily';
 // Internal to the daily entry (not exported).
 import { dailyRoomUrl, redact } from '../../daily/src/daily-mapping';
 import {

@@ -1,3 +1,4 @@
+import { initialsOf, ownInitials } from './meeting-initials';
 import {
   IMeetingFailure,
   IMeetingMediaParticipant,
@@ -32,6 +33,12 @@ export interface IMeetingRecording {
    * '' says nothing.
    */
   readonly spoken?: string;
+  /**
+   * The pill's word for this state, instead of the room labels' one: the
+   * consent set's, so the pill speaks the consent's language (e.g. "Recording
+   * may be on" while `unknown`, from `meetingConsentRecording`).
+   */
+  readonly label?: string;
 }
 
 /**
@@ -95,6 +102,7 @@ export interface IMeetingRoomLabels {
   recordingStarting: string;
   recordingOn: string;
   recordingStopping: string;
+  /** Not known whether capture is on: it may be (red pill), never "stopping". */
   recordingUnknown: string;
   cameraBlocked: string;
   microphoneBlocked: string;
@@ -151,6 +159,43 @@ export interface IMeetingRoomLabels {
    * once the network is back (`reconnecting` is said when it is online).
    */
   offlineReconnecting?: string;
+  /**
+   * Under "Joining…" when the join takes longer than usual (10 s). A set in
+   * another language without it shows nothing there.
+   */
+  joiningSlow?: string;
+  /*
+   * A meeting that requires video (`videoRequired`). The joining notice of a
+   * group call, before entry or after a call ended:
+   */
+  /** "This group meets with cameras on." */
+  videoRequiredLine?: string;
+  /** The camera check found the camera blocked. */
+  videoRequiredBlocked?: string;
+  /** The camera check found no camera. */
+  videoRequiredNoCamera?: string;
+  /** The camera check gave up waiting for the camera. */
+  videoRequiredNotStarted?: string;
+  /** The entry will start with the camera off. */
+  videoRequiredCameraOff?: string;
+  /** The button that enters without a working camera (and so cut off). */
+  joinAnyway?: string;
+  /** Beside Join anyway (or Rejoin / Try again): what joining cut off means. */
+  joinAnywayNote?: string;
+  /** Over the stage of a cut-off device in a group call. */
+  cutOffMessage?: string;
+  /** The one way back from a cut-off (also the one-to-one notice's button). */
+  turnCameraOn?: string;
+  /** Turn camera on, busy, while the camera starts. */
+  startingCamera?: string;
+  /** Turn camera on failed: refused, or no picture within 10 s. */
+  cameraStartFailed?: string;
+  /** Right after a cut-off ended. */
+  backInCall?: string;
+  /** One-to-one call, own camera off: "Your camera is off — {name} can't see you." */
+  oneToOneCameraOff?: (name: string) => string;
+  /** The `name` of `oneToOneCameraOff` when the other person's is unknown. */
+  otherPerson?: string;
   /*
    * Short words for the control row on phones (a room under 600 px wide),
    * where four buttons share the width: at most
@@ -207,10 +252,10 @@ export const MEETING_ROOM_SHORT_LABELS_RU: Required<IMeetingRoomShortLabels> = {
   exitShort: 'Выйти',
 };
 
-/** The words of a call that is coming back after the network went away. */
+/** The words of a call that is coming back after the network went away, or is slow to join. */
 export type IMeetingRoomReconnectLabels = Pick<
   IMeetingRoomLabels,
-  'reconnecting' | 'offlineReconnecting'
+  'reconnecting' | 'offlineReconnecting' | 'joiningSlow'
 >;
 
 /** Recommended German words for a call coming back (`du`, as the entry words). */
@@ -218,6 +263,7 @@ export const MEETING_ROOM_RECONNECT_LABELS_DE: Required<IMeetingRoomReconnectLab
   {
     reconnecting: 'Verbindung unterbrochen. Wird wiederhergestellt…',
     offlineReconnecting: 'Du bist offline. Verbindung wird wiederhergestellt…',
+    joiningSlow: 'Verbindung wird noch aufgebaut… Das dauert länger als sonst.',
   };
 
 /** Recommended Russian words for a call coming back (`вы`, as the entry words). */
@@ -225,6 +271,8 @@ export const MEETING_ROOM_RECONNECT_LABELS_RU: Required<IMeetingRoomReconnectLab
   {
     reconnecting: 'Связь прервалась. Переподключаемся…',
     offlineReconnecting: 'Вы не в сети. Переподключаемся…',
+    joiningSlow:
+      'Всё ещё подключаемся… Это занимает больше времени, чем обычно.',
   };
 
 /** Each short control word and the full word it falls back to. */
@@ -322,7 +370,7 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   recordingStarting: 'Recording is starting…',
   recordingOn: 'Recording',
   recordingStopping: 'Recording is stopping…',
-  recordingUnknown: 'Recording status unknown',
+  recordingUnknown: 'Recording may be on',
   cameraBlocked: 'Camera blocked. Allow it in your browser settings.',
   microphoneBlocked: 'Microphone blocked. Allow it in your browser settings.',
   noCamera: 'No camera found. You can join with audio only.',
@@ -353,6 +401,24 @@ export const MEETING_ROOM_LABELS_EN: IMeetingRoomLabels = {
   rejoinHere: 'Rejoin here',
   rejoinHereNote: 'Your other connection stays connected.',
   offlineReconnecting: "You're offline. Reconnecting…",
+  joiningSlow: 'Still connecting… This is taking longer than usual.',
+  videoRequiredLine: 'This group meets with cameras on.',
+  videoRequiredBlocked:
+    "Your camera is blocked. Allow it in your browser's site settings, then check again.",
+  videoRequiredNoCamera: 'No camera was found.',
+  videoRequiredNotStarted: 'The camera did not start.',
+  videoRequiredCameraOff: "You'll join with your camera off.",
+  joinAnyway: 'Join anyway',
+  joinAnywayNote:
+    "You won't see, hear or talk to the group until your camera is on. Your microphone stays off until you unmute.",
+  cutOffMessage:
+    "Your camera is off, so you can't see, hear or talk to the group. Turn it on to come back.",
+  turnCameraOn: 'Turn camera on',
+  startingCamera: 'Starting your camera…',
+  cameraStartFailed: "We couldn't start your camera",
+  backInCall: "You're in. Your microphone is off — unmute when you're ready.",
+  oneToOneCameraOff: (name) => `Your camera is off — ${name} can't see you.`,
+  otherPerson: 'the other person',
 };
 
 /**
@@ -398,9 +464,11 @@ export function resolveMeetingLabels(
  * `speakingRing` (a gentle ring around whoever speaks), `layoutTransition`
  * (people slide into place when someone joins or leaves), `joiningPeople`
  * (who is there, under "Joining…"), `connectionHint` ("Your connection is
- * unstable", only when the adapter says so) and `recordingPulse` (the
- * recording pill pulses once when recording starts). Every motion also stops
- * under `prefers-reduced-motion`.
+ * unstable", only when the adapter says so), `recordingPulse` (the
+ * recording pill pulses once when recording starts) and `controlPeek` (on
+ * hover or keyboard focus, Mute and Stop video flip once to show what a press
+ * would do, then settle on the true icon; never on touch). Every motion also
+ * stops under `prefers-reduced-motion`.
  */
 export interface IMeetingRoomDelight {
   speakingRing?: boolean;
@@ -408,6 +476,7 @@ export interface IMeetingRoomDelight {
   joiningPeople?: boolean;
   connectionHint?: boolean;
   recordingPulse?: boolean;
+  controlPeek?: boolean;
 }
 
 declare const ngDevMode: boolean | object | undefined;
@@ -821,6 +890,7 @@ export function meetingRecordingText(
   recording: IMeetingRecording | undefined,
   l: IMeetingRoomLabels,
 ): string {
+  if (recording?.label && recording.state !== 'off') return recording.label;
   switch (recording?.state) {
     case 'asking':
       return l.recordingAsking;
@@ -843,6 +913,10 @@ export interface IMeetingTile {
   alias: string;
   /** What is shown: "You" for the local tile. */
   name: string;
+  /**
+   * From the person's own name; for you, from yours when the host gave one
+   * (never from "You"), else empty.
+   */
   initials: string;
   isLocal: boolean;
   audioOn: boolean;
@@ -866,7 +940,9 @@ export function meetingPeople(input: {
     return {
       alias: p.alias,
       name,
-      initials: initialsOf(p.displayName),
+      initials: p.isLocal
+        ? ownInitials(p.displayName, l.you)
+        : initialsOf(p.displayName),
       isLocal: p.isLocal,
       audioOn: p.audioOn,
       videoOn: p.videoOn,
@@ -881,12 +957,4 @@ export function meetingPeople(input: {
       }),
     };
   });
-}
-
-function initialsOf(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return '?';
-  const first = Array.from(words[0])[0];
-  const last = words.length > 1 ? Array.from(words[words.length - 1])[0] : '';
-  return (first + last).toUpperCase();
 }
