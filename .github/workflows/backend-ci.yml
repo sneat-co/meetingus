@@ -27,7 +27,7 @@ jobs:
   # Carried over from sneat-work's backend CI: no imports of another repo's
   # implementation module (only this module and ext-<id> contracts).
   architecture:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event.repository.private && vars.CI_RUNS_ON) || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v7
       - name: Reject sibling implementation dependencies
@@ -62,7 +62,7 @@ jobs:
   backend:
     needs: architecture
     # Same pin as sneat-work's backend CI.
-    uses: strongo/cicd/.github/workflows/workflow.yml@d015321b71acdf578f853ae65998efcb7f2849bb
+    uses: strongo/cicd/.github/workflows/workflow.yml@28352de52e25d014654c4f88e2d0c5076421ea8c # strongo/cicd@v1.27.0
     permissions:
       contents: write
     secrets:
