@@ -193,14 +193,14 @@ func TestAttendanceRevisionTermsAreExact(t *testing.T) {
 	}
 	base := read(nil)
 	at := tStart.Add(time.Hour)
-	if got := read(func(f *attFixture) { f.docs[1][0].Readback = &ReadbackFact{At: at} }); got-base != at.UnixMilli() {
-		t.Fatal("a readback does not move Revision by its instant:", got-base)
+	if got := read(func(f *attFixture) { f.docs[1][0].Readback = &ReadbackFact{At: at} }); got == base {
+		t.Fatal("a readback does not move Revision")
 	}
-	if got := read(func(f *attFixture) { f.docs[1][0].OverflowEvents = 3 }); got-base != 3 {
-		t.Fatal(got - base)
+	if got := read(func(f *attFixture) { f.docs[1][0].OverflowEvents = 3 }); got == base || got == read(func(f *attFixture) { f.docs[1][0].OverflowEvents = 4 }) {
+		t.Fatal(got, base)
 	}
-	if got := read(func(f *attFixture) { f.inbox = []inboxFixture{{"ev1", gateRoomName(1)}} }); got-base != blockedRevision {
-		t.Fatal("a blocking inbox event does not move Revision:", got-base)
+	if got := read(func(f *attFixture) { f.inbox = []inboxFixture{{"ev1", gateRoomName(1)}} }); got == base {
+		t.Fatal("a blocking inbox event does not move Revision")
 	}
 }
 

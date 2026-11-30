@@ -59,8 +59,14 @@ type OpenConnection struct {
 //     interval, it sets LateEvidence and it moves Revision, and it never
 //     changes Final (once a consumer has settled, turning Final off would make
 //     it answer attendance_pending instead of reconciling; the Revision change
-//     is what makes it reconcile). A session first received before that
-//     cutoff goes through every completeness check, a missing leave included. Every change of the output moves Revision, so a
+//     is what makes it reconcile). Final is read as if the late session were
+//     not stored: contradictions its join wrote (a device shown connected
+//     after its slot was confirmed absent) do not count, those of on-time
+//     sessions and of presence readbacks do. One residue: a stored anomaly
+//     code (join after close, unattributed, unrevealed) names no session, so
+//     it blocks Final whichever session raised it. A session first received
+//     before that cutoff goes through every completeness check, a missing
+//     leave included. Every change of the output moves Revision, so a
 //     consumer that settled on a Revision compares it on its next read and
 //     reconciles when it differs (Commitius answers a later, different figure
 //     with usage_reconciliation_required). The port keeps no snapshot: that
@@ -72,14 +78,22 @@ type OpenConnection struct {
 //   - Retention: the provider inbox must not delete the blocking rows
 //     (blocksRoom) of a room whose occurrence is not yet settled, or the
 //     room would read Final without the event.
-//   - Revision is a change token: it differs whenever any input of the output
-//     changed (a gate write, an event delivery of any session including a
+//   - Revision is a change token, a 64-bit hash (never negative) over every
+//     input term, never an ordered counter: it differs whenever any input of
+//     the output changed (a gate write, an event delivery of any session including a
 //     later leave, an overflowed event, a presence readback, a blocking
 //     provider event appearing or clearing, the settle margin or the slack
 //     elapsing, a late session, the service's provider scope and the
-//     resulting open-connections observation). Compare it for inequality; do not order it, because clearing
-//     a blocking event lowers it. A provider event that is stored but not yet
-//     applied can only turn Final off.
+//     resulting open-connections observation). Compare it for inequality; do not order it. It
+//     also differs when the service's provider scope or mode changes, on a
+//     settled closed room whose Intervals and Final are the same. A provider
+//     event that is stored but not yet applied can only turn Final off.
+//   - Known limitation: attribution compares an admission's creation with a
+//     session's join receipt, not with its join instant, so a delayed viewer
+//     webhook received after a speaker admission was created, beyond the token
+//     skew, can read as that speaker. Within the skew the session is ambiguous
+//     (an interval is not produced and Final is false). Commitius fixes one kind
+//     per user, so it is not a CommittedMe case.
 //   - Intervals: the closed, attributed connections only, sorted by (Epoch,
 //     Start, SessionID). A connection no credential explains, or whose
 //     credential was never revealed, is never an interval. Present (partial)

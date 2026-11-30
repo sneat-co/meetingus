@@ -1227,7 +1227,7 @@ writes nothing.
   to arrive) plus `AttendanceIngestSlack` (2 minutes), no provider-inbox event for the room
   received, unmatched or malformed (`BlocksRoom`), no session a presence readback showed
   (`GateRecord.Shown`) lacking its recorded leave, no gate holding an `Unresolved`
-  connection marker or a `LiveSuperseded` alias, every resolved marker matching its
+  connection marker or a `LiveSuperseded` alias (read without late sessions, see Finality design), every resolved marker matching its
   connection facts, and every document complete: no open or unattributed session and no
   `Gaps()` (overflow, join unknown, duration unknown, conflict, lost leave, contradiction,
   any anomaly) and no `OverflowJoins`. This is stricter than "no open session". Both
@@ -1241,12 +1241,19 @@ writes nothing.
 - Finality design: finality waits; nothing in the room flow is refused. A session whose
   first join receipt is later than the epoch's `ClosedAt` plus the margin is late
   evidence: it is never an interval, `LateEvidence` is set for a manual review and
-  `Revision` moves, but it never changes `Final` (turning it off after a consumer settled
-  would answer `attendance_pending` instead of reconciling). A session received before the
-  cutoff goes through every completeness check. After `Final`, late evidence may still
-  change intervals: a later or duplicate leave report moves a session's `End` (within the
-  one-second tolerance; more makes the attendance non-final). Each such change moves
-  `Revision`; the consumer compares it and reconciles (Commitius answers a later,
+  `Revision` moves, and it never changes `Final` (turning it off after a consumer settled
+  would answer `attendance_pending` instead of reconciling). `Final` is read as if the late
+  session were not stored: the gaps and contradictions derived from the sessions are
+  derived without it, and a gate `LiveSuperseded` entry (a join received after its slot
+  was confirmed absent writes one; the room's operational gate is unchanged) of an alias
+  holding a late session counts only when that alias's on-time sessions and readbacks
+  alone still contradict. An entry whose alias has no connections document stays a
+  blocker. Residue: a stored anomaly code (join after close, unattributed, unrevealed)
+  names no session, so it blocks `Final` whichever session raised it. A session received
+  before the cutoff goes through every completeness check. After `Final`, late evidence
+  may still change intervals: a later or duplicate leave report moves a session's `End`
+  (within the one-second tolerance; more makes the attendance non-final). Each such change
+  moves `Revision`; the consumer compares it and reconciles (Commitius answers a later,
   different figure with `usage_reconciliation_required`). The port keeps no snapshot,
   because that would be new storage.
 - Known limitation (shown, then retired): only the latest presence readback of an alias is
@@ -1266,12 +1273,24 @@ writes nothing.
   is read as incomplete, not final, never as "no credential explains the session". The
   credential and the admission must carry the participant's identity (user, alias, slot,
   epoch, id); any disagreement is an evidence fault.
-- `Revision` = sum of gate `Seq` + over every document the sessions' `Joins + Leaves` plus
-  its `OverflowEvents` and its latest readback instant (ms), plus one when a gate's settle
-  margin has elapsed and one when its slack has, plus `2^50` per gate with a blocking inbox
-  event. It is a change token: compare it for inequality, do not order it (a blocking event
-  clearing lowers it). Every stored event delivery, gate write, readback, blocker change
-  and the margin or slack elapsing moves it.
+- `Revision` is a 64-bit FNV-1a hash (sign bit cleared) over a canonical encoding of every
+  input term: each gate's `Seq`, whether its settle margin and its slack have elapsed,
+  whether a blocking inbox event is stored; each connections document's `OverflowEvents` and
+  latest readback instant; each session's id, `Joins` and `Leaves` (a late session
+  included); whether the service's provider scope is the current epoch's; whether the open
+  list is known. It is a change token only: compare it for inequality, never order it. Every
+  stored event delivery, gate write, readback, blocker change and the margin or slack
+  elapsing moves it. It also moves when the service's provider account or mode changes, on
+  a settled closed room whose intervals and `Final` are unchanged (a rolling configuration
+  change makes instances disagree; this is acceptable for a token compared for
+  inequality, and no caller of `SettleAttendance` exists yet).
+- Known limitation (delayed viewer webhook): attribution compares an admission's creation
+  with a session's join receipt, not with its join instant. A viewer session whose webhook
+  is received after a speaker admission of the same slot was created, beyond the token skew,
+  can read as that speaker. Within the skew (the admission created up to `TokenSkew` after
+  the receipt) the session is ambiguous: no interval, not `Final`, never an evidence fault.
+  Commitius fixes one kind per user, so this is not a CommittedMe case; closing it needs the
+  writer's choice stored.
 - Read cost per call: the room, every gate, per gate one locator and one blocking-inbox
   query, one connections document per participant (up to 800) and, per distinct slot with
   an attributed session, one credential-log query and one admission read per credential,

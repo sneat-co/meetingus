@@ -39,7 +39,7 @@ func TestAttendanceSettleMarginAndSlack(t *testing.T) {
 	}
 	e.clk.Set(closed.Add(AttendanceSettleMargin))
 	atMargin := e.mustAttendance()
-	if atMargin.Final || atMargin.Revision != inside.Revision+1 {
+	if atMargin.Final || atMargin.Revision == inside.Revision {
 		t.Fatalf("final at the margin, before the slack, or revision unchanged: %+v", atMargin)
 	}
 	e.clk.Set(settled(closed).Add(-time.Second))
@@ -48,7 +48,7 @@ func TestAttendanceSettleMarginAndSlack(t *testing.T) {
 	}
 	e.clk.Set(settled(closed))
 	after := e.mustAttendance()
-	if !after.Final || after.Revision != atMargin.Revision+1 || len(after.Intervals) != 2 {
+	if !after.Final || after.Revision == atMargin.Revision || len(after.Intervals) != 2 {
 		t.Fatalf("not final after the slack, or revision unchanged: %+v", after)
 	}
 }
@@ -736,13 +736,15 @@ func TestAttendanceFinalityRealCloseWithLateWebhooks(t *testing.T) {
 	mid := e.mustAttendance()
 	e.mustApply(r.in("ment1", "sessMentB", 2, 21*time.Minute+10*time.Second, 45*time.Minute, true))
 	after := e.mustAttendance()
-	// The late session contradicts the confirmed absence of its slot, which
-	// can only turn Final off (fail closed); no interval is ever added.
-	if mid.Final || !mid.LateEvidence || !slices.EqualFunc(mid.Intervals, settled.Intervals, sameInterval) {
+	// The late session contradicts the confirmed absence of its slot in the
+	// gate, but a late session never changes Final and never adds an
+	// interval: only LateEvidence and Revision move, at once.
+	if !mid.Final || !mid.LateEvidence || !slices.EqualFunc(mid.Intervals, settled.Intervals, sameInterval) ||
+		mid.Revision == settled.Revision {
 		t.Fatalf("late join: %+v", mid)
 	}
 	if !after.Final || !after.LateEvidence || !slices.EqualFunc(after.Intervals, settled.Intervals, sameInterval) ||
-		after.Revision <= mid.Revision || mid.Revision <= settled.Revision {
+		after.Revision == mid.Revision || after.Revision == settled.Revision {
 		t.Fatalf("late evidence changed the settled figures: %+v", after)
 	}
 }

@@ -207,7 +207,7 @@ func TestAttendanceClosedOneToOne(t *testing.T) {
 	if !a.Entered || !a.Final || a.Subject != attendanceSubject || !slices.EqualFunc(a.Intervals, want, sameInterval) {
 		t.Fatalf("%+v", a)
 	}
-	if a.Revision != 9+2+2+2 { // gate seq + (joins + leaves) of both sessions + the elapsed margin and slack
+	if a.Revision <= 0 { // a hashed change token, never negative or zero for a stored room
 		t.Fatal(a.Revision)
 	}
 	for _, iv := range a.Intervals {
@@ -357,7 +357,7 @@ func TestAttendanceParticipantWithoutConnections(t *testing.T) {
 	f.gates[0].Participants, f.docs = nil, nil
 	e2 := newEnv(t)
 	f.store(e2)
-	if a := e2.mustAttendance(); !a.Entered || !a.Final || len(a.Intervals) != 0 || a.Revision != 11 {
+	if a := e2.mustAttendance(); !a.Entered || !a.Final || len(a.Intervals) != 0 || a.Revision <= 0 {
 		t.Fatalf("%+v", a)
 	}
 }
@@ -553,13 +553,13 @@ func TestAttendanceMultiEpoch(t *testing.T) {
 	if strings.Join(got, ",") != "sC1,sM1,sC1,sC3" || a.Intervals[2].Epoch != 2 || a.Intervals[2].UserID != "cust1" {
 		t.Fatal(got, a.Intervals)
 	}
-	if a.Revision != 9+4+2*4+4+scopeRevision { // the current epoch is of another provider account
+	if a.Revision <= 0 {
 		t.Fatal(a.Revision)
 	}
 }
 
-// Revision never decreases as evidence grows: a new event (joins/leaves)
-// or a gate write raises it.
+// Revision moves as evidence grows: a new event (joins/leaves), a gate write
+// or an overflow changes it (it is a token, never ordered).
 func TestAttendanceRevisionGrows(t *testing.T) {
 	e := newEnv(t)
 	f := cleanFixture()
@@ -574,7 +574,7 @@ func TestAttendanceRevisionGrows(t *testing.T) {
 	f.docs[1][0].OverflowEvents = 1
 	f.store(e)
 	r3 := e.mustAttendance().Revision
-	if r0 >= r1 || r1 >= r2 || r2 >= r3 {
+	if r0 == r1 || r1 == r2 || r2 == r3 || r0 == r2 || r0 == r3 || r1 == r3 {
 		t.Fatal(r0, r1, r2, r3)
 	}
 }

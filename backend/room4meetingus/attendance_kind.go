@@ -10,6 +10,7 @@ import (
 	"github.com/dal-go/record"
 
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
+	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
 // slotKey identifies the credentials of one device slot of an alias.
@@ -159,16 +160,28 @@ func (k *kindResolver) kindOf(epoch int, gate *GateRecord, pe ParticipantEntry, 
 	if err != nil {
 		return "", false, err
 	}
+	skewed := false // a credential created within the token skew after the join receipt
 	cands, fromGate, err := sc.candidates(*sf.JoinAt, func(cr CredentialEntry) (bool, error) {
 		adm, err := k.admission(epoch, cr.AdmissionID)
 		if err != nil {
 			return false, err
 		}
+		if adm == nil {
+			return true, nil
+		}
 		// an interval's session has a join receipt (validateSessions) and so has an open one (appendOpenConnections)
-		return adm == nil || !adm.CreatedAt.After(*sf.JoinReceivedAt), nil
+		received := *sf.JoinReceivedAt
+		if adm.CreatedAt.After(received.Add(p.TokenSkew)) {
+			return false, nil // revealed after the join, beyond the clock tolerance
+		}
+		skewed = skewed || adm.CreatedAt.After(received)
+		return true, nil
 	})
 	if err != nil {
 		return "", false, err
+	}
+	if skewed { // the order of admission and join is within the clock tolerance: ambiguous, never a permanent fault
+		return "", false, nil
 	}
 	if !fromGate && !sc.complete {
 		return "", false, nil

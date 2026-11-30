@@ -2,8 +2,11 @@ package room4meetingus
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash"
+	"hash/fnv"
 	"slices"
 	"strings"
 	"time"
@@ -41,25 +44,33 @@ func evidenceFault(format string, args ...any) error {
 // AttendanceSettleMargin plus AttendanceIngestSlack, no blocking provider
 // event, no shown session without a leave and complete evidence (see
 // complete and finalGate). A session first received after the close plus the
-// settle margin is late (Final waits a further slack for such events to be stored): it is never an interval, it sets LateEvidence
-// and it moves Revision, but it never changes Final (a consumer that settled
-// would otherwise see attendance_pending instead of reconciling); a session
-// received before that cutoff goes through every completeness check. Evidence stored after Final (a later leave report
-// of a session, a duplicate, a new epoch) may still change intervals; every
-// such change moves Revision, so the consumer compares Revision and
+// settle margin is late. The rule is exact: a late session is never an
+// interval, it sets LateEvidence and it moves Revision, and it never changes
+// Final. Every blocker is read with late sessions excluded: the gaps and
+// contradictions derived from the sessions, and the gate's LiveSuperseded
+// entry of an alias (a join received after its slot was confirmed absent
+// writes one) when that alias holds a late session, which counts only when
+// the on-time sessions and the readbacks alone still contradict. The one
+// residue is a stored anomaly (join after close, unattributed, unrevealed): it
+// is a code with no session attached, so it stays a blocker whichever
+// session raised it. A session received before the cutoff goes through every
+// completeness check. Final itself waits a further slack for events received
+// before the cutoff to be stored. Evidence stored after Final (a later leave
+// report of a session, a duplicate, a new epoch) may still change intervals;
+// every such change moves Revision, so the consumer compares Revision and
 // reconciles. Intervals are the closed, attributed sessions of revealed
 // admissions, each with the kind of its own admission (unattributed,
 // unrevealed and late ones never count), sorted by c.CompareIntervals. Open
 // evidence uses only the current epoch and never adds an interval or infers
-// a leave. Revision sums the gates' Seq and, over every connections
-// document, its sessions' Joins+Leaves, its OverflowEvents and the instant
-// (ms) of its latest presence readback; it adds one when the settle margin
-// has elapsed, one when the slack has, blockedRevision per gate with a
-// blocking inbox event, scopeRevision when the service's provider account or
-// mode is not the current epoch's and openKnownRevision when the open list is
-// known, so the same records read through another configuration differ.
-// A late session (see below) counts in the sums like any other and so moves it. Every input of the output moves it, but it is a
-// change token to compare for inequality, not a counter to order.
+// a leave. Revision is a 64-bit FNV-1a hash (never negative) over a canonical
+// encoding of every input term: each gate's Seq, whether its settle margin and
+// slack have elapsed and whether a blocking inbox event is stored, each
+// connections document's OverflowEvents and latest readback instant, each
+// session's id and Joins and Leaves (a late session included), the provider
+// scope against the current epoch's and whether the open list is known. It is
+// a change token only: compare it for inequality, never order it. It moves
+// with any configuration change of the service's provider scope, also on a
+// settled closed room whose output is unchanged.
 func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c.MeetingAttendance, error) {
 	loc := subjectLocation(sub)
 	if err := s.bound(loc); err != nil {
@@ -108,6 +119,7 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 	evidence := make([]epochEvidence, len(gates))
 	now := s.now()
 	final := true
+	rev := newRevision()
 	for i, g := range gates {
 		if !gateRecs[i].Exists() || g.Epoch != i+1 || g.Product != room.Product || g.SpaceID != room.SpaceID || g.MeetingID != room.MeetingID {
 			return c.MeetingAttendance{}, evidenceFault("gate of epoch %d", i+1)
@@ -128,15 +140,15 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 				epoch.pendingMarkers[marker.Alias] = append(epoch.pendingMarkers[marker.Alias], marker)
 			}
 		}
-		out.Revision += int64(g.Seq)
+		rev.term(revGate, int64(i+1), int64(g.Seq))
 		gateFinal := finalGate(g)
 		if g.closedAtSet() {
 			epoch.cutoff = g.ClosedAt.Add(AttendanceSettleMargin)
 			if !now.Before(epoch.cutoff) {
-				out.Revision++
+				rev.term(revMargin, int64(i+1))
 			}
 			if !now.Before(epoch.cutoff.Add(AttendanceIngestSlack)) {
-				out.Revision++
+				rev.term(revSlack, int64(i+1))
 			} else {
 				gateFinal = false
 			}
@@ -148,7 +160,7 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 		}
 		if blocked {
 			final = false
-			out.Revision += blockedRevision
+			rev.term(revBlocked, int64(i+1))
 		}
 		for _, pe := range g.Participants {
 			d := aliasDoc{epoch: i + 1, pe: pe, doc: &ConnectionsRecord{}}
@@ -170,7 +182,7 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 	current := gates[len(gates)-1]
 	inScope := current.Account == s.cf.account && current.Mode == string(s.cf.mode)
 	if !inScope { // the same records read through another provider scope are another observation
-		out.Revision += scopeRevision
+		rev.term(revScope)
 	}
 	openKnown := current.State == GateOpen && current.ClosingAt == nil && current.ClosedAt == nil && inScope &&
 		!current.HasUnresolvedConnections() && len(current.LiveSuperseded) == 0 && len(current.Ejections) == 0
@@ -191,6 +203,12 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 		view, late := d.doc.withoutLate(epoch.cutoff)
 		out.LateEvidence = out.LateEvidence || late
 		final = final && view.complete()
+		// The gate's LiveSuperseded entry of an alias holding a late session
+		// may come from that session: read the contradictions without it. An
+		// alias without one keeps the gate's entry as it is.
+		if slices.Contains(gates[d.epoch-1].LiveSuperseded, d.pe.Alias) && (!late || view.UnresolvedLive()) {
+			final = false
+		}
 		if markers := epoch.pendingMarkers[d.pe.Alias]; len(markers) != 0 && d.doc.matchesAttendanceMarkers(markers) {
 			delete(epoch.pendingMarkers, d.pe.Alias)
 		}
@@ -206,16 +224,20 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 				return c.MeetingAttendance{}, err
 			}
 		}
-		out.Revision += int64(d.doc.OverflowEvents)
+		rev.term(revOverflow, int64(d.epoch), int64(d.doc.OverflowEvents))
+		rev.text(d.doc.Alias)
 		if d.doc.Readback != nil {
-			out.Revision += d.doc.Readback.At.UnixMilli()
+			rev.term(revReadback, int64(d.epoch), d.doc.Readback.At.UnixMilli())
+			rev.text(d.doc.Alias)
 		}
 		for _, sf := range d.doc.Sessions {
 			if _, duplicate := epoch.sessions[sf.SessionID]; duplicate {
 				return c.MeetingAttendance{}, evidenceFault("duplicate session in epoch %d", d.epoch)
 			}
 			epoch.sessions[sf.SessionID] = struct{}{}
-			out.Revision += int64(sf.Joins + sf.Leaves)
+			rev.term(revSession, int64(d.epoch), int64(sf.Joins), int64(sf.Leaves))
+			rev.text(d.doc.Alias)
+			rev.text(sf.SessionID)
 		}
 		for _, sf := range view.Sessions {
 			if !sf.attended() || sf.LeaveAt == nil {
@@ -240,6 +262,11 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 	for i, g := range gates {
 		epoch := &evidence[i]
 		final = final && len(epoch.pendingMarkers) == 0
+		for _, alias := range g.LiveSuperseded { // an entry without a document to attribute it to blocks
+			if epoch.aliasDocs[alias] == nil {
+				final = false
+			}
+		}
 		for _, sh := range g.Shown { // a session a readback showed needs its leave
 			if d := epoch.aliasDocs[sh.Alias]; d == nil || !d.leftSession(sh.SessionID) {
 				final = false
@@ -251,28 +278,54 @@ func (s *Service) Attendance(ctx context.Context, tx c.ReadTx, sub c.Subject) (c
 	if openKnown && len(evidence[current.Epoch-1].pendingMarkers) == 0 {
 		slices.SortFunc(open, func(a, b c.OpenConnection) int { return strings.Compare(a.SessionID, b.SessionID) })
 		out.OpenConnectionsKnown, out.OpenConnections = true, open
-		out.Revision += openKnownRevision
+		rev.term(revOpenKnown)
 	}
+	out.Revision = rev.token()
 	if err := out.Validate(); err != nil { // stored evidence that breaks the port's invariants
 		return c.MeetingAttendance{}, fmt.Errorf("%w: %w", errStorage, errors.Join(c.ErrAttendanceEvidence, err))
 	}
 	return out, nil
 }
 
-// scopeRevision and openKnownRevision are what the current epoch adds to
-// Revision when the service's provider scope differs from the gate's, and
-// when the open-connection list is known: observations of the same stored
-// records through another service configuration differ and so move it. Far
-// above every counter, like blockedRevision.
+// Revision term tags: each input of the output is hashed under its own tag, so
+// two different inputs never share an encoding.
 const (
-	scopeRevision     = int64(1) << 52
-	openKnownRevision = int64(1) << 53
+	revGate byte = iota + 1
+	revMargin
+	revSlack
+	revBlocked
+	revScope
+	revOpenKnown
+	revOverflow
+	revReadback
+	revSession
 )
 
-// blockedRevision is what a gate with a blocking provider event adds to
-// Revision: far above every counter, so an event that appears or is applied
-// (which also raises the counters by at least one) never nets to no change.
-const blockedRevision = int64(1) << 50
+// revision accumulates the FNV-1a hash of the canonical encoding of every
+// input term of an attendance read: the tag, then each value as 8 bytes
+// (big endian), text as its length and bytes.
+type revision struct{ h hash.Hash64 }
+
+func newRevision() *revision { return &revision{h: fnv.New64a()} }
+
+func (r *revision) term(tag byte, values ...int64) {
+	_, _ = r.h.Write([]byte{tag})
+	var b [8]byte
+	for _, v := range values {
+		binary.BigEndian.PutUint64(b[:], uint64(v))
+		_, _ = r.h.Write(b[:])
+	}
+}
+
+func (r *revision) text(v string) {
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], uint64(len(v)))
+	_, _ = r.h.Write(b[:])
+	_, _ = r.h.Write([]byte(v))
+}
+
+// token is the hash with its sign bit cleared (a Revision is never negative).
+func (r *revision) token() int64 { return int64(r.h.Sum64() &^ (1 << 63)) }
 
 // blockingInbox reports a provider event stored for the room that keeps its
 // facts incomplete (received, unmatched or malformed: see feed4meetingus).
@@ -413,11 +466,11 @@ func (d ConnectionsRecord) validateSessions() error {
 }
 
 // finalGate: the epoch is closed (state closed with a real ClosedAt) and its
-// gate holds no unresolved connection marker (overflowed sessions) and no
-// unresolved live contradiction (a device the room took for gone shown
-// connected).
+// gate holds no unresolved connection marker (overflowed sessions). Its
+// LiveSuperseded entries (a device the room took for gone shown connected) are
+// read per alias in Attendance, so that a late session cannot raise one.
 func finalGate(g *GateRecord) bool {
-	return g.closedAtSet() && !g.HasUnresolvedConnections() && len(g.LiveSuperseded) == 0
+	return g.closedAtSet() && !g.HasUnresolvedConnections()
 }
 
 // closedAtSet: the gate is in state closed with a real close instant.
