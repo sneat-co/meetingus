@@ -127,7 +127,7 @@ func TestAttendanceLateEvidence(t *testing.T) {
 	}{
 		"first reported after the margin":      {late("sLate", cutoff.Add(time.Second), false), 2, true},
 		"first reported exactly at the margin": {late("sEdge", cutoff, false), 3, false},
-		// contract: a late session, open or not, never changes Final (see TestAttendanceLateSessionMovesRevisionNotFinal)
+		// contract: an ordinary late session, open or not, does not change Final (see TestAttendanceLateSessionMovesRevisionNotFinal)
 		"open session reported late stays final": {late("sOpen", cutoff.Add(time.Hour), true), 2, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -737,7 +737,7 @@ func TestAttendanceFinalityRealCloseWithLateWebhooks(t *testing.T) {
 	e.mustApply(r.in("ment1", "sessMentB", 2, 21*time.Minute+10*time.Second, 45*time.Minute, true))
 	after := e.mustAttendance()
 	// The late session contradicts the confirmed absence of its slot in the
-	// gate, but a late session never changes Final and never adds an
+	// gate, but an ordinary late session does not change Final and never adds an
 	// interval: only LateEvidence and Revision move, at once.
 	if !mid.Final || !mid.LateEvidence || !slices.EqualFunc(mid.Intervals, settled.Intervals, sameInterval) ||
 		mid.Revision == settled.Revision {

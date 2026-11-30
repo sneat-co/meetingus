@@ -9,8 +9,9 @@ import (
 	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
-// A session first received after the close plus the margin never changes
-// Final and never becomes an interval, but it always moves Revision (once a
+// A session first received after the close plus the margin never becomes an
+// interval and moves Revision; it does not change Final (except the fail-safe
+// anomalies, see TestAttendanceLateAnomaliesTurnFinalOff...) (once a
 // consumer settled, Final turning off would read as attendance_pending). A
 // session received before the cutoff still goes through every completeness
 // check.

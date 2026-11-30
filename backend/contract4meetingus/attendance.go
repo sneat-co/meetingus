@@ -54,17 +54,24 @@ type OpenConnection struct {
 //   - After Final, late evidence may still change Intervals: a later or
 //     duplicate leave report of a session moves its End (within the one-second
 //     tolerance; a larger difference makes the attendance non-final again) and
-//     a stored provider event can turn Final off. A session whose first join receipt is later than the
-//     epoch's close plus the settle margin is late evidence: it is never an
-//     interval, it sets LateEvidence and it moves Revision, and it never
-//     changes Final (once a consumer has settled, turning Final off would make
-//     it answer attendance_pending instead of reconciling; the Revision change
-//     is what makes it reconcile). Final is read as if the late session were
-//     not stored: contradictions its join wrote (a device shown connected
-//     after its slot was confirmed absent) do not count, those of on-time
-//     sessions and of presence readbacks do. One residue: a stored anomaly
-//     code (join after close, unattributed, unrevealed) names no session, so
-//     it blocks Final whichever session raised it. A session first received
+//     a stored provider event can turn Final off. A session first received
+//     after the epoch's ClosedAt plus AttendanceSettleMargin never becomes an
+//     interval, sets LateEvidence, and changes Revision. It does not change
+//     Final, except when its ingestion leaves evidence the reader cannot
+//     attribute to a session: a stored anomaly (join_after_close,
+//     join_unattributed, join_unrevealed); session overflow (OverflowEvents or
+//     OverflowJoins, more than 256 sessions of one alias; LateEvidence may stay
+//     false, as the overflowed session is not stored); or a leave with no join
+//     instant (join_unknown; LateEvidence stays false, as it has no join
+//     receipt). Then Final turns false and stays false (fail-safe). The
+//     occurrence needs manual reconciliation, and a consumer must treat a
+//     settled occurrence that reads non-final as "needs a manual check". These
+//     cases need a provider or clock anomaly, or more than 256 sessions of one
+//     person. Otherwise Final is read as if the late session were not stored
+//     (the Revision change is what makes a consumer that settled reconcile):
+//     contradictions its join wrote (a device shown connected after its slot
+//     was confirmed absent) do not count, those of on-time sessions and of
+//     presence readbacks do. A session first received
 //     before that cutoff goes through every completeness check, a missing
 //     leave included. Every change of the output moves Revision, so a
 //     consumer that settled on a Revision compares it on its next read and
@@ -91,9 +98,12 @@ type OpenConnection struct {
 //   - Known limitation: attribution compares an admission's creation with a
 //     session's join receipt, not with its join instant, so a delayed viewer
 //     webhook received after a speaker admission was created, beyond the token
-//     skew, can read as that speaker. Within the skew the session is ambiguous
-//     (an interval is not produced and Final is false). Commitius fixes one kind
-//     per user, so it is not a CommittedMe case.
+//     skew, can read as that speaker. Within the skew (a single admission
+//     created 1 ms to 5 s after the join receipt) the session is ambiguous: no
+//     interval is produced and Final is false, even with one candidate. That is
+//     a deliberate fail-safe; beyond the skew the admission cannot have
+//     admitted the session, and the stored evidence is an evidence fault.
+//     Commitius fixes one kind per user, so it is not a CommittedMe case.
 //   - Intervals: the closed, attributed connections only, sorted by (Epoch,
 //     Start, SessionID). A connection no credential explains, or whose
 //     credential was never revealed, is never an interval. Present (partial)
@@ -123,7 +133,10 @@ type MeetingAttendance struct {
 	Entered bool // a room record exists for the subject
 	Final   bool // complete evidence: see above
 	// LateEvidence: a session was first reported after the close plus the
-	// settle margin and was left out of Intervals.
+	// settle margin and was left out of Intervals. It does not change Final,
+	// except for the fail-safe cases listed above (a stored anomaly, session
+	// overflow, a leave with no join instant): those turn Final false, and an
+	// overflowed or join-less late session leaves LateEvidence false.
 	LateEvidence bool
 	Revision     int64                // change token: differs whenever the evidence changed (do not order)
 	Intervals    []ConnectionInterval // closed, attributed connections only, sorted

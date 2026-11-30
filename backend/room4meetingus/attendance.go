@@ -44,16 +44,23 @@ func evidenceFault(format string, args ...any) error {
 // AttendanceSettleMargin plus AttendanceIngestSlack, no blocking provider
 // event, no shown session without a leave and complete evidence (see
 // complete and finalGate). A session first received after the close plus the
-// settle margin is late. The rule is exact: a late session is never an
-// interval, it sets LateEvidence and it moves Revision, and it never changes
-// Final. Every blocker is read with late sessions excluded: the gaps and
-// contradictions derived from the sessions, and the gate's LiveSuperseded
-// entry of an alias (a join received after its slot was confirmed absent
-// writes one) when that alias holds a late session, which counts only when
-// the on-time sessions and the readbacks alone still contradict. The one
-// residue is a stored anomaly (join after close, unattributed, unrevealed): it
-// is a code with no session attached, so it stays a blocker whichever
-// session raised it. A session received before the cutoff goes through every
+// settle margin is late. The rule is exact: a late session never becomes an
+// interval, sets LateEvidence and changes Revision. It does not change Final,
+// except when its ingestion leaves evidence the reader cannot attribute to a
+// session: a stored anomaly (join_after_close, join_unattributed,
+// join_unrevealed), session overflow (OverflowEvents or OverflowJoins, more
+// than 256 sessions of one alias; LateEvidence may stay false, the session is
+// not stored) or a leave with no join instant (join_unknown; no join receipt,
+// so LateEvidence stays false). Then Final turns false and stays false
+// (fail-safe): the occurrence needs manual reconciliation, and a consumer must
+// treat a settled occurrence that reads non-final as "needs a manual check".
+// These cases need a provider or clock anomaly, or more than 256 sessions of
+// one person. Otherwise every blocker is read with late sessions excluded: the
+// gaps and contradictions derived from the sessions, and the gate's
+// LiveSuperseded entry of an alias (a join received after its slot was
+// confirmed absent writes one) when that alias holds a late session, which
+// counts only when the on-time sessions and the readbacks alone still
+// contradict. A session received before the cutoff goes through every
 // completeness check. Final itself waits a further slack for events received
 // before the cutoff to be stored. Evidence stored after Final (a later leave
 // report of a session, a duplicate, a new epoch) may still change intervals;

@@ -1227,7 +1227,7 @@ writes nothing.
   to arrive) plus `AttendanceIngestSlack` (2 minutes), no provider-inbox event for the room
   received, unmatched or malformed (`BlocksRoom`), no session a presence readback showed
   (`GateRecord.Shown`) lacking its recorded leave, no gate holding an `Unresolved`
-  connection marker or a `LiveSuperseded` alias (read without late sessions, see Finality design), every resolved marker matching its
+  connection marker or a `LiveSuperseded` alias (read without late sessions, with the exceptions of Finality design), every resolved marker matching its
   connection facts, and every document complete: no open or unattributed session and no
   `Gaps()` (overflow, join unknown, duration unknown, conflict, lost leave, contradiction,
   any anomaly) and no `OverflowJoins`. This is stricter than "no open session". Both
@@ -1238,24 +1238,34 @@ writes nothing.
   An event received just before the cutoff could otherwise be stored just after a `Final`.
   60 s is the usual request deadline of the hosts that run the webhook endpoint; the slack
   doubles it to cover instance clock skew and one transaction retry.
-- Finality design: finality waits; nothing in the room flow is refused. A session whose
-  first join receipt is later than the epoch's `ClosedAt` plus the margin is late
-  evidence: it is never an interval, `LateEvidence` is set for a manual review and
-  `Revision` moves, and it never changes `Final` (turning it off after a consumer settled
-  would answer `attendance_pending` instead of reconciling). `Final` is read as if the late
-  session were not stored: the gaps and contradictions derived from the sessions are
+- Finality design: finality waits; nothing in the room flow is refused. A session first
+  received after the epoch's `ClosedAt` plus the margin is late evidence: it never becomes
+  an interval, it sets `LateEvidence` and it changes `Revision`. It does not change `Final`,
+  **except** when its ingestion leaves evidence the reader cannot attribute to a session:
+  - a stored anomaly (`join_after_close`, `join_unattributed`, `join_unrevealed`);
+  - session overflow (`OverflowEvents` / `OverflowJoins`, more than 256 sessions of one
+    alias; `LateEvidence` may stay false, since the overflowed session is not stored);
+  - a leave with no join instant (`join_unknown`; it has no join receipt, so `LateEvidence`
+    stays false).
+
+  Then `Final` turns false and stays false (fail-safe). The occurrence needs manual
+  reconciliation, and the consumer must treat a settled occurrence that reads non-final as
+  "needs a manual check". These cases need a provider or clock anomaly, or more than 256
+  sessions of one person. `TestAttendanceLateAnomaliesTurnFinalOffThroughApplyConnection`
+  pins each through `ApplyConnection`, with on-time controls. Otherwise `Final` is read as
+  if the late session were not stored (turning it off after a consumer settled would
+  answer `attendance_pending` instead of reconciling): the gaps and contradictions are
   derived without it, and a gate `LiveSuperseded` entry (a join received after its slot
   was confirmed absent writes one; the room's operational gate is unchanged) of an alias
   holding a late session counts only when that alias's on-time sessions and readbacks
   alone still contradict. An entry whose alias has no connections document stays a
-  blocker. Residue: a stored anomaly code (join after close, unattributed, unrevealed)
-  names no session, so it blocks `Final` whichever session raised it. A session received
-  before the cutoff goes through every completeness check. After `Final`, late evidence
-  may still change intervals: a later or duplicate leave report moves a session's `End`
-  (within the one-second tolerance; more makes the attendance non-final). Each such change
-  moves `Revision`; the consumer compares it and reconciles (Commitius answers a later,
-  different figure with `usage_reconciliation_required`). The port keeps no snapshot,
-  because that would be new storage.
+  blocker. A session received before the cutoff goes through every completeness check.
+  After `Final`, late evidence may still change intervals: a later or duplicate leave
+  report moves a session's `End` (within the one-second tolerance; more makes the
+  attendance non-final). Each such change moves `Revision`; the consumer compares it and
+  reconciles (Commitius answers a later, different figure with
+  `usage_reconciliation_required`). The port keeps no snapshot, because that would be new
+  storage.
 - Known limitation (shown, then retired): only the latest presence readback of an alias is
   stored (`GateRecord.Shown`). A session a readback showed but whose webhooks never arrived,
   and which a later readback omitted until its credential retired, leaves no trace: the
@@ -1288,7 +1298,10 @@ writes nothing.
   with a session's join receipt, not with its join instant. A viewer session whose webhook
   is received after a speaker admission of the same slot was created, beyond the token skew,
   can read as that speaker. Within the skew (the admission created up to `TokenSkew` after
-  the receipt) the session is ambiguous: no interval, not `Final`, never an evidence fault.
+  the receipt) the session is ambiguous: no interval, not `Final`, never an evidence fault. This holds for
+  a single admission created 1 ms to 5 s after the join receipt, even with one candidate: a
+  deliberate fail-safe (beyond 5 s the admission cannot have admitted the session and the
+  stored evidence is an evidence fault).
   Commitius fixes one kind per user, so this is not a CommittedMe case; closing it needs the
   writer's choice stored.
 - Read cost per call: the room, every gate, per gate one locator and one blocking-inbox
