@@ -40,7 +40,7 @@ jobs:
     # agenda, endings): Vite serves @sneat/extension-meetingus-ui's sources, Playwright
     # measures them in Chromium. Not an nx target, so never a cache hit.
     name: extension-meetingus-ui layout e2e
-    runs-on: ${{ fromJSON((github.event.repository.private && vars.CI_RUNS_ON) || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
