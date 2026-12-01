@@ -2,7 +2,8 @@
 
 Reusable entry core for the meetingus group room. Products plug in through
 `contract4meetingus` (`EntryAuthority`, `ScheduleSource`) and a
-`facade4meetingus.RecordFactory`; the provider is reached only through
+`facade4meetingus.RecordFactory`, and read attendance back through
+`AttendanceSource` (below); the provider is reached only through
 `provider4meetingus.Transport`. HTTP endpoints (`room_enter`,
 `room_enter_status`, `room_state`) live in `api4meetingus` and are mounted only
 by `meetingusext.ModuleWithRoom(...)`; `meetingusext.Module()` is unchanged.
@@ -1180,6 +1181,139 @@ edge, whichever comes first. So the final minute is no longer
 
 After its bound, the product must refuse (`ended`), not return an expired
 decision.
+
+## Attendance (read-only)
+
+`Service.Attendance(ctx, tx, subject)` implements `contract4meetingus.AttendanceSource`
+(owner-approved 2026-11-16, "Read-only adapter"): a product (CommittedMe paid-minute
+settlement for 1:1 mentorship calls) reads the room's connection evidence through its own
+transaction, importing only `contract4meetingus`. It performs every read through `tx` and
+writes nothing.
+
+- Call it before any write in the product's transaction. Refused with `ErrInvalidRequest`:
+  an unbound product or a malformed subject.
+- No room record: `Entered` and `Final` false, no intervals.
+- Otherwise it reads every epoch gate `1..CurrentEpoch`, its provider locator, one
+  blocking provider-inbox query per gate, the `connections/{alias}` document of every
+  participant, and, per attributed session, the credentials of its slot (gate, then
+  credential log) and their admissions. `MaxEpochs`, `MaxGateEntries` and
+  `MaxSessionsPerAlias` bound those reads. Each gate and locator must match the room's
+  subject and epoch, and the locator must match the gate's original provider scope.
+  Missing gates or locators, mismatched identities, invalid stored records (slots,
+  counters, receipts, extrema, lifecycle), duplicate session IDs within one epoch, an
+  unattributable kind and evidence that fails `MeetingAttendance.Validate` are permanent
+  evidence faults: the error matches both the unexported storage error and
+  `contract4meetingus.ErrAttendanceEvidence`. A failed read is returned as it is
+  (transient). An absent connection document with no gate marker contributes no evidence.
+- `Intervals`: one per closed, attributed session (`SessionFact.attended()`, the same
+  filter as `Intervals()`, with a leave) of a revealed admission: provider join
+  (earliest) to provider leave (latest), with the participant's user id, contact id and
+  the kind of THAT session's own admission (the participant entry keeps only the first
+  and the latest kind), sorted by `contract4meetingus.CompareIntervals` (epoch, start,
+  session id). Unattributed sessions and sessions of an unrevealed (pending) admission
+  are never intervals. Intervals are unclipped and may overlap. They are returned even
+  when not final.
+- `OpenConnectionsKnown` and `OpenConnections` report a separate observation from the
+  current open epoch, through the same reads. Each entry is an attributed provider join
+  with its received time and no observed leave, sorted by session id. Unresolved,
+  conflicting, missing, superseded or unrevealed evidence produces unknown with an empty
+  list. A known empty list means storage reports no such join. The observations are
+  private to the product, carry no grant of access, and establish neither current
+  presence nor paid time. They never become closed intervals without a provider leave.
+  Consumers may ignore them.
+- `Final` means settle-ready on the evidence stored so far, not immutable. It needs every
+  gate closed (state `closed` with a real `ClosedAt`) for `AttendanceSettleMargin` (15
+  minutes: the time a delayed provider webhook of a session that never reached storage has
+  to arrive) plus `AttendanceIngestSlack` (2 minutes), no provider-inbox event for the room
+  received, unmatched or malformed (`BlocksRoom`), no session a presence readback showed
+  (`GateRecord.Shown`) lacking its recorded leave, no gate holding an `Unresolved`
+  connection marker or a `LiveSuperseded` alias (read without late sessions, with the exceptions of Finality design), every resolved marker matching its
+  connection facts, and every document complete: no open or unattributed session and no
+  `Gaps()` (overflow, join unknown, duration unknown, conflict, lost leave, contradiction,
+  any anomaly) and no `OverflowJoins`. This is stricter than "no open session". Both
+  durations are package constants, not options, so a configuration change cannot reclassify
+  an occurrence already reported; the owner may change them in code later.
+- Why the slack: lateness is judged on the receipt time `Ingest` reads on its first line,
+  but the event reaches storage only after parsing, verification and the inbox transaction.
+  An event received just before the cutoff could otherwise be stored just after a `Final`.
+  60 s is the usual request deadline of the hosts that run the webhook endpoint; the slack
+  doubles it to cover instance clock skew and one transaction retry.
+- Finality design: finality waits; nothing in the room flow is refused. A session first
+  received after the epoch's `ClosedAt` plus the margin is late evidence: it never becomes
+  an interval, it sets `LateEvidence` and it changes `Revision`. It does not change `Final`,
+  **except** when its ingestion leaves evidence the reader cannot attribute to a session:
+  - a stored anomaly (`join_after_close`, `join_unattributed`, `join_unrevealed`);
+  - session overflow (`OverflowEvents` / `OverflowJoins`, more than 256 sessions of one
+    alias; `LateEvidence` may stay false, since the overflowed session is not stored);
+  - a leave with no join instant (`join_unknown`; it has no join receipt, so `LateEvidence`
+    stays false).
+
+  Then `Final` turns false and stays false (fail-safe). The occurrence needs manual
+  reconciliation, and the consumer must treat a settled occurrence that reads non-final as
+  "needs a manual check". These cases need a provider or clock anomaly, or more than 256
+  sessions of one person. `TestAttendanceLateAnomaliesTurnFinalOffThroughApplyConnection`
+  pins each through `ApplyConnection`, with on-time controls. Otherwise `Final` is read as
+  if the late session were not stored (turning it off after a consumer settled would
+  answer `attendance_pending` instead of reconciling): the gaps and contradictions are
+  derived without it, and a gate `LiveSuperseded` entry (a join received after its slot
+  was confirmed absent writes one; the room's operational gate is unchanged) of an alias
+  holding a late session counts only when that alias's on-time sessions and readbacks
+  alone still contradict. An entry whose alias has no connections document stays a
+  blocker. A session received before the cutoff goes through every completeness check.
+  After `Final`, late evidence may still change intervals: a later or duplicate leave
+  report moves a session's `End` (within the one-second tolerance; more makes the
+  attendance non-final). Each such change moves `Revision`; the consumer compares it and
+  reconciles (Commitius answers a later, different figure with
+  `usage_reconciliation_required`). The port keeps no snapshot, because that would be new
+  storage.
+- Known limitation (shown, then retired): only the latest presence readback of an alias is
+  stored (`GateRecord.Shown`). A session a readback showed but whose webhooks never arrived,
+  and which a later readback omitted until its credential retired, leaves no trace: the
+  room reads `Final` without it. `TestAttendanceShownThenRetiredSessionIsNotCounted` pins
+  this. Closing it needs observation history, which is new storage and not approved.
+- Kind attribution follows the writer's choice (`attribute`, connections.go): the first
+  covering credential of the gate (an active one wins over a superseded one); only without
+  one, the retired credentials of the log. Several retired credentials of different kinds
+  covering one join (a viewer and a speaker credential of one slot around a kind switch)
+  are a tie the stored evidence cannot break, so the session is not an interval and the
+  room is not `Final`; so are live credentials of different kinds of one standing. A
+  credential whose admission was created after the session's join receipt cannot have
+  admitted it and is ignored (a viewer who left, then was re-admitted as a speaker, keeps
+  the viewer session). A credential history longer than one scan (100 records of one slot)
+  is read as incomplete, not final, never as "no credential explains the session". The
+  credential and the admission must carry the participant's identity (user, alias, slot,
+  epoch, id); any disagreement is an evidence fault.
+- `Revision` is a 64-bit FNV-1a hash (sign bit cleared) over a canonical encoding of every
+  input term: each gate's `Seq`, whether its settle margin and its slack have elapsed,
+  whether a blocking inbox event is stored; each connections document's `OverflowEvents` and
+  latest readback instant; each session's id, `Joins` and `Leaves` (a late session
+  included); whether the service's provider scope is the current epoch's; whether the open
+  list is known. It is a change token only: compare it for inequality, never order it. Every
+  stored event delivery, gate write, readback, blocker change and the margin or slack
+  elapsing moves it. It also moves when the service's provider account or mode changes, on
+  a settled closed room whose intervals and `Final` are unchanged (a rolling configuration
+  change makes instances disagree; this is acceptable for a token compared for
+  inequality, and no caller of `SettleAttendance` exists yet).
+- Known limitation (delayed viewer webhook): attribution compares an admission's creation
+  with a session's join receipt, not with its join instant. A viewer session whose webhook
+  is received after a speaker admission of the same slot was created, beyond the token skew,
+  can read as that speaker. Within the skew (the admission created up to `TokenSkew` after
+  the receipt) the session is ambiguous: no interval, not `Final`, never an evidence fault. This holds for
+  a single admission created 1 ms to 5 s after the join receipt, even with one candidate: a
+  deliberate fail-safe (beyond 5 s the admission cannot have admitted the session and the
+  stored evidence is an evidence fault).
+  Commitius fixes one kind per user, so this is not a CommittedMe case; closing it needs the
+  writer's choice stored.
+- Read cost per call: the room, every gate, per gate one locator and one blocking-inbox
+  query, one connections document per participant (up to 800) and, per distinct slot with
+  an attributed session, one credential-log query and one admission read per credential,
+  all sequential: a handful of reads for a 1:1 call, several hundred for a full gate. The
+  tests run on the in-memory database, which cannot show how Firestore fences the empty
+  blocking-inbox query inside the product's transaction; that fencing is unverified.
+- Inbox retention: the planned deletion of malformed and unmatched events after 90 days
+  (feed4meetingus) removes their `blocksRoom` rows. It must never delete the rows of a room
+  whose occurrence is not yet settled, or `Attendance` would read `Final` without them.
+  Nothing is changed in operations; this is the constraint on the retention job.
 
 ## Later work (not in this package yet)
 

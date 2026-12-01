@@ -285,6 +285,10 @@ marked where it applies.
   retention. The retention sweeper must also leave a per-room tombstone: a
   counter of the deleted events that were still unresolved (blocking), so
   the loss stays visible. Both go into F19b's brief and the sweeper's.
+  `room4meetingus.Attendance` is a second reader with the same exposure: it holds
+  a room non-final while a `blocksRoom` row exists. The sweeper must never delete the
+  rows of a room whose occurrence is not yet settled (closed for the settle margin
+  plus the ingest slack and read `Final` by the product). Noted, no operations change.
 
 ## Transactions
 

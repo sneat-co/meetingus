@@ -51,6 +51,24 @@ const (
 	MaxGateEntries = 800
 	// DefaultSettleTimeout bounds a final settle transaction (WithSettleTimeout).
 	DefaultSettleTimeout = 10 * time.Second
+	// AttendanceSettleMargin is how long after an epoch closes its attendance
+	// stays non-final, and the instant a session first reported later is late
+	// evidence: a delayed provider webhook of a session that never reached
+	// storage has this long to arrive before a product settles on it. A
+	// package constant on purpose: a runtime option would let a config change
+	// reclassify occurrences already reported. The owner may change it later.
+	AttendanceSettleMargin = 15 * time.Minute
+	// AttendanceIngestSlack is added to the margin before attendance turns
+	// Final. Lateness is judged on the receipt time Ingest reads on its first
+	// line, but the event reaches storage only after parsing, verification and
+	// the inbox transaction, so an event received just before the cutoff may be
+	// stored just after it. The slack is longer than any ingest can take: 60 s
+	// is the usual request deadline of the hosts that run the webhook endpoint,
+	// doubled to cover instance clock skew and one transaction retry.
+	AttendanceIngestSlack = 2 * time.Minute
+	// ProviderInboxCollection is the collection of stored provider events
+	// (ext/meetingus/providerInbox); feed4meetingus owns its records.
+	ProviderInboxCollection = "providerInbox"
 	// DefaultSweepInterval is the longest an open epoch goes without a
 	// lifecycle sweep (WithSweepInterval).
 	DefaultSweepInterval = time.Minute
