@@ -44,13 +44,22 @@ const (
 	MinStreamSide = 320
 	MaxStreamSide = 1920
 	// DefaultStreamMaxDuration caps a stream whose StreamStart sets no
-	// MaxDuration: a lost or refused stop then costs at most this long,
-	// not the provider's own default (Daily: 15000 s). It covers a 70-minute
-	// show with ample margin.
+	// MaxDuration. It is an intended bound if a stop is lost or refused;
+	// provider enforcement and the claimed Daily default of 15000 s remain
+	// unverified. It covers a 70-minute show with ample margin.
 	DefaultStreamMaxDuration = 3 * time.Hour
 	// MinStreamMaxDuration and MaxStreamMaxDuration bound StreamStart.MaxDuration.
+	// The cap holds a show's longest stream, its 4-hour live limit plus the
+	// 2-minute wrap-up (askstage spec show-length-limit), with 3 minutes of
+	// margin. It is below the UNVERIFIED assumed Daily default of 15000 s;
+	// neither that default nor provider cutoff enforcement is proved here.
+	// Whether Daily can lengthen a RUNNING stream is unconfirmed until the
+	// provider test; until then a show starts its stream with its longest
+	// allowed time and stops it
+	// early (backstage docs/askstage/VIDEO_ROOM_BUILD_PLAN.md, open question 4;
+	// a working default that awaits the owner).
 	MinStreamMaxDuration = time.Minute
-	MaxStreamMaxDuration = 4 * time.Hour
+	MaxStreamMaxDuration = 4*time.Hour + 5*time.Minute
 )
 
 var streamChannelPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
