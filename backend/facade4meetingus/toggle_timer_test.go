@@ -9,9 +9,12 @@ import (
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/dalgo/mocks/mock_dal"
 	"github.com/dal-go/record"
+	"github.com/dal-go/record/update"
 	"github.com/sneat-co/meetingus/backend/const4meetingus"
 	"github.com/sneat-co/meetingus/backend/dbo4meetingus"
 	"github.com/sneat-co/sneat-core-modules/spaceus/dto4spaceus"
+	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/briefs4contactus"
+	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/const4contactus"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/stretchr/testify/assert"
@@ -402,6 +405,89 @@ func TestToggleTimer_Operations(t *testing.T) {
 		assert.Equal(t, TimerStatusStopped, resp.Timer.Status)
 	})
 
+	// A meeting whose timer never ran: stopping it changes nothing and the
+	// response carries no timer (it used to carry an empty one, which failed
+	// the response validation).
+	t.Run("stop_timer_never_started", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		db, _ := setupMockDB(t, ctrl)
+
+		meetingKey := dbo4meetingus.NewMeetingKey(spaceID, rf.ExtensionID(), meetingID)
+		meetingRec := record.NewRecordWithData(meetingKey, &dbo4meetingus.Meeting{})
+		meetingRec.SetError(nil)
+		origGetMeetingAndSpace := GetMeetingAndSpace
+		t.Cleanup(func() { GetMeetingAndSpace = origGetMeetingAndSpace })
+		GetMeetingAndSpace = func(ctx context.Context, tx dal.ReadwriteTransaction, userCtx facade.UserContext, sID coretypes.SpaceID, mID string, rf RecordFactory) (WorkerParams, error) {
+			return WorkerParams{Meeting: NewWorkerMeeting(meetingKey, meetingRec)}, nil
+		}
+
+		ctx := facade.NewContextWithUserID(facade.WithSneatDB(context.Background(), dal.NewDB(db)), uid)
+		resp, err := ToggleTimer(ctx, ToggleParams{
+			Params: Params{RecordFactory: rf},
+			Request: ToggleTimerRequest{
+				Operation: TimerOpStop,
+				Request: Request{
+					SpaceRequest: dto4spaceus.SpaceRequest{SpaceID: spaceID},
+					MeetingID:    meetingID,
+				},
+			},
+		})
+		require.NoError(t, err)
+		assert.Nil(t, resp.Timer)
+		assert.NoError(t, resp.Validate())
+	})
+
+	// A scrum stored with a member-only roster (sneat.work, 2026-12-11) is
+	// repaired, and the repair is written with the timer.
+	t.Run("start_timer_repairs_stored_roster", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		db, tx := setupMockDB(t, ctrl)
+
+		meeting := &dbo4meetingus.Meeting{}
+		meeting.UserIDs = []string{uid}
+		member := &dbo4meetingus.MeetingMemberBrief{}
+		member.Type = briefs4contactus.ContactTypePerson
+		member.Title = "Member"
+		member.UserID = uid
+		member.Roles = []string{const4contactus.SpaceMemberRoleMember}
+		meeting.AddContact(spaceID, "c1", member)
+
+		meetingKey := dbo4meetingus.NewMeetingKey(spaceID, rf.ExtensionID(), meetingID)
+		meetingRec := record.NewRecordWithData(meetingKey, meeting)
+		meetingRec.SetError(nil)
+		origGetMeetingAndSpace := GetMeetingAndSpace
+		t.Cleanup(func() { GetMeetingAndSpace = origGetMeetingAndSpace })
+		GetMeetingAndSpace = func(ctx context.Context, tx dal.ReadwriteTransaction, userCtx facade.UserContext, sID coretypes.SpaceID, mID string, rf RecordFactory) (WorkerParams, error) {
+			return WorkerParams{Meeting: NewWorkerMeeting(meetingKey, meetingRec)}, nil
+		}
+		var written []string
+		tx.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, _ *record.Key, updates []update.Update, _ ...dal.Precondition) error {
+				for _, u := range updates {
+					written = append(written, u.FieldName())
+				}
+				return nil
+			})
+
+		ctx := facade.NewContextWithUserID(facade.WithSneatDB(context.Background(), dal.NewDB(db)), uid)
+		resp, err := ToggleTimer(ctx, ToggleParams{
+			Params: Params{RecordFactory: rf},
+			Request: ToggleTimerRequest{
+				Operation: TimerOpStart,
+				Request: Request{
+					SpaceRequest: dto4spaceus.SpaceRequest{SpaceID: spaceID},
+					MeetingID:    meetingID,
+				},
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, TimerStatusActive, resp.Timer.Status)
+		assert.Equal(t, []string{"timer", "userIDs", "contactIDs", "contacts"}, written)
+		assert.True(t, member.HasRole(const4contactus.SpaceMemberRoleContributor))
+	})
+
 	t.Run("unknown_operation", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
@@ -489,16 +575,21 @@ func TestToggleTimer_Operations(t *testing.T) {
 		defer ctrl.Finish()
 		db, _ := setupMockDB(t, ctrl)
 
+		// A roster no repair can settle: a user both participant and spectator.
 		meeting := &dbo4meetingus.Meeting{}
+		meeting.UserIDs = []string{uid}
+		conflicted := &dbo4meetingus.MeetingMemberBrief{}
+		conflicted.Type = briefs4contactus.ContactTypePerson
+		conflicted.Title = "Conflicted"
+		conflicted.UserID = uid
+		conflicted.Roles = []string{const4contactus.SpaceMemberRoleContributor, const4contactus.SpaceMemberRoleSpectator}
+		meeting.AddContact(spaceID, "c1", conflicted)
 		origGetMeetingAndSpace := GetMeetingAndSpace
 		t.Cleanup(func() { GetMeetingAndSpace = origGetMeetingAndSpace })
 
 		meetingKey := dbo4meetingus.NewMeetingKey(spaceID, rf.ExtensionID(), meetingID)
-		// We use a mock record implementing interface{ Validate() error }
-		mockRec := &validatableRecord{
-			Record:      record.NewRecordWithData(meetingKey, meeting),
-			validateErr: errors.New("invalid record"),
-		}
+		mockRec := record.NewRecordWithData(meetingKey, meeting)
+		mockRec.SetError(nil)
 
 		GetMeetingAndSpace = func(ctx context.Context, tx dal.ReadwriteTransaction, userCtx facade.UserContext, sID coretypes.SpaceID, mID string, rf RecordFactory) (WorkerParams, error) {
 			return WorkerParams{
@@ -566,13 +657,4 @@ func TestToggleTimer_Operations(t *testing.T) {
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to update meeting record")
 	})
-}
-
-type validatableRecord struct {
-	record.Record
-	validateErr error
-}
-
-func (v *validatableRecord) Validate() error {
-	return v.validateErr
 }

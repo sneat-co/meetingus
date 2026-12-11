@@ -186,3 +186,42 @@ func TestToggleMemberTimer(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
 }
+
+// TestToggleTimer_frontendBody posts the literal body the Angular Timer of
+// @sneat/extension-meetingus-ui sends ("meeting", "member") and checks the facade
+// receives the canonical request. Decoded straight into ToggleTimerRequest
+// ("meetingID", "members") it lost the meeting ID, so every toggle failed.
+func TestToggleTimer_frontendBody(t *testing.T) {
+	setupMockVerify(t)
+	oldToggleTimer := toggleTimer
+	t.Cleanup(func() { toggleTimer = oldToggleTimer })
+
+	var got facade4meetingus.ToggleTimerRequest
+	toggleTimer = func(ctx facade.ContextWithUser, params facade4meetingus.ToggleParams) (facade4meetingus.ToggleTimerResponse, error) {
+		got = params.Request
+		if err := got.Validate(); err != nil {
+			return facade4meetingus.ToggleTimerResponse{}, err
+		}
+		return facade4meetingus.ToggleTimerResponse{}, nil
+	}
+
+	for _, tt := range []struct {
+		name, body, wantMember string
+		handler                func(facade4meetingus.Params) func(http.ResponseWriter, *http.Request)
+	}{
+		{"meeting_timer", `{"spaceID":"s1","meeting":"2026-12-11","operation":"start"}`, "", ToggleMeetingTimer},
+		{"member_timer", `{"spaceID":"s1","meeting":"2026-12-11","operation":"start","member":"c1"}`, "c1", ToggleMemberTimer},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got = facade4meetingus.ToggleTimerRequest{}
+			req := httptest.NewRequest(http.MethodPost, "/v0/scrum/toggle_timer", bytes.NewReader([]byte(tt.body)))
+			w := httptest.NewRecorder()
+			tt.handler(facade4meetingus.Params{})(w, req)
+			assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Equal(t, "s1", string(got.SpaceID))
+			assert.Equal(t, "2026-12-11", got.MeetingID)
+			assert.Equal(t, "start", got.Operation)
+			assert.Equal(t, tt.wantMember, got.Member)
+		})
+	}
+}

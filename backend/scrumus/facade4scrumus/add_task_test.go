@@ -9,6 +9,7 @@ import (
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/dalgo/mocks/mock_dal"
 	"github.com/dal-go/record"
+	"github.com/dal-go/record/update"
 	"github.com/sneat-co/meetingus/backend/contactus4meetingus"
 	"github.com/sneat-co/meetingus/backend/dbo4meetingus"
 	"github.com/sneat-co/meetingus/backend/facade4meetingus"
@@ -16,8 +17,10 @@ import (
 	"github.com/sneat-co/meetingus/backend/scrumus/dbo4scrumus"
 	"github.com/sneat-co/sneat-core-modules/spaceus/dto4spaceus"
 	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/briefs4contactus"
+	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/const4contactus"
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
 
@@ -157,7 +160,7 @@ func TestAddTaskInTransaction(t *testing.T) {
 			},
 		}
 		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{
-			contactID: {Title: "Contact One"},
+			contactID: {Title: "Contact One", Type: briefs4contactus.ContactTypePerson},
 		})
 		req := AddTaskRequest{
 			TaskRequest: TaskRequest{ContactID: contactID, Type: "todo", Task: "t1"},
@@ -178,7 +181,7 @@ func TestAddTaskInTransaction(t *testing.T) {
 			},
 		}
 		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{
-			contactID: {Title: "Contact One"},
+			contactID: {Title: "Contact One", Type: briefs4contactus.ContactTypePerson},
 		})
 		req := AddTaskRequest{
 			TaskRequest: TaskRequest{ContactID: contactID, Type: "todo", Task: ""},
@@ -192,7 +195,7 @@ func TestAddTaskInTransaction(t *testing.T) {
 	t.Run("meeting_exists_error", func(t *testing.T) {
 		scrum := &dbo4scrumus.Scrum{}
 		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{
-			contactID: {Title: "Contact One"},
+			contactID: {Title: "Contact One", Type: briefs4contactus.ContactTypePerson},
 		})
 		meetingExists = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key) (bool, error) {
 			return false, errors.New("meeting exists error")
@@ -207,7 +210,7 @@ func TestAddTaskInTransaction(t *testing.T) {
 	t.Run("update_last_scrum_id_error", func(t *testing.T) {
 		scrum := &dbo4scrumus.Scrum{}
 		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{
-			contactID: {Title: "Contact One"},
+			contactID: {Title: "Contact One", Type: briefs4contactus.ContactTypePerson},
 		})
 		meetingExists = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key) (bool, error) {
 			return true, nil
@@ -225,7 +228,7 @@ func TestAddTaskInTransaction(t *testing.T) {
 	t.Run("scrum_exists_update_risk_error", func(t *testing.T) {
 		scrum := &dbo4scrumus.Scrum{}
 		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{
-			contactID: {Title: "Contact One"},
+			contactID: {Title: "Contact One", Type: briefs4contactus.ContactTypePerson},
 		})
 		meetingExists = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key) (bool, error) {
 			return true, nil
@@ -247,7 +250,7 @@ func TestAddTaskInTransaction(t *testing.T) {
 	t.Run("scrum_exists_update_qna_success", func(t *testing.T) {
 		scrum := &dbo4scrumus.Scrum{}
 		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{
-			contactID: {Title: "Contact One"},
+			contactID: {Title: "Contact One", Type: briefs4contactus.ContactTypePerson},
 		})
 		meetingExists = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key) (bool, error) {
 			return true, nil
@@ -286,7 +289,7 @@ func TestAddTaskInTransaction(t *testing.T) {
 			},
 		}
 		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{
-			contactID: {Title: "Contact One"},
+			contactID: {Title: "Contact One", Type: briefs4contactus.ContactTypePerson},
 		})
 		meetingExists = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key) (bool, error) {
 			return false, nil
@@ -306,7 +309,7 @@ func TestAddTaskInTransaction(t *testing.T) {
 	t.Run("scrum_not_exists_set_error", func(t *testing.T) {
 		scrum := &dbo4scrumus.Scrum{}
 		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{
-			contactID: {Title: "Contact One"},
+			contactID: {Title: "Contact One", Type: briefs4contactus.ContactTypePerson},
 		})
 		meetingExists = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key) (bool, error) {
 			return false, nil
@@ -329,7 +332,7 @@ func TestAddTaskInTransaction(t *testing.T) {
 	t.Run("scrum_not_exists_set_success", func(t *testing.T) {
 		scrum := &dbo4scrumus.Scrum{}
 		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{
-			contactID: {Title: "Contact One"},
+			contactID: {Title: "Contact One", Type: briefs4contactus.ContactTypePerson},
 		})
 		meetingExists = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key) (bool, error) {
 			return false, nil
@@ -348,4 +351,87 @@ func TestAddTaskInTransaction(t *testing.T) {
 		assert.NoError(t, err)
 		assert.NotNil(t, resp)
 	})
+
+	// The exact production failure (sneat.work, 2026-12-11): a company-space
+	// member whose contactus brief has roles [member] posts the first task of
+	// the day. The scrum materialised from the roster used to fail validation
+	// with "user {id=...} is neither participant, spectator or excluded,
+	// assigned roles: [member]"; the poster now takes part in the meeting.
+	t.Run("member_only_roster_first_task_of_the_day", func(t *testing.T) {
+		const posterUID = "mO4vbUKBOTd6F4FOLOpXyqhvg6W2"
+		poster := &briefs4contactus.ContactBrief{Title: "Poster", Type: briefs4contactus.ContactTypePerson}
+		poster.UserID = posterUID
+		poster.Roles = []string{const4contactus.SpaceMemberRoleMember}
+
+		scrum := &dbo4scrumus.Scrum{}
+		scrum.UserIDs = []string{posterUID}
+		scrum.AddContact(spaceID, contactID, &dbo4meetingus.MeetingMemberBrief{ContactBrief: *poster})
+		require.ErrorContains(t, scrum.Validate(),
+			"user {id=mO4vbUKBOTd6F4FOLOpXyqhvg6W2} is neither participant, spectator or excluded, assigned roles: [member]")
+
+		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{contactID: poster})
+		meetingExists = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key) (bool, error) {
+			return false, nil
+		}
+		updateLastScrumIDIfNeeded = func(ctx context.Context, tx dal.ReadwriteTransaction, params facade4meetingus.WorkerParams) error {
+			return nil
+		}
+		mockTx := mock_dal.NewMockReadwriteTransaction(ctrl)
+		mockTx.EXPECT().Set(gomock.Any(), gomock.Any()).Return(nil)
+
+		req := AddTaskRequest{
+			TaskRequest: TaskRequest{ContactID: contactID, Type: "done", Task: "t1"},
+			Title:       "What has been done today",
+		}
+		resp, err := addTaskInTransaction(context.Background(), posterUID, mockTx, req, params)
+		require.NoError(t, err)
+		assert.NotNil(t, resp)
+		_, m := scrum.GetContactBriefByID(spaceID, contactID)
+		assert.True(t, m.HasRole(const4contactus.SpaceMemberRoleContributor))
+		assert.Equal(t, []string{const4contactus.SpaceMemberRoleMember}, poster.Roles, "contactus brief untouched")
+	})
+
+	// A stored scrum: the poster, posting for another member, is not on its
+	// roster yet; both become participants and the roster is written with the task.
+	t.Run("scrum_exists_poster_joins_roster", func(t *testing.T) {
+		const posterUID = "u2"
+		member := &briefs4contactus.ContactBrief{Title: "Contact One", Type: briefs4contactus.ContactTypePerson}
+		poster := &briefs4contactus.ContactBrief{Title: "Poster", Type: briefs4contactus.ContactTypePerson}
+		poster.UserID = posterUID
+		poster.Roles = []string{const4contactus.SpaceMemberRoleMember}
+
+		scrum := &dbo4scrumus.Scrum{}
+		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{contactID: member, "c2": poster})
+		meetingExists = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key) (bool, error) {
+			return true, nil
+		}
+		updateLastScrumIDIfNeeded = func(ctx context.Context, tx dal.ReadwriteTransaction, params facade4meetingus.WorkerParams) error {
+			return nil
+		}
+		var fields []string
+		mockTx := mock_dal.NewMockReadwriteTransaction(ctrl)
+		mockTx.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, _ *record.Key, updates []update.Update, _ ...dal.Precondition) error {
+				for _, u := range updates {
+					fields = append(fields, u.FieldName())
+				}
+				return nil
+			})
+
+		req := AddTaskRequest{
+			TaskRequest: TaskRequest{ContactID: contactID, Type: "todo", Task: "t1"},
+			Title:       "Plan",
+		}
+		_, err := addTaskInTransaction(context.Background(), posterUID, mockTx, req, params)
+		require.NoError(t, err)
+		assert.Subset(t, fields, []string{"userIDs", "contactIDs", "contacts"})
+		assert.Equal(t, []string{posterUID}, scrum.UserIDs)
+		for _, id := range []string{contactID, "c2"} {
+			_, m := scrum.GetContactBriefByID(spaceID, id)
+			require.NotNil(t, m, id)
+			assert.True(t, m.HasRole(const4contactus.SpaceMemberRoleContributor), id)
+		}
+		require.NoError(t, scrum.Validate())
+	})
+
 }

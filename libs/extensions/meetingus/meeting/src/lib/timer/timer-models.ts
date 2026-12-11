@@ -3,11 +3,12 @@ import { IMeetingRequest } from '../meeting-request';
 
 // Lightweight stand-in for Firebase Timestamp to avoid pulling in Firebase at build/test time.
 // At runtime the value is either a Firestore Timestamp object or an ISO string.
+// A plain {seconds, nanoseconds} object (e.g. a serialised Timestamp) has no methods.
 interface FirebaseTimestamp {
   readonly seconds: number;
   readonly nanoseconds: number;
-  toDate(): Date;
-  toMillis(): number;
+  toDate?(): Date;
+  toMillis?(): number;
 }
 
 export enum TimerOperationEnum {

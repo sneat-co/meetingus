@@ -3,11 +3,13 @@ package facade4scrumus
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/dalgo/mocks/mock_dal"
 	"github.com/dal-go/record"
+	"github.com/dal-go/record/update"
 	"github.com/sneat-co/meetingus/backend/contactus4meetingus"
 	"github.com/sneat-co/meetingus/backend/dbo4meetingus"
 	"github.com/sneat-co/meetingus/backend/facade4meetingus"
@@ -16,6 +18,8 @@ import (
 	"github.com/sneat-co/meetingus/backend/scrumus/dbo4scrumus"
 	"github.com/sneat-co/sneat-core-modules/spaceus/dal4spaceus"
 	"github.com/sneat-co/sneat-core-modules/spaceus/dbo4spaceus"
+	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/briefs4contactus"
+	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/const4contactus"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/stretchr/testify/assert"
@@ -226,6 +230,53 @@ func TestUpdateLastScrumIDIfNeeded(t *testing.T) {
 		params := newWorkerParams(&dbo4scrumus.Scrum{})
 		err := UpdateLastScrumIDIfNeeded(context.Background(), tx, params)
 		assert.EqualError(t, err, "prev update error")
+	})
+
+	// Yesterday's scrum stored with a member-only roster (sneat.work,
+	// 2026-12-11) used to fail today's add_task on prevScrum.Validate(); it is
+	// repaired and the repair written with the scrumIds.next link.
+	t.Run("existing_scrum_space_prev_scrum_roster_repaired", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		tx := mock_dal.NewMockReadwriteTransaction(ctrl)
+
+		entry := dal4scrumus.NewScrumSpaceEntry(spaceID)
+		entry.Record.SetError(nil)
+		entry.Data.Last = &dbo4spaceus.SpaceMeetingInfo{ID: prevID, Stage: "planning"}
+		getScrumSpace = func(ctx context.Context, tx dal.ReadTransaction, sID coretypes.SpaceID) (dal4scrumus.ScrumSpaceEntry, error) {
+			return entry, nil
+		}
+
+		tx.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r record.Record) error {
+			r.SetError(nil)
+			prev := r.Data().(*dbo4scrumus.Scrum)
+			prev.UserIDs = []string{"u1"}
+			member := &dbo4meetingus.MeetingMemberBrief{}
+			member.Type = briefs4contactus.ContactTypePerson
+			member.Title = "Member"
+			member.UserID = "u1"
+			member.Roles = []string{const4contactus.SpaceMemberRoleMember}
+			prev.AddContact(spaceID, "c1", member)
+			return nil
+		})
+		var prevFields []string
+		tx.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, key *record.Key, updates []update.Update, _ ...dal.Precondition) error {
+				if key.ID == prevID {
+					for _, u := range updates {
+						name := u.FieldName()
+						if name == "" {
+							name = strings.Join(u.FieldPath(), ".")
+						}
+						prevFields = append(prevFields, name)
+					}
+				}
+				return nil
+			}).Times(2)
+
+		params := newWorkerParams(&dbo4scrumus.Scrum{})
+		require.NoError(t, UpdateLastScrumIDIfNeeded(context.Background(), tx, params))
+		assert.Equal(t, []string{"scrumIds.next", "userIDs", "contactIDs", "contacts"}, prevFields)
 	})
 
 	t.Run("existing_scrum_space_validation_error", func(t *testing.T) {

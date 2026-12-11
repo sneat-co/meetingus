@@ -209,6 +209,7 @@ func TestGetMeetingAndSpace(t *testing.T) {
 	})
 
 	t.Run("meeting_not_exists_contactus_success", func(t *testing.T) {
+		member1 := personBrief(uid, const4contactus.SpaceMemberRoleMember)
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
 		tx := mock_dal.NewMockReadwriteTransaction(ctrl)
@@ -227,10 +228,7 @@ func TestGetMeetingAndSpace(t *testing.T) {
 			r.SetError(nil)
 			if sc, ok := r.Data().(*contactus4meetingus.SpaceContacts); ok {
 				sc.Contacts = map[string]*briefs4contactus.ContactBrief{
-					"c1": {
-						Title: "Member 1",
-						Roles: []string{const4contactus.SpaceMemberRoleMember},
-					},
+					"c1": member1,
 					"c2": {
 						Title: "External 1",
 						Roles: []string{}, // Not a space member
@@ -247,5 +245,63 @@ func TestGetMeetingAndSpace(t *testing.T) {
 		meeting := params.Meeting.Data()
 		assert.Equal(t, []string{uid}, meeting.UserIDs)
 		assert.Len(t, meeting.Contacts, 1)
+		// The space member takes part in the meeting, and the roster validates.
+		_, m := meeting.GetContactBriefByID(spaceID, "c1")
+		require.NotNil(t, m)
+		assert.True(t, m.HasRole(const4contactus.SpaceMemberRoleContributor))
+		assert.NoError(t, meeting.Validate())
+		// The contactus brief it was copied from keeps its space roles only.
+		assert.Equal(t, []string{const4contactus.SpaceMemberRoleMember}, member1.Roles)
 	})
+
+	// Production shape of a company space (sneat.work, 2026-12-11): users whose
+	// contactus briefs carry the space role [member] only. A materialised
+	// meeting copied those roles and failed validation with
+	// "user {id=...} is neither participant, spectator or excluded, assigned roles: [member]".
+	t.Run("meeting_not_exists_members_become_participants", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		tx := mock_dal.NewMockReadwriteTransaction(ctrl)
+		tx.EXPECT().GetMulti(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, records []record.Record) error {
+			for _, r := range records {
+				if s, ok := r.Data().(*dbo4spaceus.SpaceDbo); ok {
+					r.SetError(nil)
+					s.UserIDs = []string{uid, "user2", "user3"}
+				} else {
+					r.SetError(record.ErrRecordNotFound)
+				}
+			}
+			return nil
+		})
+		tx.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r record.Record) error {
+			r.SetError(nil)
+			sc := r.Data().(*contactus4meetingus.SpaceContacts)
+			sc.Contacts = map[string]*briefs4contactus.ContactBrief{
+				"c1": personBrief(uid, const4contactus.SpaceMemberRoleMember),
+				// user2 is a space user whose contact is not a "member"
+				"c2": personBrief("user2", const4contactus.SpaceMemberRoleAdmin),
+				// user3 has no contact at all
+			}
+			return nil
+		})
+		params, err := GetMeetingAndSpace(context.Background(), tx, userCtx, spaceID, meetingID, rf)
+		require.NoError(t, err)
+		meeting := params.Meeting.Data()
+		assert.ElementsMatch(t, []string{uid, "user2"}, meeting.UserIDs)
+		for _, id := range []string{"c1", "c2"} {
+			_, m := meeting.GetContactBriefByID(spaceID, id)
+			require.NotNil(t, m, id)
+			assert.True(t, m.HasRole(const4contactus.SpaceMemberRoleContributor), id)
+		}
+		assert.NoError(t, meeting.Validate())
+	})
+}
+
+func personBrief(userID string, roles ...string) *briefs4contactus.ContactBrief {
+	b := &briefs4contactus.ContactBrief{}
+	b.Type = briefs4contactus.ContactTypePerson
+	b.Title = "Person " + userID
+	b.UserID = userID
+	b.Roles = roles
+	return b
 }

@@ -50,7 +50,11 @@ type ToggleTimerResponse struct {
 }
 
 // Validate validates response
+// A response without a timer is valid: stopping a timer that never ran changes nothing.
 func (v *ToggleTimerResponse) Validate() error {
+	if v.Timer == nil {
+		return nil
+	}
 	if err := v.Timer.Validate(); err != nil {
 		return err
 	}

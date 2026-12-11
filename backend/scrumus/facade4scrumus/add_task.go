@@ -10,6 +10,7 @@ import (
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
 	"github.com/dal-go/record/update"
+	"github.com/sneat-co/meetingus/backend/dbo4meetingus"
 	"github.com/sneat-co/meetingus/backend/facade4meetingus"
 	"github.com/sneat-co/meetingus/backend/scrumus/dbo4scrumus"
 	"github.com/sneat-co/sneat-go-core/facade"
@@ -31,16 +32,28 @@ var addTaskInTransaction = func(
 	params.Meeting.Record.SetError(nil)
 	scrum := params.Meeting.Record.Data().(*dbo4scrumus.Scrum)
 
-	scrumUpdates := make([]update.Update, 0, 6)
+	scrumUpdates := make([]update.Update, 0, 9)
 
-	status := scrum.GetOrCreateStatus(request.ContactID)
-	//status.Member.Title = ""
-	if contactBrief, ok := contactusSpace.Data.Contacts[request.ContactID]; ok {
-		status.Member.ID = request.ContactID
-		status.Member.Title = contactBrief.Title
-	} else {
+	contactBrief, ok := contactusSpace.Data.Contacts[request.ContactID]
+	if !ok {
 		err = fmt.Errorf("unknown contact: %s", request.ContactID)
 		return
+	}
+	status := scrum.GetOrCreateStatus(request.ContactID)
+	status.Member.ID = request.ContactID
+	status.Member.Title = contactBrief.Title
+
+	// Whoever posts in a standup takes part in it: the member the task is for
+	// and the posting user become participants of the meeting. A stored scrum
+	// written before participant roles existed is repaired on the way.
+	spaceID := params.Space.ID
+	lookup := dbo4meetingus.ContactLookupFromBriefs(contactusSpace.Data.Contacts)
+	rosterChanged := scrum.RepairUserRoles(spaceID, lookup)
+	if scrum.EnsureParticipant(spaceID, request.ContactID, contactBrief) {
+		rosterChanged = true
+	}
+	if posterContactID, posterBrief := lookup(uid); posterBrief != nil && scrum.EnsureParticipant(spaceID, posterContactID, posterBrief) {
+		rosterChanged = true
 	}
 
 	var tasks []*dbo4scrumus.Task
@@ -102,6 +115,9 @@ var addTaskInTransaction = func(
 		}
 		if request.Type == "qna" {
 			scrumUpdates = append(scrumUpdates, update.ByFieldName("questionsCount", dal.Increment(1)))
+		}
+		if rosterChanged {
+			scrumUpdates = append(scrumUpdates, scrum.RosterUpdates()...)
 		}
 		if err = tx.Update(ctx, params.Meeting.Key, scrumUpdates); err != nil {
 			return nil, fmt.Errorf("failed to update scrum record: %v", err)
