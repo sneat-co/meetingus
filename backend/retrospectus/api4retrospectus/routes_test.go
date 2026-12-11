@@ -29,4 +29,8 @@ func TestRegisterHttpRoutes(t *testing.T) {
 	for _, route := range expectedRoutes {
 		assert.True(t, routes[route], "Route %s should be registered", route)
 	}
+	// Every retro route verifies a JSON body, and the client posts one to each
+	// (retrospective.service.ts). A GET or DELETE here would need body-less
+	// verify options, as scrum's delete_task did (sneat.work, 2026-12-11).
+	assert.Len(t, routes, len(expectedRoutes), "an unlisted route: check its method and verify options")
 }
