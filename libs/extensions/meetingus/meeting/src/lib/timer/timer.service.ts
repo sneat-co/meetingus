@@ -1,5 +1,4 @@
-import { Inject, Injectable, inject } from '@angular/core';
-// import { Timestamp } from '@firebase/firestore-types';
+import { Inject, Injectable, Signal, inject, signal } from '@angular/core';
 
 import { takeUntil } from 'rxjs/operators';
 import {
@@ -30,10 +29,42 @@ export interface IMeetingTimerService {
   toggleMeetingTimer(request: IMeetingTimerRequest): Observable<ITimerResponse>;
 }
 
+/** Milliseconds since the epoch of a timer's `at`: an ISO string or a Firestore Timestamp. */
+export function timerAtToMillis(at: ITimerState['at']): number | undefined {
+  if (!at) {
+    return undefined;
+  }
+  if (typeof at === 'string') {
+    const ms = Date.parse(at);
+    return isNaN(ms) ? undefined : ms;
+  }
+  if (typeof at.toMillis === 'function') {
+    return at.toMillis();
+  }
+  if (Number.isFinite(at.seconds)) {
+    const nanos = Number.isFinite(at.nanoseconds) ? at.nanoseconds : 0;
+    return at.seconds * 1000 + Math.floor(nanos / 1e6);
+  }
+  return undefined;
+}
+
+/** Whole seconds elapsed since `at`, never negative (clock skew). */
+function secondsSince(at: ITimerState['at']): number {
+  const ms = timerAtToMillis(at);
+  return ms === undefined
+    ? 0
+    : Math.max(0, Math.round((Date.now() - ms) / 1000));
+}
+
 export class Timer {
   private tick = new ReplaySubject<ITimerState>(1);
 
   public readonly onTick = this.tick.asObservable();
+
+  private readonly $tickState = signal<ITimerState>({});
+
+  /** The same states as onTick, as a signal: for zoneless consumers. */
+  public readonly tickState: Signal<ITimerState> = this.$tickState.asReadonly();
 
   private state?: ITimerState;
   private prevState?: ITimerState;
@@ -60,70 +91,52 @@ export class Timer {
     this.released();
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  public updateTimerState(__timerState?: ITimerState): ITimerState {
-    // console.log('Timer.updateTimerState()', { ...timerState }, { ...this.state });
-    throw new Error('Not implemented - temporary disabled');
-    // if (!timerState) {
-    // 	this.state = {};
-    // 	this.tick.next(this.state);
-    // 	return this.state;
-    // }
-    // timerState = timerState || {};
-    // try {
-    // 	const prevState = this.state;
-    // 	const prevAt =
-    // 		prevState && typeof prevState.at === 'string'
-    // 			? Timestamp.fromDate(new Date(prevState.at))
-    // 			: (prevState?.at as Timestamp);
-    // 	const { elapsedSeconds } = timerState;
-    // 	const at =
-    // 		typeof timerState.at === 'string'
-    // 			? Timestamp.fromDate(new Date(timerState.at))
-    // 			: timerState.at;
-    // 	if (at?.nanoseconds && prevAt?.nanoseconds !== at.nanoseconds) {
-    // 		this.state = {
-    // 			...timerState,
-    // 			isToggling: this.state?.isToggling,
-    // 			status: this.state?.isToggling
-    // 				? this.state?.status
-    // 				: timerState.status,
-    // 			elapsedSeconds:
-    // 				timerState.status === TimerStatusEnum.active
-    // 					? (elapsedSeconds || 0) +
-    // 					(new Date().getTime() / 1000 - at.seconds)
-    // 					: timerState?.elapsedSeconds,
-    // 		};
-    // 	}
-    // 	if (isNaN(this.state?.elapsedSeconds as number)) {
-    // 		console.log('this.state.elapsedSeconds is NaN');
-    // 	}
-    // 	switch (this.state?.status) {
-    // 		case undefined:
-    // 		case TimerStatusEnum.active:
-    // 			if (prevState?.status !== TimerStatusEnum.active) {
-    // 				this.startTicking();
-    // 			} else {
-    // 				this.emitTick();
-    // 			}
-    // 			break;
-    // 		case TimerStatusEnum.stopped:
-    // 			if (prevState?.status !== TimerStatusEnum.stopped) {
-    // 				this.stopTicking();
-    // 			} else {
-    // 				this.emitTick();
-    // 			}
-    // 			break;
-    // 		default:
-    // 			this.emitTick();
-    // 	}
-    // } catch (e) {
-    // 	this.errorLogger.logError(e, 'Failed to update timer state', {
-    // 		feedback: false,
-    // 		show: false,
-    // 	});
-    // }
-    // return this.state || {};
+  /**
+   * Applies the server's timer state: the `timer` of a toggle response or of
+   * the meeting record (e.g. a scrum document). `at` is when the server last
+   * changed the timer, an ISO string (JSON) or a Firestore Timestamp
+   * ({seconds, nanoseconds}); while the timer is active the seconds since
+   * then are added to the stored elapsed seconds. While a local toggle is in
+   * flight the optimistic state is kept: the toggle response settles it.
+   * No state (a meeting whose timer never ran) reads as stopped.
+   */
+  public updateTimerState(timerState?: ITimerState): ITimerState {
+    if (this.state?.isToggling) {
+      return this.state;
+    }
+    if (!timerState) {
+      this.state = {};
+    } else {
+      const sinceAt =
+        timerState.status === TimerStatusEnum.active
+          ? secondsSince(timerState.at)
+          : 0;
+      const { activeMemberId } = timerState;
+      let { secondsByMember } = timerState;
+      if (activeMemberId && sinceAt) {
+        secondsByMember = {
+          ...secondsByMember,
+          [activeMemberId]: (secondsByMember?.[activeMemberId] ?? 0) + sinceAt,
+        };
+      }
+      this.state = {
+        ...timerState,
+        isToggling: false,
+        elapsedSeconds: (timerState.elapsedSeconds ?? 0) + sinceAt,
+        secondsByMember,
+      };
+    }
+    if (this.state.status === TimerStatusEnum.active) {
+      if (this.intervalSubscription && !this.intervalSubscription.closed) {
+        this.emitTick();
+      } else {
+        this.startTicking();
+      }
+    } else {
+      this.unsubscribeInterval();
+      this.emitTick();
+    }
+    return this.state;
   }
 
   public startTimer(member?: string): Observable<never> {
@@ -141,6 +154,7 @@ export class Timer {
   public toggleTimer(member?: string): Observable<never> {
     let operation: TimerOperation;
     switch (this.state?.status) {
+      case undefined: // a timer that never ran is stopped
       case TimerStatusEnum.stopped:
       case TimerStatusEnum.paused:
         operation = TimerOperationEnum.start;
@@ -336,6 +350,7 @@ export class Timer {
       state.isToggling !== lastTick.isToggling
     ) {
       this.lastTick = state;
+      this.$tickState.set(state);
       this.tick.next(state);
     }
   }

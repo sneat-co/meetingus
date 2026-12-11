@@ -3,6 +3,7 @@ package facade4meetingus
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
@@ -131,12 +132,17 @@ var GetMeetingAndSpace = func(ctx context.Context, tx dal.ReadwriteTransaction, 
 		if err := tx.Get(ctx, contactusSpace.Record); err != nil {
 			return params, fmt.Errorf("failed to get contactus team record: %w", err)
 		}
-		meeting.UserIDs = team.UserIDs
+		// The roster of a not-yet-stored meeting: every space member takes part.
+		// Contactus briefs carry space roles only (a company-space member has
+		// [member]), so each one is given the participant meeting role, and each
+		// space user is listed with the contact that carries that role.
+		meeting.UserIDs = slices.Clone(team.UserIDs)
 		for contactID, teamMember := range contactusSpace.Data.Contacts {
 			if teamMember.IsSpaceMember() {
-				meeting.AddContact(spaceID, contactID, &dbo4meetingus.MeetingMemberBrief{ContactBrief: *teamMember})
+				meeting.EnsureParticipant(spaceID, contactID, teamMember)
 			}
 		}
+		meeting.RepairUserRoles(spaceID, dbo4meetingus.ContactLookupFromBriefs(contactusSpace.Data.Contacts))
 	}
 	return
 }

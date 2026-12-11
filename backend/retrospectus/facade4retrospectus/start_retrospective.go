@@ -136,11 +136,12 @@ func StartRetrospective(ctx facade.ContextWithUser, request StartRetrospectiveRe
 						MaxVotesPerUser: dbo4retrospectus.DefaultMaxVotesPerUser,
 					},
 				}
+				// Space members take part; contactus briefs carry space roles only,
+				// so each is given the participant meeting role.
 				for contactID, contact := range params.SpaceModuleEntry.Data.GetContactBriefsByRoles(const4contactus.SpaceMemberRoleMember) {
-					retrospective.AddContact(team.ID, contactID, &dbo4meetingus.MeetingMemberBrief{
-						ContactBrief: *contact,
-					})
+					retrospective.EnsureParticipant(team.ID, contactID, contact)
 				}
+				retrospective.RepairUserRoles(team.ID, dbo4meetingus.ContactLookupFromBriefs(params.SpaceModuleEntry.Data.Contacts))
 			} else {
 				if retrospective.TimeStarted != nil { // Already started
 					return nil

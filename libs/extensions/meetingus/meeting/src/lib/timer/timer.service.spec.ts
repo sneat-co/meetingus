@@ -182,20 +182,6 @@ describe('Timer', () => {
     });
   });
 
-  describe('updateTimerState', () => {
-    it('should throw "Not implemented" error', () => {
-      expect(() => timer.updateTimerState()).toThrow(
-        'Not implemented - temporary disabled',
-      );
-    });
-
-    it('should throw "Not implemented" error with state', () => {
-      expect(() =>
-        timer.updateTimerState({ status: TimerStatusEnum.active }),
-      ).toThrow('Not implemented - temporary disabled');
-    });
-  });
-
   describe('startTimer', () => {
     it('should return observable', () => {
       const result = timer.startTimer();
@@ -361,12 +347,13 @@ describe('Timer', () => {
       expect(observable).toBeDefined();
     });
 
-    it('should throw error for unexpected timer status', async () => {
+    it('should throw error for an unknown timer status', async () => {
+      timer.updateTimerState({ status: 'bogus' as TimerStatusEnum });
       try {
         await lastValueFrom(timer.toggleTimer());
         throw new Error('Should have thrown error');
       } catch (err) {
-        expect(err).toContain('Unexpected timer status');
+        expect(err).toContain('Unexpected timer status: bogus');
       }
     });
 

@@ -74,15 +74,15 @@ func ToggleTimer(ctx facade.ContextWithUser, params ToggleParams) (response Togg
 			now := time.Now()
 
 			meeting := workerParams.Meeting.Data()
+			// A meeting whose timer never ran has none: it reads as stopped, and
+			// the response carries no timer until an operation creates one.
+			response.Timer = meeting.Timer
 			timer := meeting.Timer
 			if timer == nil {
 				timer = &dbo4meetingus.Timer{}
-				meeting.Timer = timer
 			}
 
-			isActive := meeting.Timer.Status == TimerStatusActive
-
-			response.Timer = meeting.Timer
+			isActive := timer.Status == TimerStatusActive
 
 			setMemberDuration := func(seconds int) {
 				if timer.SecondsByMember == nil {
@@ -133,6 +133,15 @@ func ToggleTimer(ctx facade.ContextWithUser, params ToggleParams) (response Togg
 
 			timer.At = now
 			timer.By = dbmodels.ByUser{UID: uid}
+			meeting.Timer = timer
+			response.Timer = timer
+
+			// A stored meeting may predate participant roles; repair it so it
+			// validates, and persist the repair with the timer.
+			rosterRepaired, err := RepairStoredRoster(ctx, tx, request.SpaceID, meeting)
+			if err != nil {
+				return err
+			}
 
 			if params.BeforeSafe != nil {
 				if err = params.BeforeSafe(ctx, tx, workerParams); err != nil {
@@ -140,16 +149,20 @@ func ToggleTimer(ctx facade.ContextWithUser, params ToggleParams) (response Togg
 				}
 			}
 
-			if record, ok := workerParams.Meeting.Record.(interface{ Validate() error }); ok {
-				if err = record.Validate(); err != nil {
-					return fmt.Errorf("meeting record validation failed: %w", err)
-				}
+			// Validate the meeting fields this worker writes: timer and roster.
+			// (This used to assert Validate on the record envelope, which has
+			// none, so nothing was validated. The extension record as a whole is
+			// not validated here: a not-yet-started retrospective has no stage.)
+			if err = meeting.Validate(); err != nil {
+				return fmt.Errorf("meeting record validation failed: %w", err)
 			}
 
-			// This should be before updating or creating scrum record as it fetches other recs and will fail otherwise
-
 			if workerParams.Meeting.Record.Exists() {
-				err = tx.Update(ctx, workerParams.Meeting.Key, []update.Update{update.ByFieldName("timer", timer)})
+				updates := []update.Update{update.ByFieldName("timer", timer)}
+				if rosterRepaired {
+					updates = append(updates, meeting.RosterUpdates()...)
+				}
+				err = tx.Update(ctx, workerParams.Meeting.Key, updates)
 				if err != nil {
 					return fmt.Errorf("failed to update meeting record: %w", err)
 				}

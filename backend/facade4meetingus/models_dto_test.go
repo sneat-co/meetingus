@@ -24,6 +24,7 @@ func TestToggleTimerResponse_Validate(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "valid_active", timer: validTimer(), wantErr: false},
+		{name: "no_timer", timer: nil, wantErr: false}, // stopping a timer that never ran
 		{name: "missing_status", timer: &dbo4meetingus.Timer{By: dbmodels.ByUser{UID: "user1"}, At: time.Now()}, wantErr: true},
 		{name: "unknown_status", timer: &dbo4meetingus.Timer{Status: "bogus", By: dbmodels.ByUser{UID: "user1"}, At: time.Now()}, wantErr: true},
 	}

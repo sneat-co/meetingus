@@ -75,7 +75,7 @@ func createTeamSpace(t *testing.T, ownerUID, title string) coretypes.SpaceID {
 // member:
 //   - the uid is added to spaces/{id}.userIDs,
 //   - the uid is added to spaces/{id}/ext/contactus.userIDs and a contact brief
-//     carrying the uid + member/contributor roles is added there,
+//     carrying the uid + the member role is added there,
 //   - a space brief is added to the user record.
 //
 // Returns the contact id used (which becomes the scrum member id).
@@ -92,9 +92,11 @@ func seedSpaceMembership(t *testing.T, spaceID coretypes.SpaceID, u authUser, co
 			return err
 		}
 
+		// The roles the join flow persists for a space member: [member] only.
+		// (This seed used to add "contributor" too, which hid that a scrum
+		// materialised from such a roster failed validation in production.)
 		roles := []string{
 			const4contactus.SpaceMemberRoleMember,
-			const4contactus.SpaceMemberRoleContributor,
 		}
 		firstName, lastName := person.DeductNamesFromFullName(u.fullName)
 

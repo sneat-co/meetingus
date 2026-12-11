@@ -71,10 +71,19 @@ func UpdateLastScrumIDIfNeeded(
 			return
 		}
 		if prevScrum.ScrumIDs == nil || prevScrum.ScrumIDs.Next == "" {
+			// The previous scrum may have been stored before participant roles
+			// existed: repair it rather than fail today's scrum on yesterday's record.
+			var rosterRepaired bool
+			if rosterRepaired, err = facade4meetingus.RepairStoredRoster(ctx, tx, params.Space.ID, &prevScrum.Meeting); err != nil {
+				return
+			}
 			if err = prevScrum.Validate(); err != nil {
 				return
 			}
 			prevScrumUpdates := []update.Update{update.ByFieldName("scrumIds.next", scrumID)}
+			if rosterRepaired {
+				prevScrumUpdates = append(prevScrumUpdates, prevScrum.RosterUpdates()...)
+			}
 			if err = tx.Update(ctx, prevScrumKey, prevScrumUpdates); err != nil {
 				return
 			}

@@ -5,8 +5,10 @@ import (
 	"strings"
 
 	"github.com/sneat-co/meetingus/backend/facade4meetingus"
+	"github.com/sneat-co/sneat-core-modules/spaceus/dto4spaceus"
 	"github.com/sneat-co/sneat-go-core/apicore"
 	"github.com/sneat-co/sneat-go-core/apicore/verify"
+	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/strongo/validation"
 )
 
@@ -33,10 +35,11 @@ func toggleTimerEndpoint(params facade4meetingus.Params, requestValidator func(r
 		if err != nil {
 			return
 		}
-		var request facade4meetingus.ToggleTimerRequest
-		if err = apicore.DecodeRequestBody(w, r, &request); err != nil {
+		var body toggleTimerBody
+		if err = apicore.DecodeRequestBody(w, r, &body); err != nil {
 			return
 		}
+		request := body.toRequest()
 		if requestValidator != nil {
 			if err = requestValidator(request); err != nil {
 				apicore.ReturnError(ctx, w, r, err)
@@ -53,4 +56,43 @@ func toggleTimerEndpoint(params facade4meetingus.Params, requestValidator func(r
 		apicore.ReturnJSON(ctx, w, r, http.StatusOK, err, response)
 
 	}
+}
+
+// toggleTimerBody is the wire body of the toggle timer endpoints. The Angular
+// Timer (@sneat/extension-meetingus-ui) posts
+//
+//	{ "spaceID": ..., "meeting": ..., "operation": ..., "member": ... }
+//
+// while facade4meetingus.ToggleTimerRequest names the fields "meetingID" and
+// "members"; decoding the body straight into it lost the meeting ID and every
+// toggle failed validation. Both spellings are accepted, the canonical first.
+type toggleTimerBody struct {
+	SpaceID   coretypes.SpaceID `json:"spaceID"`
+	MeetingID string            `json:"meetingID"`
+	Meeting   string            `json:"meeting"`
+	Operation string            `json:"operation"`
+	Members   string            `json:"members"`
+	Member    string            `json:"member"`
+}
+
+// Validate satisfies facade.Request for apicore.DecodeRequestBody; the mapped
+// request is validated by the facade.
+func (toggleTimerBody) Validate() error { return nil }
+
+func (v toggleTimerBody) toRequest() facade4meetingus.ToggleTimerRequest {
+	request := facade4meetingus.ToggleTimerRequest{
+		Request: facade4meetingus.Request{
+			SpaceRequest: dto4spaceus.SpaceRequest{SpaceID: v.SpaceID},
+			MeetingID:    v.MeetingID,
+		},
+		Operation: v.Operation,
+		Member:    v.Members,
+	}
+	if request.MeetingID == "" {
+		request.MeetingID = v.Meeting
+	}
+	if request.Member == "" {
+		request.Member = v.Member
+	}
+	return request
 }

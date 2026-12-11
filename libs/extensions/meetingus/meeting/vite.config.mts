@@ -61,10 +61,10 @@ export default defineConfig({
       reporter: ['text', 'json', 'json-summary', 'html', 'lcov'],
       include: ['src/**/*.ts'],
       exclude: ['src/**/*.spec.ts', 'src/**/test-setup.ts', 'src/**/index.ts'],
-      // Re-measured when the video room moved in from sneat-apps (statements
-      // 94.27, branches 88.29, functions 90.81, lines 96.44), each floored
-      // and less one point, so coverage cannot drop unnoticed.
-      thresholds: { lines: 95, statements: 93, branches: 87, functions: 89 },
+      // Re-measured with the timer state fix (statements 95.08, branches
+      // 89.87, functions 93.86, lines 97.25), each floored and less one
+      // point, so coverage cannot drop unnoticed.
+      thresholds: { lines: 96, statements: 94, branches: 88, functions: 92 },
     },
     server: {
       deps: {
