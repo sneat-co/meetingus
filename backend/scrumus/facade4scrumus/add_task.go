@@ -41,7 +41,13 @@ var addTaskInTransaction = func(
 	}
 	status := scrum.GetOrCreateStatus(request.ContactID)
 	status.Member.ID = request.ContactID
+	// A person contact written by contactus usually has names and no title
+	// (sneat.work, 2026-12-11): a status with no member title fails validation.
+	// (ContactBrief.GetTitle is not used: it panics on a contact with no names.)
 	status.Member.Title = contactBrief.Title
+	if status.Member.Title == "" && contactBrief.Names != nil {
+		status.Member.Title = contactBrief.Names.GetFullName()
+	}
 
 	// Whoever posts in a standup takes part in it: the member the task is for
 	// and the posting user become participants of the meeting. A stored scrum
