@@ -17,6 +17,7 @@ import (
 	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/briefs4contactus"
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/stretchr/testify/assert"
+	"github.com/strongo/strongoapp/person"
 	"go.uber.org/mock/gomock"
 )
 
@@ -114,8 +115,9 @@ func TestSetMetric(t *testing.T) {
 
 		runMeetingWorker = func(ctx context.Context, userCtx facade.UserContext, request facade4meetingus.Request, recordFactory facade4meetingus.RecordFactory, worker facade4meetingus.Worker) error {
 			metrics := []*dbo4spaceus.SpaceMetric{{ID: metricID, Mode: "personal", Type: "bool"}}
+			// Shaped as contactus writes a person: names, no title.
 			contacts := map[string]*briefs4contactus.ContactBrief{
-				contactID: {Title: "Contact One"},
+				contactID: {Names: &person.NameFields{FirstName: "Contact", LastName: "One"}},
 			}
 			scrum := &dbo4scrumus.Scrum{}
 			params := setupWorkerParams(scrum, metrics, contacts)
