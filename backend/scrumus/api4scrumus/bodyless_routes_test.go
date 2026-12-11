@@ -36,6 +36,7 @@ func TestBodylessRoutesRequireNoBody(t *testing.T) {
 		handler(httptest.NewRecorder(), httptest.NewRequest(method, path, nil))
 		require.NotNil(t, got, "%s %s did not verify the request", method, path)
 		assert.Zero(t, got.MinimumContentLength(), "%s %s requires a body the client does not send", method, path)
+		assert.True(t, got.AuthenticationRequired(), "%s %s must still require a signed-in user", method, path)
 		checked++
 	})
 	assert.Equal(t, 2, checked, "GET /v0/scrum and DELETE /v0/scrum/delete_task")
