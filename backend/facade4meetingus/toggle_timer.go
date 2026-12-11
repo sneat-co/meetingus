@@ -138,7 +138,10 @@ func ToggleTimer(ctx facade.ContextWithUser, params ToggleParams) (response Togg
 
 			// A stored meeting may predate participant roles; repair it so it
 			// validates, and persist the repair with the timer.
-			rosterRepaired := meeting.RepairUserRoles(request.SpaceID, nil)
+			rosterRepaired, err := RepairStoredRoster(ctx, tx, request.SpaceID, meeting)
+			if err != nil {
+				return err
+			}
 
 			if params.BeforeSafe != nil {
 				if err = params.BeforeSafe(ctx, tx, workerParams); err != nil {

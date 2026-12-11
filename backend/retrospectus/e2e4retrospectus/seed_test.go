@@ -95,9 +95,10 @@ func seedSpaceMembership(t *testing.T, spaceID coretypes.SpaceID, u authUser, co
 			return err
 		}
 
+		// The roles the join flow persists for a space member: [member] only, so
+		// starting a retrospective must make members participants itself.
 		roles := []string{
 			const4contactus.SpaceMemberRoleMember,
-			const4contactus.SpaceMemberRoleContributor,
 		}
 		firstName, lastName := person.DeductNamesFromFullName(u.fullName)
 

@@ -28,6 +28,9 @@ type ContactLookup = func(userID string) (contactID string, brief *briefs4contac
 // (e.g. the contactus space record's Contacts).
 func ContactLookupFromBriefs(contacts map[string]*briefs4contactus.ContactBrief) ContactLookup {
 	return func(userID string) (string, *briefs4contactus.ContactBrief) {
+		if userID == "" {
+			return "", nil
+		}
 		for id, brief := range contacts {
 			if brief != nil && brief.UserID == userID {
 				return id, brief
@@ -58,6 +61,9 @@ func makeParticipant(m *MeetingMemberBrief) bool {
 
 // rosterContactByUserID returns the roster contact linked to a user, or nil.
 func (v *Meeting) rosterContactByUserID(userID string) *MeetingMemberBrief {
+	if userID == "" {
+		return nil
+	}
 	for _, m := range v.Contacts {
 		if m != nil && m.UserID == userID {
 			return m
@@ -73,6 +79,17 @@ func (v *Meeting) addUserID(userID string) bool {
 	}
 	v.UserIDs = append(slices.Clone(v.UserIDs), userID)
 	return true
+}
+
+// HasUnrosteredUser reports whether userIDs lists a user with no roster
+// contact: RepairUserRoles needs a ContactLookup to keep such a user.
+func (v *Meeting) HasUnrosteredUser() bool {
+	for _, uid := range v.UserIDs {
+		if v.rosterContactByUserID(uid) == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // EnsureParticipant puts a space contact on the meeting roster as a participant
@@ -104,6 +121,9 @@ func (v *Meeting) EnsureParticipant(spaceID coretypes.SpaceID, contactID string,
 //   - a listed user with no roster contact is added as a participant from
 //     lookup (when given) or, with no contact to carry a role, dropped from userIDs.
 //
+// Pass a nil lookup only when HasUnrosteredUser is false or the space's
+// contacts were checked: with none, every unrostered user is dropped.
+//
 // It reports whether the meeting changed; RosterUpdates persists the result.
 func (v *Meeting) RepairUserRoles(spaceID coretypes.SpaceID, lookup ContactLookup) (changed bool) {
 	for _, m := range v.Contacts {
@@ -118,6 +138,7 @@ func (v *Meeting) RepairUserRoles(spaceID coretypes.SpaceID, lookup ContactLooku
 		}
 	}
 	userIDs := make([]string, 0, len(v.UserIDs))
+	dropped := false
 	for _, uid := range v.UserIDs {
 		if v.rosterContactByUserID(uid) != nil {
 			userIDs = append(userIDs, uid)
@@ -131,9 +152,12 @@ func (v *Meeting) RepairUserRoles(spaceID coretypes.SpaceID, lookup ContactLooku
 				continue
 			}
 		}
-		changed = true // a user with no contact can hold no meeting role
+		dropped = true // a user with no contact can hold no meeting role
 	}
-	v.UserIDs = userIDs
+	if dropped {
+		v.UserIDs = userIDs
+		changed = true
+	}
 	return changed
 }
 

@@ -41,8 +41,9 @@ export function timerAtToMillis(at: ITimerState['at']): number | undefined {
   if (typeof at.toMillis === 'function') {
     return at.toMillis();
   }
-  if (typeof at.seconds === 'number') {
-    return at.seconds * 1000 + Math.floor((at.nanoseconds ?? 0) / 1e6);
+  if (Number.isFinite(at.seconds)) {
+    const nanos = Number.isFinite(at.nanoseconds) ? at.nanoseconds : 0;
+    return at.seconds * 1000 + Math.floor(nanos / 1e6);
   }
   return undefined;
 }

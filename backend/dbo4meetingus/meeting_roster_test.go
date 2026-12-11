@@ -139,3 +139,32 @@ func TestMeeting_RosterUpdates(t *testing.T) {
 	}
 	assert.Equal(t, []string{"userIDs", "contactIDs", const4contactus.ContactsField}, names)
 }
+
+func TestMeeting_HasUnrosteredUser(t *testing.T) {
+	m := meetingWithMemberOnlyRoster("u1")
+	assert.False(t, m.HasUnrosteredUser())
+	m.UserIDs = append(m.UserIDs, "u2")
+	assert.True(t, m.HasUnrosteredUser())
+}
+
+// An empty user ID must never match a userless contact.
+func TestRoster_emptyUserIDMatchesNoContact(t *testing.T) {
+	lookup := ContactLookupFromBriefs(map[string]*briefs4contactus.ContactBrief{"c1": contactBrief("")})
+	id, brief := lookup("")
+	assert.Empty(t, id)
+	assert.Nil(t, brief)
+
+	m := &Meeting{}
+	m.UserIDs = []string{""}
+	m.AddContact(rosterSpaceID, "c1", &MeetingMemberBrief{ContactBrief: *contactBrief("")})
+	assert.True(t, m.HasUnrosteredUser())
+	assert.True(t, m.RepairUserRoles(rosterSpaceID, lookup))
+	assert.Empty(t, m.UserIDs)
+}
+
+// A repair that changes nothing leaves userIDs as it found it, nil included.
+func TestMeeting_RepairUserRoles_noOpKeepsNilUserIDs(t *testing.T) {
+	m := &Meeting{}
+	assert.False(t, m.RepairUserRoles(rosterSpaceID, nil))
+	assert.Nil(t, m.UserIDs)
+}

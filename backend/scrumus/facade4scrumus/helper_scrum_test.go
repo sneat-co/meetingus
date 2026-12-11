@@ -279,6 +279,33 @@ func TestUpdateLastScrumIDIfNeeded(t *testing.T) {
 		assert.Equal(t, []string{"scrumIds.next", "userIDs", "contactIDs", "contacts"}, prevFields)
 	})
 
+	t.Run("existing_scrum_space_prev_scrum_roster_read_error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		tx := mock_dal.NewMockReadwriteTransaction(ctrl)
+
+		entry := dal4scrumus.NewScrumSpaceEntry(spaceID)
+		entry.Record.SetError(nil)
+		entry.Data.Last = &dbo4spaceus.SpaceMeetingInfo{ID: prevID, Stage: "planning"}
+		getScrumSpace = func(ctx context.Context, tx dal.ReadTransaction, sID coretypes.SpaceID) (dal4scrumus.ScrumSpaceEntry, error) {
+			return entry, nil
+		}
+		gomock.InOrder(
+			// The previous scrum lists a user with no roster contact...
+			tx.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, r record.Record) error {
+				r.SetError(nil)
+				r.Data().(*dbo4scrumus.Scrum).UserIDs = []string{"u2"}
+				return nil
+			}),
+			// ...so the space's contactus record is read, and that fails.
+			tx.EXPECT().Get(gomock.Any(), gomock.Any()).Return(errors.New("contactus unavailable")),
+		)
+
+		params := newWorkerParams(&dbo4scrumus.Scrum{})
+		err := UpdateLastScrumIDIfNeeded(context.Background(), tx, params)
+		require.ErrorContains(t, err, "contactus unavailable")
+	})
+
 	t.Run("existing_scrum_space_validation_error", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()

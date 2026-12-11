@@ -277,6 +277,8 @@ describe('Timer state', () => {
       [{ seconds: NOW / 1000, nanoseconds: 0 }, NOW],
       [{ seconds: NOW / 1000 }, NOW],
       [{ nanoseconds: 1 }, undefined],
+      [{ seconds: NaN, nanoseconds: 0 }, undefined],
+      [{ seconds: NOW / 1000, nanoseconds: NaN }, NOW],
     ])('%j -> %s', (at, expected) => {
       expect(timerAtToMillis(at as ITimerState['at'])).toBe(expected);
     });

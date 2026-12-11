@@ -488,6 +488,39 @@ func TestToggleTimer_Operations(t *testing.T) {
 		assert.True(t, member.HasRole(const4contactus.SpaceMemberRoleContributor))
 	})
 
+	// A listed user with no roster contact needs the contactus record; a failed
+	// read fails the toggle rather than dropping the user.
+	t.Run("start_timer_roster_contactus_read_error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		db, tx := setupMockDB(t, ctrl)
+
+		meeting := &dbo4meetingus.Meeting{}
+		meeting.UserIDs = []string{uid}
+		meetingKey := dbo4meetingus.NewMeetingKey(spaceID, rf.ExtensionID(), meetingID)
+		meetingRec := record.NewRecordWithData(meetingKey, meeting)
+		meetingRec.SetError(nil)
+		origGetMeetingAndSpace := GetMeetingAndSpace
+		t.Cleanup(func() { GetMeetingAndSpace = origGetMeetingAndSpace })
+		GetMeetingAndSpace = func(ctx context.Context, tx dal.ReadwriteTransaction, userCtx facade.UserContext, sID coretypes.SpaceID, mID string, rf RecordFactory) (WorkerParams, error) {
+			return WorkerParams{Meeting: NewWorkerMeeting(meetingKey, meetingRec)}, nil
+		}
+		tx.EXPECT().Get(gomock.Any(), gomock.Any()).Return(errors.New("contactus unavailable"))
+
+		ctx := facade.NewContextWithUserID(facade.WithSneatDB(context.Background(), dal.NewDB(db)), uid)
+		_, err := ToggleTimer(ctx, ToggleParams{
+			Params: Params{RecordFactory: rf},
+			Request: ToggleTimerRequest{
+				Operation: TimerOpStart,
+				Request: Request{
+					SpaceRequest: dto4spaceus.SpaceRequest{SpaceID: spaceID},
+					MeetingID:    meetingID,
+				},
+			},
+		})
+		require.ErrorContains(t, err, "contactus unavailable")
+	})
+
 	t.Run("unknown_operation", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
