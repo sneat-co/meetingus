@@ -16,7 +16,10 @@ var deleteTask = facade4scrumus.DeleteTask
 
 // httpDeleteTask is an API endpoint that delete a task
 func httpDeleteTask(w http.ResponseWriter, r *http.Request) {
-	ctx, err := apicore.VerifyRequestAndCreateUserContext(w, r, verify.DefaultJsonWithAuthRequired)
+	// A DELETE with its parameters in the query and no body: verifying it as a
+	// JSON request failed every delete with "'Content-Length' should be greater
+	// then 2, got 0" (sneat.work, 2026-12-11).
+	ctx, err := apicore.VerifyRequestAndCreateUserContext(w, r, verify.NoContentAuthRequired)
 	if err != nil {
 		httpserver.HandleError(ctx, err, "httpDeleteTask", w, r)
 		return
