@@ -17,6 +17,7 @@ func TestContactTitle(t *testing.T) {
 		{name: "title", contact: &briefs4contactus.ContactBrief{Title: "Team Lead", Names: &person.NameFields{FirstName: "Ann"}}, want: "Team Lead"},
 		{name: "names_only", contact: &briefs4contactus.ContactBrief{Names: &person.NameFields{FirstName: "Standup", LastName: "Tester"}}, want: "Standup Tester"},
 		{name: "first_name_only", contact: &briefs4contactus.ContactBrief{Names: &person.NameFields{FirstName: "Ann"}}, want: "Ann"},
+		{name: "blank_title", contact: &briefs4contactus.ContactBrief{Title: "  ", Names: &person.NameFields{FirstName: "Ann"}}, want: "Ann"},
 		{name: "no_title_no_names", contact: &briefs4contactus.ContactBrief{}, want: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -99,8 +99,7 @@ func TestAddComment(t *testing.T) {
 		ctx := facade.NewContextWithUserID(facade.WithSneatDB(context.Background(), dal.NewDB(mockBackend)), "u1")
 
 		getUser = func(ctx context.Context, tx dal.ReadSession, user dbo4userus.UserEntry) error {
-			// A user record stores first and last names; FullName may be empty.
-			user.Data.Names = &person.NameFields{FirstName: "Test", LastName: "User"}
+			user.Data.Names = &person.NameFields{FullName: "Test User"}
 			return nil
 		}
 
@@ -118,7 +117,8 @@ func TestAddComment(t *testing.T) {
 		ctx := facade.NewContextWithUserID(facade.WithSneatDB(context.Background(), dal.NewDB(mockBackend)), "u1")
 
 		getUser = func(ctx context.Context, tx dal.ReadSession, user dbo4userus.UserEntry) error {
-			user.Data.Names = &person.NameFields{FullName: "Test User"}
+			// A user record stores first and last names; FullName may be empty.
+			user.Data.Names = &person.NameFields{FirstName: "Test", LastName: "User"}
 			return nil
 		}
 

@@ -395,38 +395,31 @@ func TestAddTaskInTransaction(t *testing.T) {
 	// Contactus writes a person contact with names and no title, as sneat.work's
 	// did on 2026-12-11: the status member is titled from the names. (Fixtures
 	// that set a Title hid this.)
-	for _, tc := range []struct {
-		name, wantTitle string
-		names           *person.NameFields
-	}{
-		{name: "names_only_contact", wantTitle: "Standup Tester", names: &person.NameFields{FirstName: "Standup", LastName: "Tester"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			const posterUID = "u1"
-			poster := &briefs4contactus.ContactBrief{Type: briefs4contactus.ContactTypePerson, Names: tc.names}
-			poster.UserID = posterUID
-			poster.Roles = []string{const4contactus.SpaceMemberRoleMember}
+	t.Run("names_only_contact", func(t *testing.T) {
+		const posterUID = "u1"
+		poster := &briefs4contactus.ContactBrief{Type: briefs4contactus.ContactTypePerson, Names: &person.NameFields{FirstName: "Standup", LastName: "Tester"}}
+		poster.UserID = posterUID
+		poster.Roles = []string{const4contactus.SpaceMemberRoleMember}
 
-			scrum := &dbo4scrumus.Scrum{}
-			params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{contactID: poster})
-			meetingExists = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key) (bool, error) {
-				return false, nil
-			}
-			updateLastScrumIDIfNeeded = func(ctx context.Context, tx dal.ReadwriteTransaction, params facade4meetingus.WorkerParams) error {
-				return nil
-			}
-			mockTx := mock_dal.NewMockReadwriteTransaction(ctrl)
-			mockTx.EXPECT().Set(gomock.Any(), gomock.Any()).Return(nil)
+		scrum := &dbo4scrumus.Scrum{}
+		params := setupParams(scrum, map[string]*briefs4contactus.ContactBrief{contactID: poster})
+		meetingExists = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key) (bool, error) {
+			return false, nil
+		}
+		updateLastScrumIDIfNeeded = func(ctx context.Context, tx dal.ReadwriteTransaction, params facade4meetingus.WorkerParams) error {
+			return nil
+		}
+		mockTx := mock_dal.NewMockReadwriteTransaction(ctrl)
+		mockTx.EXPECT().Set(gomock.Any(), gomock.Any()).Return(nil)
 
-			req := AddTaskRequest{
-				TaskRequest: TaskRequest{ContactID: contactID, Type: "done", Task: "t1"},
-				Title:       "Shipped the standup fix",
-			}
-			_, err := addTaskInTransaction(context.Background(), posterUID, mockTx, req, params)
-			require.NoError(t, err)
-			assert.Equal(t, tc.wantTitle, scrum.Statuses[contactID].Member.Title)
-		})
-	}
+		req := AddTaskRequest{
+			TaskRequest: TaskRequest{ContactID: contactID, Type: "done", Task: "t1"},
+			Title:       "Shipped the standup fix",
+		}
+		_, err := addTaskInTransaction(context.Background(), posterUID, mockTx, req, params)
+		require.NoError(t, err)
+		assert.Equal(t, "Standup Tester", scrum.Statuses[contactID].Member.Title)
+	})
 
 	// A stored scrum: the poster, posting for another member, is not on its
 	// roster yet; both become participants and the roster is written with the task.
