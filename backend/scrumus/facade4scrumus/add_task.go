@@ -41,7 +41,7 @@ var addTaskInTransaction = func(
 	}
 	status := scrum.GetOrCreateStatus(request.ContactID)
 	status.Member.ID = request.ContactID
-	status.Member.Title = contactBrief.Title
+	status.Member.Title = contactTitle(contactBrief)
 
 	// Whoever posts in a standup takes part in it: the member the task is for
 	// and the posting user become participants of the meeting. A stored scrum

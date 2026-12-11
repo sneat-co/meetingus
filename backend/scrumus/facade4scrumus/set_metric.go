@@ -95,7 +95,7 @@ func setPersonalMetric(p setMetricParams, contactusSpace *contactus4meetingus.Sp
 	status = &dbo4scrumus.MemberStatus{
 		Member: dbo4scrumus.ScrumMember{
 			ID:    teamMemberContactID,
-			Title: teamMember.Title,
+			Title: contactTitle(teamMember),
 		},
 		Metrics: make([]*dbo4scrumus.MetricRecord, 0, 1),
 	}

@@ -63,7 +63,7 @@ func AddComment(ctx facade.ContextWithUser, request AddCommentRequest) (comment 
 				Message: request.Message,
 				By: &dbmodels.ByUser{
 					UID:   uid,
-					Title: user.Data.Names.FullName,
+					Title: fullName(user.Data.Names),
 				},
 			}
 
