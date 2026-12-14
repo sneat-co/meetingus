@@ -36,6 +36,9 @@ func MoveRetroItem(ctx facade.ContextWithUser, request MoveRetroItemRequest) (er
 		} else if !retrospectiveRecord.Exists() {
 			return fmt.Errorf("retrospective not found by id: %v-%v", request.SpaceID, request.MeetingID)
 		}
+		if err = errIfFinished(retrospective); err != nil {
+			return err
+		}
 		if err = dbo4retrospectus.MoveRetroItem(retrospective.Items, request.Item, request.From, request.To); err != nil {
 			return err
 		}

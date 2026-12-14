@@ -19,6 +19,7 @@ func TestRegisterHttpRoutes(t *testing.T) {
 		"POST:/v0/retrospective/toggle_member_timer",
 		"POST:/v0/retrospective/start_retrospective",
 		"POST:/v0/retrospective/start_retro_review",
+		"POST:/v0/retrospective/finish_retrospective",
 		"POST:/v0/retrospective/vote_item",
 		"POST:/v0/retrospective/add_retro_item",
 		"POST:/v0/retrospective/delete_retro_item",
