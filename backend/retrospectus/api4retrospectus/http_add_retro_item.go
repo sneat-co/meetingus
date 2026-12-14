@@ -17,7 +17,7 @@ func httpPostAddRetroItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request := facade4retrospectus.AddRetroItemRequest{}
-	if err := apicore.DecodeRequestBody(w, r, &request); err != nil {
+	if err := decodeRetroRequest(w, r, &request, &request.Request); err != nil {
 		return
 	}
 	response, err := addRetroItem(ctx, request)

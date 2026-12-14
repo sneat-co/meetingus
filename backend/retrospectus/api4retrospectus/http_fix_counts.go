@@ -17,7 +17,7 @@ func httpPostFixCounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request := facade4retrospectus.FixCountsRequest{}
-	if err := apicore.DecodeRequestBody(w, r, &request); err != nil {
+	if err := decodeRetroRequest(w, r, &request, &request.RetroRequest); err != nil {
 		return
 	}
 	err = fixCounts(ctx, request)

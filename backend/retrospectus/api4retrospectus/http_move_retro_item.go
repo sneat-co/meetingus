@@ -17,7 +17,7 @@ func httpPostMoveRetroItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request := facade4retrospectus.MoveRetroItemRequest{}
-	if err = apicore.DecodeRequestBody(w, r, &request); err != nil {
+	if err = decodeRetroRequest(w, r, &request, &request.Request); err != nil {
 		return
 	}
 	err = moveRetroItem(ctx, request)

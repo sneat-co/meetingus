@@ -17,7 +17,7 @@ func httpPostStartRetrospective(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request := facade4retrospectus.StartRetrospectiveRequest{}
-	if err := apicore.DecodeRequestBody(w, r, &request); err != nil {
+	if err := decodeRetroRequest(w, r, &request, &request.RetroRequest); err != nil {
 		return
 	}
 	response, isNew, err := startRetrospective(ctx, request)
