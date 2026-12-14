@@ -13,8 +13,8 @@ import (
 	"github.com/sneat-co/sneat-core-modules/spaceus/dto4spaceus"
 	"github.com/sneat-co/sneat-core-modules/userus/dbo4userus"
 	"github.com/sneat-co/sneat-go-core/facade"
-	"github.com/strongo/strongoapp/person"
 	"github.com/stretchr/testify/assert"
+	"github.com/strongo/strongoapp/person"
 	"go.uber.org/mock/gomock"
 )
 
