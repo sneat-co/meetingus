@@ -32,6 +32,7 @@ func TestEndpoints_AuthFailure(t *testing.T) {
 		{"fix_counts", httpPostFixCounts, "/v0/retrospective/fix_counts"},
 		{"move_retro_item", httpPostMoveRetroItem, "/v0/retrospective/move_retro_item"},
 		{"start_retro_review", httpPostStartRetroReview, "/v0/retrospective/start_retro_review"},
+		{"finish_retrospective", httpPostFinishRetrospective, "/v0/retrospective/finish_retrospective"},
 		{"start_retrospective", httpPostStartRetrospective, "/v0/retrospective/start_retrospective"},
 		{"vote_item", httpPostVoteItem, "/v0/retrospective/vote_item"},
 	}
@@ -64,6 +65,7 @@ func TestEndpoints_DecodeError(t *testing.T) {
 		{"fix_counts", httpPostFixCounts, "/v0/retrospective/fix_counts"},
 		{"move_retro_item", httpPostMoveRetroItem, "/v0/retrospective/move_retro_item"},
 		{"start_retro_review", httpPostStartRetroReview, "/v0/retrospective/start_retro_review"},
+		{"finish_retrospective", httpPostFinishRetrospective, "/v0/retrospective/finish_retrospective"},
 		{"start_retrospective", httpPostStartRetrospective, "/v0/retrospective/start_retrospective"},
 		{"vote_item", httpPostVoteItem, "/v0/retrospective/vote_item"},
 	}
@@ -85,6 +87,7 @@ func TestEndpoints_Success(t *testing.T) {
 	origFix := fixCounts
 	origMove := moveRetroItem
 	origStartReview := startRetroReview
+	origFinish := finishRetrospective
 	origStartRetro := startRetrospective
 	origVote := voteItem
 
@@ -95,6 +98,7 @@ func TestEndpoints_Success(t *testing.T) {
 		fixCounts = origFix
 		moveRetroItem = origMove
 		startRetroReview = origStartReview
+		finishRetrospective = origFinish
 		startRetrospective = origStartRetro
 		voteItem = origVote
 	})
@@ -141,6 +145,21 @@ func TestEndpoints_Success(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/v0/retrospective/move_retro_item", bytes.NewBufferString(`{"spaceID":"s1","meetingID":"m1","item":"i1","from":{"type":"good","parent":"p1","index":1},"to":{"type":"bad","parent":"p1","index":2}}`))
 		r.Header.Set("Content-Type", "application/json")
 		httpPostMoveRetroItem(w, r)
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.True(t, called)
+	})
+
+	t.Run("finish_retrospective", func(t *testing.T) {
+		called := false
+		finishRetrospective = func(ctx facade.ContextWithUser, request facade4retrospectus.RetroRequest) (facade4retrospectus.RetrospectiveResponse, error) {
+			called = true
+			assert.Equal(t, "m1", request.MeetingID)
+			return facade4retrospectus.RetrospectiveResponse{ID: "m1"}, nil
+		}
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/v0/retrospective/finish_retrospective", bytes.NewBufferString(`{"spaceID":"s1","meetingID":"m1"}`))
+		r.Header.Set("Content-Type", "application/json")
+		httpPostFinishRetrospective(w, r)
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.True(t, called)
 	})

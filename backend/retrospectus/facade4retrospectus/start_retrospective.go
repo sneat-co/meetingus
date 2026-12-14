@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
@@ -15,8 +16,10 @@ import (
 	dbo4spaceus2 "github.com/sneat-co/sneat-core-modules/spaceus/dbo4spaceus"
 	dbo4userus2 "github.com/sneat-co/sneat-core-modules/userus/dbo4userus"
 	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/const4contactus"
+	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/sneat-co/sneat-go-core/models/dbmodels"
+	"github.com/strongo/validation"
 )
 
 // StartRetrospective starts retro
@@ -57,7 +60,9 @@ func StartRetrospective(ctx facade.ContextWithUser, request StartRetrospectiveRe
 					activeRetroID = retroSpace.Data.Active.ID
 				}
 				if activeRetroID == "" {
-					request.MeetingID = params.Started.Format("2006-01-02")
+					if request.MeetingID, err = pickNewRetroID(ctx, tx, request.SpaceID, params.Started); err != nil {
+						return err
+					}
 
 					retroSpace.Data.Active = &dbo4spaceus2.SpaceMeetingInfo{
 						ID:      request.MeetingID,
@@ -193,6 +198,35 @@ func StartRetrospective(ctx facade.ContextWithUser, request StartRetrospectiveRe
 		return
 	}
 	return &RetrospectiveResponse{ID: request.MeetingID, Data: retrospective}, isNewRetrospective, err
+}
+
+// maxRetrosPerDay bounds the meeting IDs pickNewRetroID tries for one day:
+// <date>, <date>-2 … <date>-9 (so IDs still sort by date, then by number).
+const maxRetrosPerDay = 9
+
+// pickNewRetroID returns the meeting ID for a retrospective started on the
+// given day: the first of <date>, <date>-2, … that has no meeting yet or whose
+// meeting has not finished (that one is resumed, as before finishing existed).
+var pickNewRetroID = func(ctx context.Context, tx dal.ReadwriteTransaction, spaceID coretypes.SpaceID, started time.Time) (string, error) {
+	date := started.Format("2006-01-02")
+	for n := 1; n <= maxRetrosPerDay; n++ {
+		id := date
+		if n > 1 {
+			id = fmt.Sprintf("%s-%d", date, n)
+		}
+		retro := new(dbo4retrospectus.Retrospective)
+		rec := record.NewRecordWithData(dbo4retrospectus.NewSpaceRetrospectiveKey(spaceID, id), retro)
+		if err := txGetRetrospective(ctx, tx, rec); err != nil {
+			if record.IsNotFound(err) {
+				return id, nil
+			}
+			return "", fmt.Errorf("failed to check retrospective %s: %w", id, err)
+		}
+		if !rec.Exists() || retro.TimeFinished == nil || retro.TimeFinished.IsZero() {
+			return id, nil
+		}
+	}
+	return "", validation.NewErrBadRequestFieldValue("meetingID", fmt.Sprintf("%d retrospectives already finished on %s", maxRetrosPerDay, date))
 }
 
 type userRetroItems struct {

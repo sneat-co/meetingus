@@ -537,10 +537,11 @@ func TestStartRetrospective(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		mockTx := mock_dal.NewMockReadwriteTransaction(ctrl)
 		mockTx.EXPECT().GetMulti(gomock.Any(), gomock.Any()).Return(nil)
+		// Read twice: pickNewRetroID checks the day's ID, then the start reads it.
 		mockTx.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, rec record.Record) error {
 			rec.SetError(record.ErrRecordNotFound)
 			return nil
-		})
+		}).Times(2)
 
 		params := newTestSpaceParams("s1", "u1")
 		runSpaceWorker = func(ctx facade.ContextWithUser, spaceID coretypes.SpaceID, worker func(context.Context, dal.ReadwriteTransaction, *contactus4meetingus.SpaceWorkerParams) error) error {
@@ -566,6 +567,26 @@ func TestStartRetrospective(t *testing.T) {
 		assert.NoError(t, err)
 		assert.True(t, isNew)
 		assert.Equal(t, "2026-01-01", resp.ID)
+	})
+
+	t.Run("upcoming_retro_pick_id_error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		mockTx := mock_dal.NewMockReadwriteTransaction(ctrl)
+		mockTx.EXPECT().GetMulti(gomock.Any(), gomock.Any()).Return(nil)
+		mockTx.EXPECT().Get(gomock.Any(), gomock.Any()).Return(errors.New("get error"))
+
+		params := newTestSpaceParams("s1", "u1")
+		runSpaceWorker = func(ctx facade.ContextWithUser, spaceID coretypes.SpaceID, worker func(context.Context, dal.ReadwriteTransaction, *contactus4meetingus.SpaceWorkerParams) error) error {
+			return worker(ctx, mockTx, params)
+		}
+		getRetroSpaceEntry = func(ctx context.Context, tx dal.ReadTransaction, spaceID coretypes.SpaceID) (dal4retrospectus.RetroSpaceEntry, error) {
+			return dal4retrospectus.RetroSpaceEntry{Data: &dbo4retrospectus.RetroSpaceDbo{}}, nil
+		}
+
+		req := validReq
+		req.MeetingID = UpcomingRetrospectiveID
+		_, _, err := StartRetrospective(ctx, req)
+		assert.ErrorContains(t, err, "get error")
 	})
 
 	t.Run("tx_get_error_is_not_found", func(t *testing.T) {

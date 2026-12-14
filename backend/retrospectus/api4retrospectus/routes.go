@@ -14,6 +14,7 @@ func RegisterHttpRoutes(handle extension.HTTPHandleFunc) {
 
 	handle(http.MethodPost, "/v0/retrospective/start_retrospective", httpPostStartRetrospective)
 	handle(http.MethodPost, "/v0/retrospective/start_retro_review", httpPostStartRetroReview)
+	handle(http.MethodPost, "/v0/retrospective/finish_retrospective", httpPostFinishRetrospective)
 
 	handle(http.MethodPost, "/v0/retrospective/vote_item", httpPostVoteItem)
 
