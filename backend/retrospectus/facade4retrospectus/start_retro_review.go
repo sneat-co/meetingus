@@ -23,6 +23,9 @@ func StartRetroReview(ctx facade.ContextWithUser, request RetroRequest) (respons
 	err = runRetroWorker(ctx, ctx.User(), request,
 		func(ctx context.Context, tx dal.ReadwriteTransaction, params facade4meetingus.WorkerParams) error {
 			retrospective := params.Meeting.Record.Data().(*dbo4retrospectus.Retrospective)
+			if err := errIfFinished(retrospective); err != nil {
+				return err
+			}
 			retrospective.Stage = dbo4retrospectus.StageReview
 			now := time.Now()
 			retrospective.TimeLastAction = &now

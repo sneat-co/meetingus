@@ -43,6 +43,9 @@ func VoteItem(ctx facade.ContextWithUser, request VoteItemRequest) error {
 	err := runRetroWorker(ctx, userCtx, request.Request,
 		func(ctx context.Context, tx dal.ReadwriteTransaction, params facade4meetingus.WorkerParams) error {
 			retrospective := params.Meeting.Record.Data().(*dbo4retrospectus.Retrospective)
+			if err := errIfFinished(retrospective); err != nil {
+				return err
+			}
 			nodesByID, err := retrospective.GetMapOfRetroItemsByID()
 			if err != nil {
 				return err

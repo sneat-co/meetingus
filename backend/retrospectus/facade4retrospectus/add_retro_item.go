@@ -189,6 +189,8 @@ func addRetroItemToSpaceRetro(ctx facade.ContextWithUser, request AddRetroItemRe
 			retrospective.Stage = dbo4retrospectus.StageReview
 			retrospective.Settings.MaxVotesPerUser = 5
 			retrospective.TimeLastAction = &response.TimeCreated
+		} else if err = errIfFinished(retrospective); err != nil {
+			return err
 		}
 
 		if retrospective.Items == nil {

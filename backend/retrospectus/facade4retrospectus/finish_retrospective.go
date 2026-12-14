@@ -43,3 +43,13 @@ func FinishRetrospective(ctx facade.ContextWithUser, request RetroRequest) (resp
 		})
 	return
 }
+
+// errIfFinished refuses a change to a finished retrospective: its board is
+// read-only, and StartRetroReview would otherwise pull members' new personal
+// drafts into it (and clear them from their personal documents).
+func errIfFinished(retrospective *dbo4retrospectus.Retrospective) error {
+	if retrospective.TimeFinished != nil && !retrospective.TimeFinished.IsZero() {
+		return validation.NewErrBadRequestFieldValue("meetingID", "retrospective is finished")
+	}
+	return nil
+}
