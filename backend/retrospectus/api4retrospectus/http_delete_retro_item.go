@@ -17,7 +17,7 @@ func httpPostDeleteRetroItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request := facade4retrospectus.RetroItemRequest{}
-	if err := apicore.DecodeRequestBody(w, r, &request); err != nil {
+	if err := decodeRetroRequest(w, r, &request, &request.Request); err != nil {
 		return
 	}
 	err = deleteRetroItem(ctx, request)

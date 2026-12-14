@@ -17,7 +17,7 @@ func httpPostStartRetroReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request := facade4retrospectus.RetroRequest{}
-	if err = apicore.DecodeRequestBody(w, r, &request); err != nil {
+	if err = decodeRetroRequest(w, r, &request, &request); err != nil {
 		return
 	}
 	response, err := startRetroReview(ctx, request)
