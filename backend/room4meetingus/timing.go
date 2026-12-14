@@ -4,6 +4,7 @@ package room4meetingus
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
@@ -177,9 +178,30 @@ func (s *Service) readTiming(ctx context.Context, tx dal.ReadTransaction, loc Lo
 	}
 	if queue.Exists() {
 		q := queue.Data().(*SweepRecord)
-		if q.Product != g.Product || q.SpaceID != g.SpaceID || q.MeetingID != g.MeetingID || q.Epoch != g.Epoch || q.DueAt.IsZero() || q.Due != dueKey(q.Product, q.DueAt, sweepID(loc, g.Epoch)) || q.ParkedAt != nil {
+		if q.Product != g.Product || q.SpaceID != g.SpaceID || q.MeetingID != g.MeetingID || q.Epoch != g.Epoch || q.DueAt.IsZero() || !matchesSweepDueKey(q.Product, q.DueAt, sweepID(loc, g.Epoch), q.Due) || q.ParkedAt != nil {
 			return z, ErrInvalidRequest
 		}
 	}
 	return timingSnapshot{room: room, gate: g, gateRecord: gr, queue: queue, schedule: sched}, nil
+}
+
+// matchesSweepDueKey accounts for Firestore preserving only microseconds in
+// timestamp fields. The queue key is text and retains its full precision.
+func matchesSweepDueKey(product string, at time.Time, id, key string) bool {
+	if key == dueKey(product, at, id) {
+		return true
+	}
+	if !at.Equal(at.Truncate(time.Microsecond)) {
+		return false
+	}
+	stamp, ok := strings.CutPrefix(key, product+"|")
+	if !ok {
+		return false
+	}
+	stamp, ok = strings.CutSuffix(stamp, "~"+id)
+	if !ok {
+		return false
+	}
+	value, err := time.Parse(sweepDueTimeFormat, stamp)
+	return err == nil && key == dueKey(product, value, id) && value.Truncate(time.Microsecond).Equal(at)
 }

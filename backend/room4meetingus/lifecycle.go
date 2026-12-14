@@ -256,6 +256,8 @@ func cleanupBackoff(n int) time.Duration {
 	return min(d, cleanupBackoffMax)
 }
 
+const sweepDueTimeFormat = "20060102T150405.000000000Z"
+
 // dueKey orders sweep records by due time, then id (fixed-width UTC time).
 // dueKey is a queue row's due key: the product, then the due time, then the
 // row id. Each product's rows are one contiguous range of the single-field
@@ -264,7 +266,7 @@ func cleanupBackoff(n int) time.Duration {
 // product's rows; no composite index). Product ids are [a-z0-9] and sort
 // before '|'.
 func dueKey(product string, at time.Time, id string) string {
-	return product + "|" + at.UTC().Format("20060102T150405.000000000Z") + "~" + id
+	return product + "|" + at.UTC().Format(sweepDueTimeFormat) + "~" + id
 }
 
 // dueRange is the range of a product's due keys: from its first key, up to
