@@ -14,7 +14,6 @@ import (
 	"github.com/sneat-co/meetingus/backend/retrospectus/dal4retrospectus"
 	"github.com/sneat-co/meetingus/backend/retrospectus/dbo4retrospectus"
 	dbo4spaceus2 "github.com/sneat-co/sneat-core-modules/spaceus/dbo4spaceus"
-	dbo4userus2 "github.com/sneat-co/sneat-core-modules/userus/dbo4userus"
 	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/const4contactus"
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
@@ -68,7 +67,6 @@ func StartRetrospective(ctx facade.ContextWithUser, request StartRetrospectiveRe
 						ID:      request.MeetingID,
 						Started: &params.Started,
 					}
-					retroSpace.Data.UpcomingRetro = nil
 					teamChanged = true
 				} else {
 					request.MeetingID = activeRetroID
@@ -106,14 +104,8 @@ func StartRetrospective(ctx facade.ContextWithUser, request StartRetrospectiveRe
 				isNewRetrospective = true
 			}
 
-			var usersWithRetroItems map[string]userRetroItems
-
-			if isNewRetrospective && retroSpace.Data.UpcomingRetro != nil {
-				if usersWithRetroItems, err = getUsersWithRetroItems(ctx, tx, team, retroSpace); err != nil {
-					return err
-				}
-			}
-
+			// Members' private items (users/{uid}/retrospectives/{spaceID}) are not
+			// read here: StartRetroReview (moveRetroItemsFromUsers) moves them onto the board.
 			if teamChanged { // All reads should be before any write in transaction
 				if err = txUpdateSpace(ctx, tx, params.Started, team, []update.Update{
 					update.ByFieldName("activeMeetings.retrospective", request.MeetingID),
@@ -162,27 +154,6 @@ func StartRetrospective(ctx facade.ContextWithUser, request StartRetrospectiveRe
 				}
 			}
 
-			if len(usersWithRetroItems) > 0 {
-				for userID, userRetroItems := range usersWithRetroItems { // TODO: use go routine to run in parallel?
-					if len(userRetroItems.byType) == 0 {
-						continue
-					}
-					retroUserCounts := retrospective.CountsByMemberAndType[userID]
-					if retroUserCounts == nil {
-						retroUserCounts = make(map[string]int, len(userRetroItems.byType))
-					}
-					memberID, _ := retrospective.GetContactBriefByUserID(userID)
-					for itemType, items := range userRetroItems.byType {
-						itemsCount := len(items)
-						retroUserCounts[itemType] = itemsCount
-						retrospectiveUpdates = append(retrospectiveUpdates, update.ByFieldName(
-							fmt.Sprintf("countsByMemberAndType.%v.%v", memberID, itemType),
-							itemsCount,
-						))
-					}
-				}
-			}
-
 			if isNewRetrospective {
 				if err = txCreateRetrospective(ctx, tx, retrospectiveKey, retrospective); err != nil {
 					return err
@@ -227,44 +198,4 @@ var pickNewRetroID = func(ctx context.Context, tx dal.ReadwriteTransaction, spac
 		}
 	}
 	return "", validation.NewErrBadRequestFieldValue("meetingID", fmt.Sprintf("%d retrospectives already finished on %s", maxRetrosPerDay, date))
-}
-
-type userRetroItems struct {
-	//user   *dbo4userus.UserDbo
-	byType dbo4retrospectus.RetroItemsByType
-}
-
-var getUsersWithRetroItems = func(ctx context.Context, tx dal.ReadwriteTransaction, team dbo4spaceus2.SpaceEntry, retroSpace dal4retrospectus.RetroSpaceEntry) (usersWithRetroItemByUserID map[string]userRetroItems, err error) {
-	teamUsersCount := len(team.Data.UserIDs)
-	usersWithRetroItemByUserID = make(map[string]userRetroItems, teamUsersCount)
-	userIDs := make([]string, 0, teamUsersCount)
-	for userID := range retroSpace.Data.UpcomingRetro.ItemsByUserAndType {
-		userIDs = append(userIDs, userID)
-	}
-	userKeys := dbo4userus2.NewUserKeys(userIDs)
-	usersRecords := make([]record.Record, len(userKeys))
-	users := make([]*dbo4userus2.UserDbo, len(userKeys))
-	for i, userKey := range userKeys {
-		users[i] = new(dbo4userus2.UserDbo)
-		usersRecords[i] = record.NewRecordWithData(userKey, users[i])
-	}
-	err = txGetUsers(ctx, tx, usersRecords)
-	if err != nil {
-		return nil, err
-	}
-	for i, userRecord := range usersRecords {
-		if !userRecord.Exists() {
-			continue
-		}
-		teamInfo := users[i].GetUserSpaceInfoByID(team.ID)
-		if teamInfo == nil {
-			continue
-		}
-
-		//if len(teamInfo.RetroItems) == 0 {
-		//	continue
-		//}
-		//usersWithRetroItemByUserID[userIDs[i]] = userRetroItems{user: users[i], byType: teamInfo.RetroItems}
-	}
-	return usersWithRetroItemByUserID, err
 }
