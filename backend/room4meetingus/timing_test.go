@@ -298,6 +298,55 @@ func TestTimingQueuePreservesEarlierWork(t *testing.T) {
 	}
 }
 
+func TestTimingAcceptsFirestorePrecision(t *testing.T) {
+	e, tr, schedule := timingWorld(t)
+	due := e.clk.Now().Add(-time.Second + 123456789*time.Nanosecond)
+	queued := sweepRecord(loc, 1, due)
+	row := queued.Data().(*SweepRecord)
+	// Firestore leaves the text key untouched and truncates its timestamp field.
+	row.DueAt = row.DueAt.Truncate(time.Microsecond)
+	e.put(queued.Key(), row)
+
+	out, err := e.svc.ReconcileRoomTiming(e.ctx, subj, closesAt(schedule))
+	if err != nil || !out.Confirmed || tr.calls != 1 {
+		t.Fatalf("valid persisted timing: %+v, provider calls=%d, error=%v", out, tr.calls, err)
+	}
+	var got SweepRecord
+	e.get(queued.Key(), &got)
+	if !got.DueAt.Equal(row.DueAt) || got.Due != dueKey(row.Product, row.DueAt, sweepID(loc, 1)) {
+		t.Fatalf("earlier due time was lost: %+v", got)
+	}
+	got.Due = dueKey(row.Product, row.DueAt.Add(time.Microsecond), sweepID(loc, 1))
+	e.put(queued.Key(), &got)
+	if _, err := e.svc.ReconcileRoomTiming(e.ctx, subj, closesAt(schedule)); !errors.Is(err, ErrInvalidRequest) || tr.calls != 1 {
+		t.Fatalf("conflicting due time must be refused before the provider call: calls=%d, error=%v", tr.calls, err)
+	}
+}
+
+func TestSweepDueKeyRequiresTheSameRoomAndTime(t *testing.T) {
+	due := time.Date(2026, 12, 14, 20, 45, 0, 123456789, time.UTC)
+	stored := due.Truncate(time.Microsecond)
+	key := dueKey("product", due, "epoch")
+	if !matchesSweepDueKey("product", stored, "epoch", key) || !matchesSweepDueKey("product", due, "epoch", key) {
+		t.Fatal("the original and persisted time must both match")
+	}
+	for _, mismatch := range []struct {
+		product, id, key string
+		at               time.Time
+	}{
+		{"wrong", "epoch", key, stored},
+		{"product", "wrong", key, stored},
+		{"product", "epoch", "product|invalid~epoch", stored},
+		{"product", "epoch", "product|20261214T204500,123456789Z~epoch", stored},
+		{"product", "epoch", key, due.Add(time.Nanosecond)},
+		{"product", "epoch", key, stored.Add(time.Microsecond)},
+	} {
+		if matchesSweepDueKey(mismatch.product, mismatch.at, mismatch.id, mismatch.key) {
+			t.Fatalf("accepted a different queue key: %+v", mismatch)
+		}
+	}
+}
+
 func TestTimingEveryReciprocalField(t *testing.T) {
 	for _, kind := range []string{"room", "gate", "locator", "queue"} {
 		fields := []string{"product", "space", "meeting", "epoch"}
