@@ -16,7 +16,6 @@ import (
 var (
 	getRetroSpaceEntry = dal4retrospectus.GetRetroSpaceEntry
 	getUser            = dal4userus.GetUser
-	txGetUsers         = dal4userus.TxGetUsers
 	runSpaceWorker     = contactus4meetingus.RunSpaceWorker
 )
 

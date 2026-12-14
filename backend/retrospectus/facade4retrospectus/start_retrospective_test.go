@@ -15,7 +15,6 @@ import (
 	"github.com/sneat-co/meetingus/backend/retrospectus/dbo4retrospectus"
 	"github.com/sneat-co/sneat-core-modules/spaceus/dbo4spaceus"
 	"github.com/sneat-co/sneat-core-modules/spaceus/dto4spaceus"
-	dbo4userus2 "github.com/sneat-co/sneat-core-modules/userus/dbo4userus"
 	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/briefs4contactus"
 	"github.com/sneat-co/sneat-ext-contracts/contactus/contactusmodels/const4contactus"
 	"github.com/sneat-co/sneat-go-core/coretypes"
@@ -44,19 +43,15 @@ func newTestSpaceParams(spaceID coretypes.SpaceID, uid string) *contactus4meetin
 func TestStartRetrospective(t *testing.T) {
 	origRunSpaceWorker := runSpaceWorker
 	origGetRetroSpace := getRetroSpaceEntry
-	origTxGetUsers := txGetUsers
 	origTxUpdateSpace := txUpdateSpace
 	origTxCreateRetro := txCreateRetrospective
 	origTxUpdateRetro := txUpdateRetrospective
-	origGetUsersWithRetroItems := getUsersWithRetroItems
 	t.Cleanup(func() {
 		runSpaceWorker = origRunSpaceWorker
 		getRetroSpaceEntry = origGetRetroSpace
-		txGetUsers = origTxGetUsers
 		txUpdateSpace = origTxUpdateSpace
 		txCreateRetrospective = origTxCreateRetro
 		txUpdateRetrospective = origTxUpdateRetro
-		getUsersWithRetroItems = origGetUsersWithRetroItems
 	})
 
 	ctx := facade.NewContextWithUserID(context.Background(), "u1")
@@ -311,36 +306,6 @@ func TestStartRetrospective(t *testing.T) {
 		assert.Equal(t, "m1", resp.ID)
 	})
 
-	t.Run("get_users_with_retro_items_error", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		mockTx := mock_dal.NewMockReadwriteTransaction(ctrl)
-		mockTx.EXPECT().GetMulti(gomock.Any(), gomock.Any()).Return(nil)
-		mockTx.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, rec record.Record) error {
-			rec.SetError(record.ErrRecordNotFound)
-			return nil
-		})
-
-		params := newTestSpaceParams("s1", "u1")
-		runSpaceWorker = func(ctx facade.ContextWithUser, spaceID coretypes.SpaceID, worker func(context.Context, dal.ReadwriteTransaction, *contactus4meetingus.SpaceWorkerParams) error) error {
-			return worker(ctx, mockTx, params)
-		}
-		getRetroSpaceEntry = func(ctx context.Context, tx dal.ReadTransaction, spaceID coretypes.SpaceID) (dal4retrospectus.RetroSpaceEntry, error) {
-			return dal4retrospectus.RetroSpaceEntry{
-				Data: &dbo4retrospectus.RetroSpaceDbo{
-					UpcomingRetro: &dbo4retrospectus.RetrospectiveCounts{
-						ItemsByUserAndType: map[string]map[string]int{"u1": {"good": 1}},
-					},
-				},
-			}, nil
-		}
-		txGetUsers = func(ctx context.Context, tx dal.ReadwriteTransaction, users []record.Record) error {
-			return errors.New("txGetUsers fail")
-		}
-
-		_, _, err := StartRetrospective(ctx, validReq)
-		assert.EqualError(t, err, "txGetUsers fail")
-	})
-
 	t.Run("tx_update_space_error", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		mockTx := mock_dal.NewMockReadwriteTransaction(ctrl)
@@ -492,47 +457,6 @@ func TestStartRetrospective(t *testing.T) {
 		assert.Equal(t, dbo4retrospectus.StageFeedback, resp.Data.Stage)
 	})
 
-	t.Run("getUsersWithRetroItems_success_coverage", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		mockTx := mock_dal.NewMockReadwriteTransaction(ctrl)
-
-		txGetUsers = func(ctx context.Context, tx dal.ReadwriteTransaction, users []record.Record) error {
-			for i, u := range users {
-				switch i {
-				case 0:
-					u.SetError(record.ErrRecordNotFound) // not exists
-				case 1:
-					u.SetError(nil) // teamInfo == nil
-				default:
-					u.SetError(nil)
-					dbo := u.Data().(*dbo4userus2.UserDbo)
-					dbo.Spaces = map[string]*dbo4userus2.UserSpaceBrief{
-						"s1": {},
-					}
-				}
-			}
-			return nil
-		}
-
-		team := dbo4spaceus.NewSpaceEntry("s1")
-		team.Data.UserIDs = []string{"u1", "u2", "u3"}
-		retroSpace := dal4retrospectus.RetroSpaceEntry{
-			Data: &dbo4retrospectus.RetroSpaceDbo{
-				UpcomingRetro: &dbo4retrospectus.RetrospectiveCounts{
-					ItemsByUserAndType: map[string]map[string]int{
-						"u1": {"good": 1},
-						"u2": {"good": 1},
-						"u3": {"good": 1},
-					},
-				},
-			},
-		}
-
-		usersWithItems, err := getUsersWithRetroItems(context.Background(), mockTx, team, retroSpace)
-		assert.NoError(t, err)
-		assert.NotNil(t, usersWithItems)
-	})
-
 	t.Run("upcoming_retro_active_nil", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		mockTx := mock_dal.NewMockReadwriteTransaction(ctrl)
@@ -617,46 +541,4 @@ func TestStartRetrospective(t *testing.T) {
 		assert.NotNil(t, resp)
 	})
 
-	t.Run("with_users_with_retro_items_counts", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		mockTx := mock_dal.NewMockReadwriteTransaction(ctrl)
-		mockTx.EXPECT().GetMulti(gomock.Any(), gomock.Any()).Return(nil)
-		mockTx.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, rec record.Record) error {
-			rec.SetError(record.ErrRecordNotFound)
-			return nil
-		})
-
-		params := newTestSpaceParams("s1", "u1")
-		runSpaceWorker = func(ctx facade.ContextWithUser, spaceID coretypes.SpaceID, worker func(context.Context, dal.ReadwriteTransaction, *contactus4meetingus.SpaceWorkerParams) error) error {
-			return worker(ctx, mockTx, params)
-		}
-		getRetroSpaceEntry = func(ctx context.Context, tx dal.ReadTransaction, spaceID coretypes.SpaceID) (dal4retrospectus.RetroSpaceEntry, error) {
-			return dal4retrospectus.RetroSpaceEntry{
-				Data: &dbo4retrospectus.RetroSpaceDbo{
-					UpcomingRetro: &dbo4retrospectus.RetrospectiveCounts{},
-				},
-			}, nil
-		}
-		getUsersWithRetroItems = func(ctx context.Context, tx dal.ReadwriteTransaction, team dbo4spaceus.SpaceEntry, retroSpace dal4retrospectus.RetroSpaceEntry) (usersWithRetroItemByUserID map[string]userRetroItems, err error) {
-			return map[string]userRetroItems{
-				"empty_user": {byType: nil}, // len == 0
-				"u1": {
-					byType: dbo4retrospectus.RetroItemsByType{
-						"good": []*dbo4retrospectus.RetroItem{{ID: "g1"}},
-					},
-				},
-			}, nil
-		}
-		txUpdateSpace = func(ctx context.Context, tx dal.ReadwriteTransaction, at time.Time, space dbo4spaceus.SpaceEntry, updates []update.Update, opts ...dal.Precondition) error {
-			return nil
-		}
-		txCreateRetrospective = func(ctx context.Context, tx dal.ReadwriteTransaction, key *record.Key, retrospective *dbo4retrospectus.Retrospective) error {
-			return nil
-		}
-
-		resp, isNew, err := StartRetrospective(ctx, validReq)
-		assert.NoError(t, err)
-		assert.True(t, isNew)
-		assert.NotNil(t, resp)
-	})
 }
