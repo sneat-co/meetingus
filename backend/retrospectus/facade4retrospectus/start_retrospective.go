@@ -105,7 +105,7 @@ func StartRetrospective(ctx facade.ContextWithUser, request StartRetrospectiveRe
 			}
 
 			// Members' private items (users/{uid}/retrospectives/{spaceID}) are not
-			// read here: StartRetroReview moves them onto the board.
+			// read here: StartRetroReview (moveRetroItemsFromUsers) moves them onto the board.
 			if teamChanged { // All reads should be before any write in transaction
 				if err = txUpdateSpace(ctx, tx, params.Started, team, []update.Update{
 					update.ByFieldName("activeMeetings.retrospective", request.MeetingID),
