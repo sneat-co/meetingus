@@ -24,6 +24,7 @@ func (x *StageStream) Stop(ctx context.Context, sub c.Subject) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	loc := subjectLocation(sub)
+	defer x.drive(loc)()
 	if err := x.room.bound(loc); err != nil {
 		return err
 	}
@@ -52,6 +53,7 @@ func (x *StageStream) RecoverKnownLocation(ctx context.Context, sub c.Subject) (
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	loc := subjectLocation(sub)
+	defer x.drive(loc)()
 	if err := x.room.bound(loc); err != nil {
 		return StreamRecovery{}, err
 	}

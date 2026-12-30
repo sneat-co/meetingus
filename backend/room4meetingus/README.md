@@ -1374,16 +1374,23 @@ affected shows and coordination between processes using the same provider.
 ### Looking after a running stream from another process
 
 `StageStream.SendPicture` sends the stored stage and a complete look (layout,
-question, footer, backgrounds, portrait or not) to a stream that this process may
-not have started. It stops nothing and remembers nothing, whatever fails. Its
-answer says for each stream whether the provider accepted the picture, surely
-refused it or may have applied it, and who is in it. With nobody to show it sends
-nothing (`ErrNothingOnAir`): the last picture stays, so the host decides whether
-somebody who must leave has to be cut off or the stream stopped.
-`StageStream.StopPortrait` stops only the portrait stream of the current room.
-Only the process that started or resumed a stream uses `Sync`, `SetBanner`,
-`SetLayoutPreset` and `SetQuestionFocus`. The host makes one call at a time for
-one meeting and authorizes each of them.
+question, footer, backgrounds, portrait or not) to a stream that another process
+started. It stops nothing and remembers nothing, whatever fails. Its answer says
+for each stream whether the provider accepted the picture, surely refused it or
+may have applied it, and who is in it; the error (`ErrFeedNotSent`) says only that
+not every stream accepted it. With nobody to show it sends nothing
+(`ErrNothingOnAir`) and the last picture stays: the host cuts off whoever must
+leave, stops the whole broadcast only if that failed, and otherwise raises an
+alert. `StageStream.StopPortrait` stops only the portrait stream, in the room of
+every epoch.
+
+Neither call takes a lock. The host makes one call at a time for one meeting and
+authorizes each of them. The process that drives the stream, or still has a stop
+of it to confirm, refuses both (`ErrStreamDriven`) and uses `Sync`, `SetBanner`,
+`SetLayoutPreset` and `SetQuestionFocus`; no other process uses those. Between
+processes Meetingus cannot know who drives a stream. Before each of its updates
+the driving process therefore reads what the host stored: the layout, and whether
+the portrait was stopped elsewhere, which it passes on with `DropPortrait`.
 
 ### Optional product turn expiry
 

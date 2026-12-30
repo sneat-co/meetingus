@@ -251,7 +251,8 @@ func broadcastEligible(at *c.Attendee, required bool) bool {
 }
 
 // StageStream starts, updates and stops rooms' live streams from their
-// stored stages, one call at a time for every room it serves.
+// stored stages, one call at a time for every room it serves (SendPicture and
+// StopPortrait excepted, see below).
 //
 // It is the ONLY way a host may start a stage stream (Start), and one
 // StageStream in one process must drive all of a deployment's stage streams
@@ -265,8 +266,18 @@ func broadcastEligible(at *c.Attendee, required bool) bool {
 // unverified recovery assumption; activation requires verified cutoff and
 // host recovery rather than relying on in-memory tracking after restart.
 //
-// SendPicture and StopPortrait are the exception: they look after a running
-// stream from any process and leave this memory alone.
+// SendPicture and StopPortrait are the exception. They look after a running
+// stream from a process that does not drive it, and leave this memory alone. A
+// StageStream that drives the stream itself refuses them (ErrStreamDriven).
+// THEY TAKE NO LOCK and are not serialized with anything: Start and Sync hold
+// one lock for every meeting while the provider answers, and a request about one
+// meeting must not wait for another's. The caller makes one call at a time for
+// one meeting, of any method; otherwise an older picture can arrive after a
+// newer one and show somebody who had to leave. Between processes nothing orders
+// the calls, and this package cannot know that another process drives the
+// stream. That one sends its own look with its next Sync, and takes a portrait
+// that StopPortrait stopped for a failed one; tell it with SetLayoutPreset,
+// SetQuestionFocus, Resume or DropPortrait before that Sync.
 //
 // The host calls Sync after every stage change, revocation and presence
 // change. Each retry reads a fresh snapshot; writes after that read can
@@ -296,6 +307,10 @@ type StageStream struct {
 	// Set by Start, Resume or a Sync without either; dropped with the last
 	// tracked room.
 	looks map[Location]*streamLook
+	// driven: per meeting, why SendPicture and StopPortrait are refused here. It
+	// has its own lock, because they do not wait for mu; see drive.
+	drivenMu sync.Mutex
+	driven   map[Location]error
 }
 
 // portraitDoubt: why a room's portrait stream may still run although
@@ -387,17 +402,18 @@ func (lk *streamLook) doubt(room string, d portraitDoubt) {
 	lk.doubts[room] = max(lk.doubts[room], d)
 }
 
-// errNoOrientationStopper: the LiveStreamer cannot stop a portrait stream
-// on its own, so the only way to stop it is StopStream (landscape too).
-var errNoOrientationStopper = errors.New("room4meetingus: the stream provider cannot stop the portrait stream alone")
+// ErrNoPortraitStop: the provider (p.LiveStreamer) cannot stop a portrait
+// stream on its own (p.OrientationStopper), so the only way to stop it is to
+// stop the landscape stream too.
+var ErrNoPortraitStop = errors.New("room4meetingus: the stream provider cannot stop the portrait stream alone")
 
 // stopPortrait stops the room's portrait stream alone, with a fresh context.
-// Without a p.OrientationStopper it returns errNoOrientationStopper, and the
+// Without a p.OrientationStopper it returns ErrNoPortraitStop, and the
 // caller fails closed: StopStream stops landscape and portrait together.
 func (x *StageStream) stopPortrait(ctx context.Context, room string) error {
 	st, ok := x.out.(p.OrientationStopper)
 	if !ok {
-		return errNoOrientationStopper
+		return ErrNoPortraitStop
 	}
 	sctx, cancel := x.room.fresh(ctx)
 	defer cancel()
@@ -494,7 +510,7 @@ func (x *StageStream) start(ctx context.Context, sub c.Subject, overlay string, 
 			if prior.portraitRoom == oa.Room || prior.doubts[oa.Room] != 0 || prior.resume != resumeNone {
 				// A restart replaces the vertical feed too: never leave the
 				// earlier one running with an old picture.
-				if err := x.stopPortrait(ctx, oa.Room); err != nil && (prior.resume == resumeNone || err != errNoOrientationStopper) {
+				if err := x.stopPortrait(ctx, oa.Room); err != nil && (prior.resume == resumeNone || err != ErrNoPortraitStop) {
 					return err
 				}
 			}
@@ -730,6 +746,7 @@ func (x *StageStream) run(ctx context.Context, sub c.Subject, overlay string, st
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	loc := subjectLocation(sub)
+	defer x.drive(loc)()
 	if err := x.room.bound(loc); err != nil {
 		return OnAir{}, err
 	}
