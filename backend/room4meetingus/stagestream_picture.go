@@ -208,7 +208,9 @@ func (x *StageStream) StopPortrait(ctx context.Context, sub c.Subject) error {
 // is reported in OnAir.PortraitUnconfirmed and tried again on the next Sync, and
 // the landscape stream goes on. (Without this call that Sync takes the portrait
 // for a failed one. It then stops it on every Sync, and the whole stream if one
-// of those stops fails.) A StageStream that knows no stream there does nothing.
+// of those stops fails.) Call it only after a StopPortrait that answered nil: a
+// portrait that may still run needs that strict rule, because it can show
+// somebody who had to leave. A StageStream that knows no stream there does nothing.
 // Like Start, it waits for its turn, and callers must authorize the request.
 func (x *StageStream) DropPortrait(sub c.Subject) error {
 	x.mu.Lock()

@@ -486,6 +486,21 @@ func TestSendPictureThroughDaily(t *testing.T) {
 	if err := x.StopPortrait(e.ctx, stageSubject); err != nil {
 		t.Fatal(err)
 	}
+
+	// A real new epoch, and a sweep of the earlier one, whose portrait still runs.
+	e.editGate(func(g *GateRecord) { g.Provider.State = ProviderFailed })
+	e.join(e.mustAdmit("u1", 3))
+	e.tick()
+	current := e.gate(2).RoomName
+	if e.currentEpoch() != 2 || current == room {
+		t.Fatal("no new epoch", current)
+	}
+	for _, status := range []int{http.StatusInternalServerError, http.StatusOK} {
+		script.expect(streamHTTPStep{room: current, action: "stop", status: http.StatusNotFound}, streamHTTPStep{room: room, action: "stop", status: status})
+		if err := x.StopPortrait(e.ctx, stageSubject); (err == nil) != (status == http.StatusOK) {
+			t.Fatal(status, err)
+		}
+	}
 }
 
 // Another process stopped the portrait. The one that drives the stream is told
