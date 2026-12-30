@@ -160,12 +160,18 @@ func onAirSessions(onAir []string, gate *GateRecord, present []p.PresentParticip
 // port may be mounted before that host-bound authorization is implemented
 // and tested; the product binding alone is not caller authorization.
 func (s *Service) OnAirLayout(ctx context.Context, sub c.Subject, overlay string) (OnAir, error) {
+	out, _, err := s.onAirPicture(ctx, sub, overlay)
+	return out, err
+}
+
+// onAirPicture is OnAirLayout, and the user ids of its sessions in their order.
+func (s *Service) onAirPicture(ctx context.Context, sub c.Subject, overlay string) (OnAir, []string, error) {
 	loc := subjectLocation(sub)
 	if err := s.bound(loc); err != nil {
-		return OnAir{}, err
+		return OnAir{}, nil, err
 	}
 	if s.cf.products[loc.Product].Room == RoomPrivateConversation {
-		return OnAir{}, ErrInvalidRequest
+		return OnAir{}, nil, ErrInvalidRequest
 	}
 	var room *RoomRecord
 	var gate *GateRecord
@@ -197,10 +203,10 @@ func (s *Service) OnAirLayout(ctx context.Context, sub c.Subject, overlay string
 		return nil
 	}
 	if err := read(); err != nil {
-		return out, err
+		return out, nil, err
 	}
 	if err := validate(); err != nil {
-		return out, err
+		return out, nil, err
 	}
 	observedEpoch, observedRoom := room.CurrentEpoch, gate.RoomName
 	present, err := s.cf.transport.Presence(ctx, observedRoom)
@@ -208,25 +214,26 @@ func (s *Service) OnAirLayout(ctx context.Context, sub c.Subject, overlay string
 		// Presence may block. A participant can withdraw consent, be removed
 		// or change turns while the provider prepares its response.
 		if err := read(); err != nil {
-			return OnAir{}, err
+			return OnAir{}, nil, err
 		}
 		if err := validate(); err != nil {
-			return out, err
+			return out, nil, err
 		}
 		if room.CurrentEpoch != observedEpoch || gate.RoomName != observedRoom {
-			return out, ErrRoomClosing
+			return out, nil, ErrRoomClosing
 		}
 	}
 	var entitled []string
 	entitled, out.Removed = view.split(s.now())
 	if err != nil {
-		return out, err
+		return out, nil, err
 	}
 	out.Layout.OnAir, out.Missing = onAirSessions(entitled, gate, present)
 	if len(out.Layout.OnAir) == 0 {
-		return out, ErrNothingOnAir
+		return out, nil, ErrNothingOnAir
 	}
-	return out, out.Layout.Validate()
+	shown := slices.DeleteFunc(entitled, func(uid string) bool { return slices.Contains(out.Missing, uid) })
+	return out, shown, out.Layout.Validate()
 }
 
 func broadcastEligible(at *c.Attendee, required bool) bool {
@@ -257,6 +264,9 @@ func broadcastEligible(at *c.Attendee, required bool) bool {
 // or cross-process fencing. Provider MaxDuration cutoff is an
 // unverified recovery assumption; activation requires verified cutoff and
 // host recovery rather than relying on in-memory tracking after restart.
+//
+// SendPicture and StopPortrait are the exception: they look after a running
+// stream from any process and leave this memory alone.
 //
 // The host calls Sync after every stage change, revocation and presence
 // change. Each retry reads a fresh snapshot; writes after that read can
@@ -356,6 +366,17 @@ func (lk *streamLook) layout(l p.StreamLayout, o p.StreamOrientation) p.StreamLa
 		l.Background = lk.portrait
 	}
 	return l
+}
+
+// validate checks what the look adds to the stage, for both orientations.
+func (lk *streamLook) validate() error {
+	for _, o := range []p.StreamOrientation{p.StreamLandscape, p.StreamPortrait} {
+		// One placeholder session: only the look's own fields are checked here.
+		if err := lk.layout(p.StreamLayout{OnAir: []string{"resume-check"}}, o).Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // doubt records why room's portrait may run; a failed start outranks a restart.
@@ -526,12 +547,8 @@ func (x *StageStream) Resume(_ context.Context, sub c.Subject, plan StreamPlan) 
 	if x.room.cf.products[loc.Product].Room == RoomPrivateConversation {
 		return ErrInvalidRequest
 	}
-	check := newLook(plan)
-	for _, o := range []p.StreamOrientation{p.StreamLandscape, p.StreamPortrait} {
-		// One placeholder session: only the plan's own fields are checked here.
-		if err := check.layout(p.StreamLayout{OnAir: []string{"resume-check"}}, o).Validate(); err != nil {
-			return err
-		}
+	if err := newLook(plan).validate(); err != nil {
+		return err
 	}
 	if lk := x.looks[loc]; lk != nil {
 		lk.setPicture(plan)

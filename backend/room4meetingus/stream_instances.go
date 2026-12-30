@@ -46,6 +46,17 @@ func (s *Service) StreamInstanceIDs(ctx context.Context, sub c.Subject) (StreamI
 	if !ok {
 		return StreamInstances{}, ErrNoStreamInstances
 	}
+	room, err := s.currentStreamRoom(ctx, loc)
+	if err != nil {
+		return StreamInstances{}, err
+	}
+	return StreamInstances{Room: room, Landscape: namer.StreamInstanceID(room, p.StreamLandscape),
+		Portrait: namer.StreamInstanceID(room, p.StreamPortrait)}, nil
+}
+
+// currentStreamRoom is the provider room of loc's current epoch, whatever its
+// state, refused when it belongs to another provider account or mode.
+func (s *Service) currentStreamRoom(ctx context.Context, loc Location) (string, error) {
 	var gate *GateRecord
 	err := s.ro(ctx, func(ctx context.Context, tx dal.ReadTransaction) error {
 		room := &RoomRecord{}
@@ -61,12 +72,11 @@ func (s *Service) StreamInstanceIDs(ctx context.Context, sub c.Subject) (StreamI
 		return err
 	})
 	if err != nil {
-		return StreamInstances{}, err
+		return "", err
 	}
 	if gate.Account != s.cf.account || gate.Mode != string(s.cf.mode) {
 		logus.Errorf(ctx, "meetingus stream instances: epoch room belongs to another provider account or mode: session=%s epoch=%d", gate.MeetingID, gate.Epoch)
-		return StreamInstances{}, errProvider
+		return "", errProvider
 	}
-	return StreamInstances{Room: gate.RoomName, Landscape: namer.StreamInstanceID(gate.RoomName, p.StreamLandscape),
-		Portrait: namer.StreamInstanceID(gate.RoomName, p.StreamPortrait)}, nil
+	return gate.RoomName, nil
 }
