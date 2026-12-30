@@ -160,12 +160,18 @@ func onAirSessions(onAir []string, gate *GateRecord, present []p.PresentParticip
 // port may be mounted before that host-bound authorization is implemented
 // and tested; the product binding alone is not caller authorization.
 func (s *Service) OnAirLayout(ctx context.Context, sub c.Subject, overlay string) (OnAir, error) {
+	out, _, err := s.onAirPicture(ctx, sub, overlay)
+	return out, err
+}
+
+// onAirPicture is OnAirLayout, and the user ids of its sessions in their order.
+func (s *Service) onAirPicture(ctx context.Context, sub c.Subject, overlay string) (OnAir, []string, error) {
 	loc := subjectLocation(sub)
 	if err := s.bound(loc); err != nil {
-		return OnAir{}, err
+		return OnAir{}, nil, err
 	}
 	if s.cf.products[loc.Product].Room == RoomPrivateConversation {
-		return OnAir{}, ErrInvalidRequest
+		return OnAir{}, nil, ErrInvalidRequest
 	}
 	var room *RoomRecord
 	var gate *GateRecord
@@ -197,10 +203,10 @@ func (s *Service) OnAirLayout(ctx context.Context, sub c.Subject, overlay string
 		return nil
 	}
 	if err := read(); err != nil {
-		return out, err
+		return out, nil, err
 	}
 	if err := validate(); err != nil {
-		return out, err
+		return out, nil, err
 	}
 	observedEpoch, observedRoom := room.CurrentEpoch, gate.RoomName
 	present, err := s.cf.transport.Presence(ctx, observedRoom)
@@ -208,25 +214,26 @@ func (s *Service) OnAirLayout(ctx context.Context, sub c.Subject, overlay string
 		// Presence may block. A participant can withdraw consent, be removed
 		// or change turns while the provider prepares its response.
 		if err := read(); err != nil {
-			return OnAir{}, err
+			return OnAir{}, nil, err
 		}
 		if err := validate(); err != nil {
-			return out, err
+			return out, nil, err
 		}
 		if room.CurrentEpoch != observedEpoch || gate.RoomName != observedRoom {
-			return out, ErrRoomClosing
+			return out, nil, ErrRoomClosing
 		}
 	}
 	var entitled []string
 	entitled, out.Removed = view.split(s.now())
 	if err != nil {
-		return out, err
+		return out, nil, err
 	}
 	out.Layout.OnAir, out.Missing = onAirSessions(entitled, gate, present)
 	if len(out.Layout.OnAir) == 0 {
-		return out, ErrNothingOnAir
+		return out, nil, ErrNothingOnAir
 	}
-	return out, out.Layout.Validate()
+	shown := slices.DeleteFunc(entitled, func(uid string) bool { return slices.Contains(out.Missing, uid) })
+	return out, shown, out.Layout.Validate()
 }
 
 func broadcastEligible(at *c.Attendee, required bool) bool {
@@ -257,6 +264,23 @@ func broadcastEligible(at *c.Attendee, required bool) bool {
 // or cross-process fencing. Provider MaxDuration cutoff is an
 // unverified recovery assumption; activation requires verified cutoff and
 // host recovery rather than relying on in-memory tracking after restart.
+//
+// That is a stream WITH MEMORY: Start, Sync, SetBanner, SetLayoutPreset,
+// SetQuestionFocus, Resume and Stop, all in one process. A stream can also run
+// WITHOUT MEMORY: StartPlan, then ForgetMeeting, and from then on only SendPicture
+// and StopPortrait, from any process, with a look that the host stores. The caller
+// never uses both ways for one meeting at the same time, and makes one call at a
+// time for one meeting: SendPicture and StopPortrait take no lock, because the
+// others hold one for every meeting while the provider answers. Otherwise an older
+// picture can arrive after a newer one and show somebody who had to leave. Between
+// processes nothing orders the calls.
+//
+// Without memory a start knows nothing of an earlier stream of the meeting and
+// ends nothing of it: neither a portrait that the new one does not have, nor a
+// stream in the room of an earlier epoch. RecoverKnownLocation, from any process,
+// ends every stream of a show: call it before starting again. If it fails, repeat
+// it, not Stop, which would answer ErrStreamNotCleared for ever; ForgetMeeting
+// clears it once a later stream runs.
 //
 // The host calls Sync after every stage change, revocation and presence
 // change. Each retry reads a fresh snapshot; writes after that read can
@@ -358,6 +382,17 @@ func (lk *streamLook) layout(l p.StreamLayout, o p.StreamOrientation) p.StreamLa
 	return l
 }
 
+// validate checks what the look adds to the stage, for both orientations.
+func (lk *streamLook) validate() error {
+	for _, o := range []p.StreamOrientation{p.StreamLandscape, p.StreamPortrait} {
+		// One placeholder session: only the look's own fields are checked here.
+		if err := lk.layout(p.StreamLayout{OnAir: []string{"resume-check"}}, o).Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // doubt records why room's portrait may run; a failed start outranks a restart.
 func (lk *streamLook) doubt(room string, d portraitDoubt) {
 	if lk.doubts == nil {
@@ -366,17 +401,18 @@ func (lk *streamLook) doubt(room string, d portraitDoubt) {
 	lk.doubts[room] = max(lk.doubts[room], d)
 }
 
-// errNoOrientationStopper: the LiveStreamer cannot stop a portrait stream
-// on its own, so the only way to stop it is StopStream (landscape too).
-var errNoOrientationStopper = errors.New("room4meetingus: the stream provider cannot stop the portrait stream alone")
+// ErrNoPortraitStop: the provider (p.LiveStreamer) cannot stop a portrait
+// stream on its own (p.OrientationStopper), so the only way to stop it is to
+// stop the landscape stream too.
+var ErrNoPortraitStop = errors.New("room4meetingus: the stream provider cannot stop the portrait stream alone")
 
 // stopPortrait stops the room's portrait stream alone, with a fresh context.
-// Without a p.OrientationStopper it returns errNoOrientationStopper, and the
+// Without a p.OrientationStopper it returns ErrNoPortraitStop, and the
 // caller fails closed: StopStream stops landscape and portrait together.
 func (x *StageStream) stopPortrait(ctx context.Context, room string) error {
 	st, ok := x.out.(p.OrientationStopper)
 	if !ok {
-		return errNoOrientationStopper
+		return ErrNoPortraitStop
 	}
 	sctx, cancel := x.room.fresh(ctx)
 	defer cancel()
@@ -473,7 +509,7 @@ func (x *StageStream) start(ctx context.Context, sub c.Subject, overlay string, 
 			if prior.portraitRoom == oa.Room || prior.doubts[oa.Room] != 0 || prior.resume != resumeNone {
 				// A restart replaces the vertical feed too: never leave the
 				// earlier one running with an old picture.
-				if err := x.stopPortrait(ctx, oa.Room); err != nil && (prior.resume == resumeNone || err != errNoOrientationStopper) {
+				if err := x.stopPortrait(ctx, oa.Room); err != nil && (prior.resume == resumeNone || err != ErrNoPortraitStop) {
 					return err
 				}
 			}
@@ -526,12 +562,8 @@ func (x *StageStream) Resume(_ context.Context, sub c.Subject, plan StreamPlan) 
 	if x.room.cf.products[loc.Product].Room == RoomPrivateConversation {
 		return ErrInvalidRequest
 	}
-	check := newLook(plan)
-	for _, o := range []p.StreamOrientation{p.StreamLandscape, p.StreamPortrait} {
-		// One placeholder session: only the plan's own fields are checked here.
-		if err := check.layout(p.StreamLayout{OnAir: []string{"resume-check"}}, o).Validate(); err != nil {
-			return err
-		}
+	if err := newLook(plan).validate(); err != nil {
+		return err
 	}
 	if lk := x.looks[loc]; lk != nil {
 		lk.setPicture(plan)

@@ -424,7 +424,7 @@ func TestPortraitFailureWithoutStopperFailsClosed(t *testing.T) {
 	}
 	e.setStage(stageChange(0, "u1"))
 	oa, err := x.StartPlan(e.ctx, stageSubject, verticalPlan())
-	if !errors.Is(err, errNoOrientationStopper) || !errors.Is(err, ErrStreamStopped) || !oa.VerticalStopped {
+	if !errors.Is(err, ErrNoPortraitStop) || !errors.Is(err, ErrStreamStopped) || !oa.VerticalStopped {
 		t.Fatal(err)
 	}
 	if !slices.Equal(f.cmds(), []string{"start", "start-portrait", "stop"}) {
