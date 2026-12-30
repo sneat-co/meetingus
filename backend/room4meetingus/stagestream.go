@@ -278,7 +278,9 @@ func broadcastEligible(at *c.Attendee, required bool) bool {
 // Without memory a start knows nothing of an earlier stream of the meeting and
 // ends nothing of it: neither a portrait that the new one does not have, nor a
 // stream in the room of an earlier epoch. RecoverKnownLocation, from any process,
-// ends every stream of a show: call it before starting again.
+// ends every stream of a show: call it before starting again. If it fails, repeat
+// it, not Stop, which would answer ErrStreamNotCleared for ever; ForgetMeeting
+// clears it once a later stream runs.
 //
 // The host calls Sync after every stage change, revocation and presence
 // change. Each retry reads a fresh snapshot; writes after that read can
