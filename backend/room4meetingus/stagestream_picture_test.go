@@ -22,10 +22,10 @@ func (x *StageStream) memory() string {
 	for l, lk := range x.looks {
 		looks += fmt.Sprintf("%v=%+v ", l, *lk)
 	}
-	return fmt.Sprintf("live=%v pending=%v recovery=%v driven=%v looks=%s", x.live, x.pending, x.recovery, x.driven, looks)
+	return fmt.Sprintf("live=%v pending=%v recovery=%v looks=%s", x.live, x.pending, x.recovery, looks)
 }
 
-const emptyMemory = "live=map[] pending=map[] recovery=map[] driven=map[] looks="
+const emptyMemory = "live=map[] pending=map[] recovery=map[] looks="
 
 func questionPlan() StreamPlan {
 	plan := verticalPlan()
@@ -118,106 +118,6 @@ func TestSendPictureFailuresStopNothing(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The process that drives the stream, or still has a stop of it to confirm,
-// refuses both calls before it reads or sends anything: they would go past its
-// barrier, and its own next Sync would undo them. It is free again once it
-// answers for no stream there.
-func TestPictureCallsAreRefusedWhereTheStreamIsDriven(t *testing.T) {
-	refused := func(t *testing.T, e *env, x *StageStream, f *fakeStreamer, cleanup bool) {
-		t.Helper()
-		before, sent := x.memory(), len(f.cmds())
-		e.db.fault = func(string, string) error { t.Error("storage was read"); return nil }
-		got, err := x.SendPicture(e.ctx, stageSubject, verticalPlan(), "")
-		errStop := x.StopPortrait(e.ctx, stageSubject)
-		e.db.fault = nil
-		for _, err := range []error{err, errStop} {
-			if !errors.Is(err, ErrStreamDriven) || errors.Is(err, ErrStreamNotCleared) != cleanup {
-				t.Fatal(err)
-			}
-		}
-		if got.Room != "" || len(f.cmds()) != sent || x.memory() != before {
-			t.Fatal(got, f.cmds(), x.memory())
-		}
-	}
-	allowed := func(t *testing.T, e *env, x *StageStream) {
-		t.Helper()
-		if _, err := x.SendPicture(e.ctx, stageSubject, verticalPlan(), ""); err != nil {
-			t.Fatal(err)
-		}
-		if err := x.StopPortrait(e.ctx, stageSubject); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Run("started, stop not confirmed, stopped", func(t *testing.T) {
-		e, x, f, _, room := vertical(t)
-		refused(t, e, x, f, false)
-		if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil {
-			t.Fatal(err)
-		}
-		refused(t, e, x, f, false)
-		f.stopErr = map[string]error{room: p.NewError(p.KindUnavailable, "stop", 0)}
-		if err := x.Stop(e.ctx, stageSubject); err == nil {
-			t.Fatal("stopped")
-		}
-		refused(t, e, x, f, true)
-		f.stopErr = nil
-		if err := x.Stop(e.ctx, stageSubject); err != nil {
-			t.Fatal(err)
-		}
-		allowed(t, e, x)
-	})
-	t.Run("recovery required", func(t *testing.T) {
-		e, x, f, names := recoveryEpochs(t, 1)
-		e.setStage(stageChange(0, "u1"))
-		e.consent("u1", c.ConsentYes, "words")
-		f.stopErr = map[string]error{names[0]: p.NewError(p.KindUnavailable, "stop", 0)}
-		if _, err := x.RecoverKnownLocation(e.ctx, stageSubject); err == nil {
-			t.Fatal("recovered")
-		}
-		refused(t, e, x, f, true)
-		f.stopErr = nil
-		if err := x.Stop(e.ctx, stageSubject); err == nil { // all stopped, still a barrier
-			t.Fatal("no barrier")
-		}
-		refused(t, e, x, f, true)
-		if _, err := x.RecoverKnownLocation(e.ctx, stageSubject); err != nil {
-			t.Fatal(err)
-		}
-		allowed(t, e, x)
-	})
-	t.Run("a start that failed for sure", func(t *testing.T) {
-		e := connectedEnv(t)
-		x, f := newStageStream(t, e)
-		e.setStage(stageChange(0, "u1"))
-		f.startErr = p.NewError(p.KindRateLimited, "start", 429)
-		if _, err := x.StartPlan(e.ctx, stageSubject, verticalPlan()); err == nil {
-			t.Fatal("started")
-		}
-		allowed(t, e, x)
-	})
-	t.Run("while a start is on its way", func(t *testing.T) {
-		e := connectedEnv(t)
-		x, f := newStageStream(t, e)
-		e.setStage(stageChange(0, "u1"))
-		started, goOn, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-		f.onStart = func() { f.onStart = nil; close(started); <-goOn }
-		go func() {
-			_, err := x.StartPlan(e.ctx, stageSubject, verticalPlan())
-			done <- err
-		}()
-		<-started
-		_, err := x.SendPicture(e.ctx, stageSubject, verticalPlan(), "")
-		errStop := x.StopPortrait(e.ctx, stageSubject)
-		close(goOn)
-		if !errors.Is(err, ErrStreamDriven) || !errors.Is(errStop, ErrStreamDriven) {
-			t.Fatal(err, errStop)
-		}
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-	})
 }
 
 // Consent and stage are read again after the presence request, as for Sync.
@@ -441,30 +341,6 @@ func TestSendPictureDoesNotWaitForOtherStreams(t *testing.T) {
 	}
 }
 
-// The refusal is read while calls for other meetings change it (go test -race).
-func TestPictureCallsBesideOtherMeetings(t *testing.T) {
-	e, _, _, _, _ := vertical(t)
-	x, _ := newStageStream(t, e)
-	other := stageSubject
-	other.MeetingID = "m2"
-	done := make(chan error, 1)
-	go func() {
-		var errs []error
-		for range 20 {
-			errs = append(errs, x.Stop(e.ctx, other))
-		}
-		done <- errors.Join(errs...)
-	}()
-	for range 20 {
-		if err := x.StopPortrait(e.ctx, stageSubject); err != nil {
-			t.Error(err)
-		}
-	}
-	if err := <-done; err != nil || len(x.driven) != 0 {
-		t.Fatal(err, x.driven)
-	}
-}
-
 // Through the real Daily client: refused, lost and missing streams cause no
 // stop, and only the portrait is stopped.
 func TestSendPictureThroughDaily(t *testing.T) {
@@ -500,79 +376,5 @@ func TestSendPictureThroughDaily(t *testing.T) {
 		if err := x.StopPortrait(e.ctx, stageSubject); (err == nil) != (status == http.StatusOK) {
 			t.Fatal(status, err)
 		}
-	}
-}
-
-// Another process stopped the portrait. The one that drives the stream is told
-// so: it sends the portrait nothing more and stops it once more to be sure. No
-// failure of that stop ends the landscape stream.
-func TestDropPortrait(t *testing.T) {
-	e, x, f, _, room := vertical(t)
-	f.resetCmds()
-	for range 2 { // again: nothing more to drop
-		if err := x.DropPortrait(stageSubject); err != nil || len(f.cmds()) != 0 {
-			t.Fatal(err, f.cmds())
-		}
-	}
-	busy := p.NewError(p.KindRateLimited, "stop", 429)
-	f.portraitStopErr, f.portraitErr = busy, p.NewError(p.KindInvalidRequest, "update", 400)
-	oa, err := x.Sync(e.ctx, stageSubject, "")
-	if err != nil || oa.VerticalStopped || !oa.PortraitUnconfirmed || !errors.Is(oa.VerticalCause, busy) || !slices.Equal(f.cmds(), []string{"stop-portrait", "update"}) {
-		t.Fatal(err, oa, f.cmds())
-	}
-	f.resetCmds()
-	f.portraitStopErr = nil
-	for range 2 {
-		if oa, err = x.Sync(e.ctx, stageSubject, ""); err != nil || oa.VerticalStopped || oa.PortraitUnconfirmed {
-			t.Fatal(err, oa)
-		}
-	}
-	if !slices.Equal(f.cmds(), []string{"stop-portrait", "update", "update"}) || !slices.Equal(x.live[loc], []string{room}) || len(f.stopped()) != 0 {
-		t.Fatal(f.cmds(), x.live, f.stopped())
-	}
-
-	// A stream resumed with a portrait and not sent to yet.
-	x, f = newStageStream(t, e)
-	if err := errors.Join(x.Resume(e.ctx, stageSubject, verticalPlan()), x.DropPortrait(stageSubject)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil || !slices.Equal(f.cmds(), []string{"stop-portrait", "update"}) {
-		t.Fatal(err, f.cmds())
-	}
-
-	// A portrait that may come up late stays watched on every Sync.
-	e, x, f, _ = startFailedPortrait(t, p.NewError(p.KindUnknownOutcome, "start", 0))
-	f.resetCmds()
-	if err := x.DropPortrait(stageSubject); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if _, err := x.Sync(e.ctx, stageSubject, ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !slices.Equal(f.cmds(), []string{"stop-portrait", "update", "stop-portrait", "update"}) {
-		t.Fatal(f.cmds())
-	}
-}
-
-func TestDropPortraitRefusals(t *testing.T) {
-	_, x, f, _, _ := vertical(t)
-	before := x.memory()
-	other := stageSubject
-	other.Product = "other"
-	if err := x.DropPortrait(other); !errors.Is(err, ErrInvalidRequest) || x.memory() != before {
-		t.Fatal(err)
-	}
-	// Without a way to stop a portrait alone nobody can have stopped it.
-	x.out = noStopper{f}
-	if err := x.DropPortrait(stageSubject); !errors.Is(err, ErrNoPortraitStop) || x.memory() != before {
-		t.Fatal(err)
-	}
-	// A process that knows no stream there learns nothing.
-	e := connectedEnv(t)
-	x, _ = newStageStream(t, e)
-	if err := x.DropPortrait(stageSubject); err != nil || x.memory() != emptyMemory {
-		t.Fatal(err, x.memory())
 	}
 }

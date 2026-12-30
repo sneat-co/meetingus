@@ -9,60 +9,16 @@ import (
 	p "github.com/sneat-co/meetingus/backend/provider4meetingus"
 )
 
-// Looking after a running stream from a process that does not drive it; see
-// StageStream for how its calls are ordered.
+// A stream without memory; see StageStream.
 
 // ErrFeedNotSent: at least one stream did not accept SendPicture's picture, or
 // may not have. It names no cause and unwraps to none, because one stream's
 // refusal says nothing about the other: read SentPicture's two feeds.
 var ErrFeedNotSent = errors.New("room4meetingus: a stream did not accept the picture")
 
-// ErrStreamDriven: this StageStream drives the meeting's stream itself (it
-// started or updated one and has not seen it stopped, or a call for it is on), so
-// SendPicture and StopPortrait did nothing. Use Sync, SetLayoutPreset and
-// SetQuestionFocus instead, or ForgetMeeting when another process has started a
-// later one. It comes joined with ErrStreamNotCleared when a stop or a
-// RecoverKnownLocation has not succeeded yet: that comes first.
-var ErrStreamDriven = errors.New("room4meetingus: this process drives the stream itself")
-
 // ErrStopOwed: ForgetMeeting forgot the meeting, and with it a stop that this
-// StageStream still had to make or confirm. Nobody else knows of it.
+// StageStream still had to make, confirm or repeat. Nobody else knows of it.
 var ErrStopOwed = errors.New("room4meetingus: a stop of the forgotten stream was not confirmed")
-
-// drive marks the meeting as driven here while a call that may send or stop is
-// on, and leaves the mark for as long as x answers for a stream there. Both
-// parts run under x.mu.
-func (x *StageStream) drive(loc Location) (done func()) {
-	x.setDriven(loc, ErrStreamDriven)
-	return func() {
-		_, recovery := x.recovery[loc]
-		switch {
-		case recovery || len(x.pending[loc]) > 0:
-			x.setDriven(loc, errors.Join(ErrStreamDriven, ErrStreamNotCleared))
-		case len(x.live[loc]) == 0:
-			x.setDriven(loc, nil)
-		}
-	}
-}
-
-func (x *StageStream) setDriven(loc Location, why error) {
-	x.drivenMu.Lock()
-	defer x.drivenMu.Unlock()
-	if why == nil {
-		delete(x.driven, loc)
-		return
-	}
-	if x.driven == nil {
-		x.driven = map[Location]error{}
-	}
-	x.driven[loc] = why
-}
-
-func (x *StageStream) drivenHere(loc Location) error {
-	x.drivenMu.Lock()
-	defer x.drivenMu.Unlock()
-	return x.driven[loc]
-}
 
 // StreamFeedState is what became of the picture on one stream.
 type StreamFeedState string
@@ -105,10 +61,10 @@ type SentPicture struct {
 // stream, landscape first and then, when plan has a Portrait, the portrait
 // stream, also when landscape failed. It never stops a stream, whatever fails.
 //
-// It takes no lock: the caller makes one call at a time for one meeting, and
-// reads the stage and the consents again afterwards, because an older picture of
-// another process can still arrive later. Where this StageStream drives the
-// stream itself nothing is read or sent and the error is ErrStreamDriven.
+// It is for a stream without memory (see StageStream) and takes no lock: the
+// caller makes one call at a time for one meeting, and reads the stage and the
+// consents again afterwards, because an older picture of another process can still
+// arrive later.
 //
 // The look is all of plan's Preset, Mark, FooterBand, Labels, Banner and
 // backgrounds, and question; what plan leaves out is switched off. A question is
@@ -133,9 +89,6 @@ func (x *StageStream) SendPicture(ctx context.Context, sub c.Subject, plan Strea
 	lk := newLook(plan)
 	lk.question = question
 	if err := lk.validate(); err != nil {
-		return SentPicture{}, err
-	}
-	if err := x.drivenHere(subjectLocation(sub)); err != nil {
 		return SentPicture{}, err
 	}
 	oa, shown, err := x.room.onAirPicture(ctx, sub, "")
@@ -172,10 +125,10 @@ func (x *StageStream) sendFeed(ctx context.Context, room string, l p.StreamLayou
 // still run. No portrait running is success, so success does not prove that one
 // was.
 //
-// It takes no lock: the caller makes one call at a time for one meeting. Where
-// this StageStream drives the stream itself nothing is stopped and the error is
-// ErrStreamDriven. With a provider that cannot stop a portrait alone it is
-// ErrNoPortraitStop. Like Stop, callers must authorize the request.
+// It is for a stream without memory (see StageStream) and takes no lock: the
+// caller makes one call at a time for one meeting. With a provider that cannot stop
+// a portrait alone it answers ErrNoPortraitStop. Like Stop, callers must authorize
+// the request.
 func (x *StageStream) StopPortrait(ctx context.Context, sub c.Subject) error {
 	loc := subjectLocation(sub)
 	if err := x.room.bound(loc); err != nil {
@@ -187,9 +140,6 @@ func (x *StageStream) StopPortrait(ctx context.Context, sub c.Subject) error {
 	out, ok := x.out.(p.OrientationStopper)
 	if !ok {
 		return ErrNoPortraitStop
-	}
-	if err := x.drivenHere(loc); err != nil {
-		return err
 	}
 	read, cancelRead := x.room.fresh(ctx)
 	defer cancelRead()
@@ -206,60 +156,25 @@ func (x *StageStream) StopPortrait(ctx context.Context, sub c.Subject) error {
 	return errors.Join(errs...)
 }
 
-// DropPortrait tells the StageStream that drives the meeting's stream that the
-// portrait stream was stopped elsewhere (StopPortrait in another process). It
-// sends nothing: from the next Sync on the portrait gets no more pictures. That
-// Sync also stops it once more to be sure, as after a restart: a stop that fails
-// is reported in OnAir.PortraitUnconfirmed and tried again on the next Sync, and
-// the landscape stream goes on. (Without this call that Sync takes the portrait
-// for a failed one. It then stops it on every Sync, and the whole stream if one
-// of those stops fails.) Call it only after a StopPortrait that answered nil: a
-// portrait that may still run needs that strict rule, because it can show
-// somebody who had to leave. A StageStream that knows no stream there does nothing.
-// Like Start, it waits for its turn, and callers must authorize the request.
-func (x *StageStream) DropPortrait(sub c.Subject) error {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	loc := subjectLocation(sub)
-	if err := x.room.bound(loc); err != nil {
-		return err
-	}
-	if _, ok := x.out.(p.OrientationStopper); !ok {
-		return ErrNoPortraitStop
-	}
-	lk := x.looks[loc]
-	if lk == nil {
-		return nil
-	}
-	if lk.resume == resumeAdopt {
-		lk.resume = resumeUnknown
-	}
-	if lk.portraitRoom != "" {
-		lk.doubt(lk.portraitRoom, doubtRestart)
-		lk.portraitRoom = ""
-	}
-	return nil
-}
-
-// ForgetMeeting makes this StageStream forget the meeting's stream, without
-// sending or stopping anything. It is for a process that started a stream when
-// another one has started a later stream for the meeting: Sync and Stop here would
-// end that one. The caller makes sure of that; the stream goes on, and this
-// process no longer answers for it. Afterwards it is like a process that never
-// drove the stream (see the table at StageStream).
+// ForgetMeeting makes this StageStream forget the meeting's stream: rooms, look,
+// and stops and a recovery not confirmed yet. It sends and stops nothing, and the
+// stream goes on. Afterwards Stop reaches nobody, and Sync treats the stream as
+// unknown: it would stop its portrait and send an empty look. It is called
 //
-// Tracked rooms, the look, and stops and a recovery not confirmed yet are all
-// dropped. When a stop was among them the answer is ErrStopOwed, once: the
-// meeting is forgotten all the same, because that stop would end the later stream
-// in the same room, but the host raises an alert. What may be left on air is a
-// stream in the room of an earlier epoch, until that room is closed, or an
-// earlier portrait stream. When the later stream has no portrait, StopPortrait
-// stops the latter in every epoch's room and harms nothing. ErrStopOwed is also
-// the answer when a portrait start had failed and its stop was still repeated as
-// a precaution. Any other error means that nothing was forgotten.
+//   - after StartPlan, for a stream without memory (see StageStream);
+//   - by a process that still had a stop to confirm when another one has started a
+//     later stream: that stop would end the later one.
 //
-// Like Start, it waits for its turn, so no call of this StageStream is on its way
-// when it answers, and callers must authorize the request.
+// When a stop was still to be made, confirmed or repeated the answer is
+// ErrStopOwed, once, and the meeting is forgotten all the same. After StartPlan it
+// means that the portrait had failed: a start that was lost on its way can still
+// come up, so the host repeats StopPortrait with the pictures it sends. In the
+// second case a stream of an earlier epoch's room may stay on air until that room
+// is closed, and a portrait until StopPortrait. Any other error means that nothing
+// was forgotten.
+//
+// Like Start, it waits for its turn, so no such call of this StageStream is on its
+// way when it answers, and callers must authorize the request.
 func (x *StageStream) ForgetMeeting(sub c.Subject) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -267,16 +182,16 @@ func (x *StageStream) ForgetMeeting(sub c.Subject) error {
 	if err := x.room.bound(loc); err != nil {
 		return err
 	}
-	_, recovery := x.recovery[loc]
-	owed := recovery || len(x.pending[loc]) > 0
-	if lk := x.looks[loc]; lk != nil && len(lk.doubts) > 0 {
-		owed = true
+	if x.room.cf.products[loc.Product].Room == RoomPrivateConversation {
+		return ErrInvalidRequest
 	}
+	_, owed := x.recovery[loc]
+	lk := x.looks[loc]
+	owed = owed || len(x.pending[loc]) > 0 || lk != nil && len(lk.doubts) > 0
 	delete(x.live, loc)
 	delete(x.pending, loc)
 	delete(x.recovery, loc)
 	delete(x.looks, loc)
-	x.setDriven(loc, nil)
 	if owed {
 		return ErrStopOwed
 	}

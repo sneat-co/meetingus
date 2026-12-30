@@ -251,8 +251,7 @@ func broadcastEligible(at *c.Attendee, required bool) bool {
 }
 
 // StageStream starts, updates and stops rooms' live streams from their
-// stored stages, one call at a time for every room it serves (SendPicture and
-// StopPortrait excepted, see below).
+// stored stages, one call at a time for every room it serves.
 //
 // It is the ONLY way a host may start a stage stream (Start), and one
 // StageStream in one process must drive all of a deployment's stage streams
@@ -266,34 +265,20 @@ func broadcastEligible(at *c.Attendee, required bool) bool {
 // unverified recovery assumption; activation requires verified cutoff and
 // host recovery rather than relying on in-memory tracking after restart.
 //
-// SendPicture and StopPortrait are the exception. They look after a running
-// stream from a process that does not drive it, and leave this memory alone. A
-// StageStream that drives the stream itself refuses them (ErrStreamDriven).
-// THEY TAKE NO LOCK and are not serialized with anything: Start and Sync hold
-// one lock for every meeting while the provider answers, and a request about one
-// meeting must not wait for another's. The caller makes one call at a time for
-// one meeting, of any method; otherwise an older picture can arrive after a
-// newer one and show somebody who had to leave. Between processes nothing orders
-// the calls, and this package cannot know that another process drives the
-// stream. That one sends its own look with its next Sync, and takes a portrait
-// that StopPortrait stopped for a failed one; tell it with SetLayoutPreset,
-// SetQuestionFocus, Resume or DropPortrait before that Sync.
+// That is a stream WITH MEMORY: Start, Sync, SetBanner, SetLayoutPreset,
+// SetQuestionFocus, Resume and Stop, all in one process. A stream can also run
+// WITHOUT MEMORY: StartPlan, then ForgetMeeting, and from then on only SendPicture
+// and StopPortrait, from any process, with a look that the host stores. The caller
+// never uses both ways for one meeting at the same time, and makes one call at a
+// time for one meeting: SendPicture and StopPortrait take no lock, because the
+// others hold one for every meeting while the provider answers. Otherwise an older
+// picture can arrive after a newer one and show somebody who had to leave. Between
+// processes nothing orders the calls.
 //
-// What a process may call for a meeting's running stream:
-//
-//	Drives it (started it here, or resumed and updated it):
-//	    Sync, SetBanner, SetLayoutPreset, SetQuestionFocus, Resume,
-//	    DropPortrait, Stop. SendPicture and StopPortrait are refused.
-//	Drives it, and a stop is not confirmed:
-//	    Sync or Stop again; after a failed RecoverKnownLocation that one again.
-//	Drove it, and another process has started a later stream:
-//	    ForgetMeeting, before anything else. Then as the next line.
-//	Never drove it, or forgot it:
-//	    SendPicture and StopPortrait. Stop reaches nobody. Not Sync or a Set
-//	    method: they stop the portrait, send an empty look and can end the stream.
-//	In any state:
-//	    Start and StartPlan, which make the process drive a new stream, and for a
-//	    show RecoverKnownLocation, which stops every stream, also a later one.
+// Without memory a start knows nothing of an earlier stream of the meeting and
+// ends nothing of it: neither a portrait that the new one does not have, nor a
+// stream in the room of an earlier epoch. RecoverKnownLocation, from any process,
+// ends every stream of a show: call it before starting again.
 //
 // The host calls Sync after every stage change, revocation and presence
 // change. Each retry reads a fresh snapshot; writes after that read can
@@ -323,10 +308,6 @@ type StageStream struct {
 	// Set by Start, Resume or a Sync without either; dropped with the last
 	// tracked room.
 	looks map[Location]*streamLook
-	// driven: per meeting, why SendPicture and StopPortrait are refused here. It
-	// has its own lock, because they do not wait for mu; see drive.
-	drivenMu sync.Mutex
-	driven   map[Location]error
 }
 
 // portraitDoubt: why a room's portrait stream may still run although
@@ -762,7 +743,6 @@ func (x *StageStream) run(ctx context.Context, sub c.Subject, overlay string, st
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	loc := subjectLocation(sub)
-	defer x.drive(loc)()
 	if err := x.room.bound(loc); err != nil {
 		return OnAir{}, err
 	}

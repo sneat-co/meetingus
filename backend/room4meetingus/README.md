@@ -1371,30 +1371,28 @@ requests, including rooms that were already idle. Ordinary group rooms and
 private follow-ups are excluded from recovery. The host owns discovery of
 affected shows and coordination between processes using the same provider.
 
-### Looking after a running stream from another process
+### A stream without memory
 
-`StageStream.SendPicture` sends the stored stage and a complete look (layout,
-question, footer, backgrounds, portrait or not) to a stream that another process
-started. It stops nothing and remembers nothing, whatever fails. Its answer says
-for each stream whether the provider accepted the picture, surely refused it or
-may have applied it, and who is in it; the error (`ErrFeedNotSent`) says only that
-not every stream accepted it. With nobody to show it sends nothing
-(`ErrNothingOnAir`) and the last picture stays: the host cuts off whoever must
-leave, stops the whole broadcast only if that failed, and otherwise raises an
-alert. `StageStream.StopPortrait` stops only the portrait stream, in the room of
-every epoch.
+`Start`, `Sync`, the `Set` methods, `Resume` and `Stop` need the process that
+started the stream. For a stream that has to outlive its process, the host calls
+`StageStream.StartPlan`, stores the look, and calls `ForgetMeeting`. From then on
+every process looks after it in the same way:
 
-Neither call takes a lock. The host makes one call at a time for one meeting and
-authorizes each of them. The process that drives the stream, or still has a stop
-of it to confirm, refuses both (`ErrStreamDriven`) and uses `Sync`, `SetBanner`,
-`SetLayoutPreset` and `SetQuestionFocus`; no other process uses those. Between
-processes Meetingus cannot know who drives a stream. Before each of its updates
-the driving process therefore reads what the host stored: the layout, and whether
-the portrait was stopped elsewhere, which it passes on with `DropPortrait`. When
-another process has started a later stream, the earlier one calls `ForgetMeeting`
-first: it sends and stops nothing, and answers `ErrStopOwed` when a stop was still
-to be confirmed, for which the host raises an alert. The comment on `StageStream`
-says which calls are for which process.
+- `SendPicture` sends the stored stage with a complete look (layout, question,
+  footer, backgrounds, portrait or not). It stops nothing, whatever fails. Its
+  answer says for each stream whether the provider accepted the picture, surely
+  refused it or may have applied it, and who is in it; the error
+  (`ErrFeedNotSent`) says only that not every stream accepted it. With nobody to
+  show it sends nothing (`ErrNothingOnAir`) and the last picture stays: the host
+  cuts off whoever must leave, stops the whole broadcast only if that failed, and
+  otherwise raises an alert.
+- `StopPortrait` stops only the portrait stream, in the room of every epoch.
+- `RecoverKnownLocation` stops all streams of a show. A start without memory ends
+  nothing of an earlier stream, so the host calls it before it starts again.
+
+The host never mixes both ways for one meeting at the same time, makes one call at
+a time for one meeting (`SendPicture` and `StopPortrait` take no lock) and
+authorizes each of them.
 
 ### Optional product turn expiry
 
