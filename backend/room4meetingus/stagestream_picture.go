@@ -20,9 +20,14 @@ var ErrFeedNotSent = errors.New("room4meetingus: a stream did not accept the pic
 // ErrStreamDriven: this StageStream drives the meeting's stream itself (it
 // started or updated one and has not seen it stopped, or a call for it is on), so
 // SendPicture and StopPortrait did nothing. Use Sync, SetLayoutPreset and
-// SetQuestionFocus instead. It comes joined with ErrStreamNotCleared when a stop
-// or a RecoverKnownLocation has not succeeded yet: that comes first.
+// SetQuestionFocus instead, or ForgetMeeting when another process has started a
+// later one. It comes joined with ErrStreamNotCleared when a stop or a
+// RecoverKnownLocation has not succeeded yet: that comes first.
 var ErrStreamDriven = errors.New("room4meetingus: this process drives the stream itself")
+
+// ErrStopOwed: ForgetMeeting forgot the meeting, and with it a stop that this
+// StageStream still had to make or confirm. Nobody else knows of it.
+var ErrStopOwed = errors.New("room4meetingus: a stop of the forgotten stream was not confirmed")
 
 // drive marks the meeting as driven here while a call that may send or stop is
 // on, and leaves the mark for as long as x answers for a stream there. Both
@@ -232,6 +237,48 @@ func (x *StageStream) DropPortrait(sub c.Subject) error {
 	if lk.portraitRoom != "" {
 		lk.doubt(lk.portraitRoom, doubtRestart)
 		lk.portraitRoom = ""
+	}
+	return nil
+}
+
+// ForgetMeeting makes this StageStream forget the meeting's stream, without
+// sending or stopping anything. It is for a process that started a stream when
+// another one has started a later stream for the meeting: Sync and Stop here would
+// end that one. The caller makes sure of that; the stream goes on, and this
+// process no longer answers for it. Afterwards it is like a process that never
+// drove the stream (see the table at StageStream).
+//
+// Tracked rooms, the look, and stops and a recovery not confirmed yet are all
+// dropped. When a stop was among them the answer is ErrStopOwed, once: the
+// meeting is forgotten all the same, because that stop would end the later stream
+// in the same room, but the host raises an alert. What may be left on air is a
+// stream in the room of an earlier epoch, until that room is closed, or an
+// earlier portrait stream. When the later stream has no portrait, StopPortrait
+// stops the latter in every epoch's room and harms nothing. ErrStopOwed is also
+// the answer when a portrait start had failed and its stop was still repeated as
+// a precaution. Any other error means that nothing was forgotten.
+//
+// Like Start, it waits for its turn, so no call of this StageStream is on its way
+// when it answers, and callers must authorize the request.
+func (x *StageStream) ForgetMeeting(sub c.Subject) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	loc := subjectLocation(sub)
+	if err := x.room.bound(loc); err != nil {
+		return err
+	}
+	_, recovery := x.recovery[loc]
+	owed := recovery || len(x.pending[loc]) > 0
+	if lk := x.looks[loc]; lk != nil && len(lk.doubts) > 0 {
+		owed = true
+	}
+	delete(x.live, loc)
+	delete(x.pending, loc)
+	delete(x.recovery, loc)
+	delete(x.looks, loc)
+	x.setDriven(loc, nil)
+	if owed {
+		return ErrStopOwed
 	}
 	return nil
 }

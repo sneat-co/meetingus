@@ -1390,7 +1390,11 @@ of it to confirm, refuses both (`ErrStreamDriven`) and uses `Sync`, `SetBanner`,
 `SetLayoutPreset` and `SetQuestionFocus`; no other process uses those. Between
 processes Meetingus cannot know who drives a stream. Before each of its updates
 the driving process therefore reads what the host stored: the layout, and whether
-the portrait was stopped elsewhere, which it passes on with `DropPortrait`.
+the portrait was stopped elsewhere, which it passes on with `DropPortrait`. When
+another process has started a later stream, the earlier one calls `ForgetMeeting`
+first: it sends and stops nothing, and answers `ErrStopOwed` when a stop was still
+to be confirmed, for which the host raises an alert. The comment on `StageStream`
+says which calls are for which process.
 
 ### Optional product turn expiry
 

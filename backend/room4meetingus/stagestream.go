@@ -279,6 +279,22 @@ func broadcastEligible(at *c.Attendee, required bool) bool {
 // that StopPortrait stopped for a failed one; tell it with SetLayoutPreset,
 // SetQuestionFocus, Resume or DropPortrait before that Sync.
 //
+// What a process may call for a meeting's running stream:
+//
+//	Drives it (started it here, or resumed and updated it):
+//	    Sync, SetBanner, SetLayoutPreset, SetQuestionFocus, Resume,
+//	    DropPortrait, Stop. SendPicture and StopPortrait are refused.
+//	Drives it, and a stop is not confirmed:
+//	    Sync or Stop again; after a failed RecoverKnownLocation that one again.
+//	Drove it, and another process has started a later stream:
+//	    ForgetMeeting, before anything else. Then as the next line.
+//	Never drove it, or forgot it:
+//	    SendPicture and StopPortrait. Stop reaches nobody. Not Sync or a Set
+//	    method: they stop the portrait, send an empty look and can end the stream.
+//	In any state:
+//	    Start and StartPlan, which make the process drive a new stream, and for a
+//	    show RecoverKnownLocation, which stops every stream, also a later one.
+//
 // The host calls Sync after every stage change, revocation and presence
 // change. Each retry reads a fresh snapshot; writes after that read can
 // still race the send. Event synchronization and recovery must be verified
