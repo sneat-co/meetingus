@@ -397,6 +397,31 @@ func TestNarrowNowRefusalsAndIdle(t *testing.T) {
 	}
 }
 
+// Idle says which case it is: only a closing room leaves a doubt, because people may
+// still be connected and nobody was narrowed.
+func TestNarrowNowSaysWhyItIsIdle(t *testing.T) {
+	e := newViewerEnv(t)
+	idle := func(want NarrowIdle) {
+		t.Helper()
+		calls := e.tr.providerCalls()
+		if res := e.narrow(guestID); !res.Idle || res.IdleWhy != want || e.tr.providerCalls() != calls {
+			t.Fatalf("%+v, want %q", res, want)
+		}
+	}
+	idle(NarrowNoRoom)
+	e, _, g, _, _ := narrowShow(t)
+	if res := e.narrow(guestID); res.Idle || res.IdleWhy != "" || !slices.Equal(res.Revoked, []string{g}) {
+		t.Fatalf("%+v", res)
+	}
+	closes := e.gate(1).ClosesAt
+	e.editGate(func(g *GateRecord) { g.ClosesAt = e.clk.Now() }) // over, and not swept yet
+	idle(NarrowClosing)
+	e.editGate(func(g *GateRecord) { g.ClosesAt, g.State = closes, GateClosing })
+	idle(NarrowClosing)
+	e.editGate(func(g *GateRecord) { g.State = GateClosed })
+	idle(NarrowClosed)
+}
+
 // A binding that admits no viewers only revokes the excluded people's send.
 func TestNarrowNowGroupRoomRevokesOnly(t *testing.T) {
 	e := newEnv(t)

@@ -497,6 +497,10 @@ res, err := svc.NarrowNow(ctx, subject, []string{guestUserID})
   unbound product, or a transport without `p.SendRevoker` is
   `ErrInvalidRequest`; another account's gate is refused; no room or a gate
   that is not open is `Idle`.
+- **`IdleWhy` says which.** `no_room` and `closed` (the provider room is
+  confirmed gone) mean that nobody can be connected. `closing` does not: people
+  may still be in the provider room, and nobody was narrowed. A caller that
+  needs proof that somebody is out must not take `closing` for it.
 - **The caller writes whatever `NarrowNow` returns.** No error from it is a
   reason to skip or refuse the write: the write is the lasting narrowing,
   and `NarrowNow` only shortens the window before it. Log the error and keep

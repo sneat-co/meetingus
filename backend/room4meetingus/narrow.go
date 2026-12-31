@@ -40,9 +40,12 @@ import (
 type Narrowing struct {
 	// Idle: nothing to narrow: no room yet, or the current epoch's gate is
 	// closing, closed or past ClosesAt. No provider call was made.
-	Idle  bool
-	Room  string // the provider room name
-	Epoch int
+	Idle bool
+	// IdleWhy says which of these it is; "" when not Idle. It decides whether
+	// "nothing to narrow" is also "nobody can be seen": see NarrowIdle.
+	IdleWhy NarrowIdle
+	Room    string // the provider room name
+	Epoch   int
 	// Revoked are the live sessions of the excluded people sent a send
 	// revocation (p.SendRevoker), sorted; a failed call's sessions included.
 	Revoked []string
@@ -58,6 +61,20 @@ type Narrowing struct {
 	// that receives nobody.
 	FailClosed bool
 }
+
+// NarrowIdle is why a Narrowing is Idle.
+type NarrowIdle string
+
+const (
+	// NarrowNoRoom: nobody has entered yet, so nobody can be connected.
+	NarrowNoRoom NarrowIdle = "no_room"
+	// NarrowClosing: the gate is closing, or past ClosesAt. Until the provider
+	// room is confirmed gone people may still be connected, the excluded among
+	// them, and this call did nothing about it. So it is no proof that they are out.
+	NarrowClosing NarrowIdle = "closing"
+	// NarrowClosed: the provider room is confirmed gone, and everybody with it.
+	NarrowClosed NarrowIdle = "closed"
+)
 
 // NarrowNow stops the people in exclude (user ids, 1..p.MaxShowConnections
 // of them) being sent or received in sub's room, at once and without
@@ -103,7 +120,7 @@ func (s *Service) NarrowNow(ctx context.Context, sub c.Subject, exclude []string
 	v, full, err := s.narrowRead(ctx, loc)
 	switch {
 	case errors.Is(err, c.ErrNoRoom):
-		return Narrowing{Idle: true}, nil
+		return Narrowing{Idle: true, IdleWhy: NarrowNoRoom}, nil
 	case err != nil:
 		return Narrowing{}, err
 	}
@@ -113,8 +130,11 @@ func (s *Service) NarrowNow(ctx context.Context, sub c.Subject, exclude []string
 		return Narrowing{}, errProvider
 	}
 	now := s.now()
-	if g.State != GateOpen || !now.Before(g.ClosesAt) {
-		return Narrowing{Idle: true}, nil
+	switch {
+	case g.State == GateClosed:
+		return Narrowing{Idle: true, IdleWhy: NarrowClosed}, nil
+	case g.State != GateOpen || !now.Before(g.ClosesAt):
+		return Narrowing{Idle: true, IdleWhy: NarrowClosing}, nil
 	}
 	out := Narrowing{Room: g.RoomName, Epoch: v.room.CurrentEpoch}
 	present, perr := s.cf.transport.Presence(ctx, out.Room)
