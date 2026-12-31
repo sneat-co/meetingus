@@ -171,6 +171,7 @@ func TestSendPictureNamesWhoIsInIt(t *testing.T) {
 // make the provider show every camera. The running stream keeps its last one.
 func TestSendPictureWithoutAPictureSendsNothing(t *testing.T) {
 	presence, gone := p.NewError(p.KindRateLimited, "presence", 429), p.NewError(p.KindNotFound, "presence", 404)
+	invalid := p.NewError(p.KindInvalidRequest, "presence", 400)
 	errRead := errors.New("injected")
 	roomRead := func(e *env, n int) { // the nth read of the room record fails
 		nth := failNth("read", RoomKey(loc).String()+"$", n)
@@ -202,6 +203,12 @@ func TestSendPictureWithoutAPictureSendsNothing(t *testing.T) {
 		{"provider room gone", func(e *env) { e.tr.presenceErr.Store(gone) }, gone, nil, nil, false},
 		{"storage", func(e *env) { roomRead(e, 1) }, errRead, nil, nil, true},
 		{"storage, after the presence", func(e *env) { roomRead(e, 2) }, errRead, nil, nil, true},
+		{"presence request invalid", func(e *env) { e.tr.presenceErr.Store(invalid) }, invalid, nil, nil, false},
+		{"too many on stage", func(e *env) {
+			room := e.room()
+			room.Stage.OnAir = slices.Repeat([]string{"u1"}, c.MaxOnAir+1)
+			e.put(RoomKey(loc), &room)
+		}, ErrInvalidRequest, nil, nil, false},
 		{"room closing", func(e *env) { e.editGate(func(g *GateRecord) { g.State = GateClosing }) }, ErrRoomClosing, nil, nil, false},
 		{"room closed", func(e *env) { e.editGate(func(g *GateRecord) { g.State = GateClosed }) }, ErrRoomClosing, nil, nil, false},
 		{"room out of time", func(e *env) { e.editGate(func(g *GateRecord) { g.ClosesAt = e.clk.Now() }) }, ErrRoomClosing, nil, nil, false},
@@ -614,6 +621,25 @@ func TestSharedStreamStartWaitsForStops(t *testing.T) {
 			})
 		})
 	}
+}
+
+// So does a start that nobody waits for any more.
+func TestSharedStreamStartWaitsForAnEarlierStart(t *testing.T) {
+	e, _ := showOnStage(t)
+	synctest.Test(t, func(t *testing.T) {
+		x, f := newSharedStream(t, e)
+		f.onStart = func() { f.onStart = nil; time.Sleep(3 * time.Second) }
+		over, cancel := context.WithTimeout(e.ctx, time.Second)
+		defer cancel()
+		begin := time.Now()
+		if _, err := x.Start(over, stageSubject, verticalPlan()); !errors.Is(err, context.DeadlineExceeded) || time.Since(begin) != time.Second {
+			t.Fatal(err, time.Since(begin))
+		}
+		if _, err := x.Start(e.ctx, stageSubject, verticalPlan()); err != nil || time.Since(begin) != 3*time.Second {
+			t.Fatal(err, time.Since(begin))
+		}
+		x.settle(t)
+	})
 }
 
 // slowStopper takes its time for a stop, whatever became of the request.

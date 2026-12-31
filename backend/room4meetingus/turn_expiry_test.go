@@ -175,9 +175,13 @@ func TestTurnExpiryRollbackAndDeferredRetry(t *testing.T) {
 				return nil
 			}
 			before := e.db.writtenJSON()
-			_, err := e.svc.SweepRoom(e.ctx, loc)
+			out, err := e.svc.SweepRoom(e.ctx, loc)
 			if !errors.Is(err, boom) || before != e.db.writtenJSON() {
 				t.Fatal("partial cleanup", err)
+			}
+			// Prepared, and not known to be saved: it is named, and not counted.
+			if named := len(out.EndedTurns) == 1; named != (mode != "prepare") || out.TurnsExpired != 0 {
+				t.Fatalf("%+v", out)
 			}
 			e.db.fault = nil
 			// Tick's callback failure must retain the target and use its normal backoff.

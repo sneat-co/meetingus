@@ -295,7 +295,8 @@ func sweepRecord(loc Location, epoch int, at time.Time) record.Record {
 		MeetingID: loc.MeetingID, Epoch: epoch, DueAt: at, Due: dueKey(string(loc.Product), at, sweepID(loc, epoch))})
 }
 
-// EndedTurn is a turn that a sweep ended because its time was over.
+// EndedTurn is a turn that a sweep ended because its time was over. When its transaction
+// failed it is not known whether the end was saved: read the stage.
 type EndedTurn struct {
 	Subject c.Subject
 	UserID  string
@@ -486,6 +487,10 @@ func (s *Service) advance(ctx context.Context, b ProductBinding, loc Location, e
 		}
 		return tx.SetMulti(ctx, writes)
 	})
+	sub := c.Subject{Product: loc.Product, SpaceID: loc.SpaceID, MeetingID: loc.MeetingID}
+	if expired != nil {
+		out.EndedTurns = append(out.EndedTurns, EndedTurn{Subject: sub, UserID: expired.UserID})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -493,9 +498,7 @@ func (s *Service) advance(ctx context.Context, b ProductBinding, loc Location, e
 	out.Ejected += ejected
 	out.NextDue = nextDue
 	if expired != nil {
-		sub := c.Subject{Product: loc.Product, SpaceID: loc.SpaceID, MeetingID: loc.MeetingID}
 		out.TurnsExpired++
-		out.EndedTurns = append(out.EndedTurns, EndedTurn{Subject: sub, UserID: expired.UserID})
 		out.CleanupPending = out.CleanupPending || pending
 		s.notifyStageInvalidation(ctx, sub)
 	}
@@ -729,7 +732,8 @@ const (
 // TickResult is what one Tick did.
 type TickResult struct {
 	TurnsExpired int
-	// EndedTurns are these turns, for a host that has to take the people off the air.
+	// EndedTurns are these turns, and those whose transaction failed (EndedTurn), for a
+	// host that has to take the people off the air.
 	EndedTurns []EndedTurn `json:"-"` // not for a log
 	// CleanupPending counts committed safety cleanups with unresolved product
 	// cleanup; the queue does not durably correlate those pending targets.
