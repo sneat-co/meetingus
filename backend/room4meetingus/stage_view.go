@@ -2,6 +2,8 @@ package room4meetingus
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/dal-go/dalgo/dal"
@@ -9,6 +11,15 @@ import (
 
 	c "github.com/sneat-co/meetingus/backend/contract4meetingus"
 )
+
+// ErrRoomIncomplete: the meeting has a room record, so somebody has entered it, but the
+// gate or the locator of an epoch is missing. It is a c.ErrNoRoom, as it always was; only
+// a c.ErrNoRoom that is not this one says that nobody has entered yet.
+var ErrRoomIncomplete = fmt.Errorf("room4meetingus: a record of the room is missing: %w", c.ErrNoRoom)
+
+func noRoomRecord(err error) bool {
+	return errors.Is(err, c.ErrNoRoom) && !errors.Is(err, ErrRoomIncomplete)
+}
 
 // stageView is one read of who on a room's stored stage is entitled to be
 // seen: the room record, its current epoch's gate, and the on-air people
@@ -24,8 +35,8 @@ type stageView struct {
 
 // readStageEntitlement reads, in tx, the room record of loc, its current
 // epoch's gate and, for every on-air person, their revocation and attendee
-// record (broadcast consent, removal). A room without a record or gate is
-// c.ErrNoRoom. It does not judge the gate (account, state): callers do.
+// record (broadcast consent, removal). A room without a record is c.ErrNoRoom,
+// one without its gate ErrRoomIncomplete. It does not judge the gate (account, state): callers do.
 // Call it before any write in a read-write transaction.
 func (s *Service) readStageEntitlement(ctx context.Context, tx dal.ReadSession, loc Location) (stageView, error) {
 	binding := s.cf.products[loc.Product]
@@ -55,7 +66,7 @@ func (s *Service) readStageEntitlement(ctx context.Context, tx dal.ReadSession, 
 		return v, err
 	}
 	if !recs[0].Exists() {
-		return v, c.ErrNoRoom
+		return v, ErrRoomIncomplete
 	}
 	for i, r := range revocations {
 		if r.Exists() {

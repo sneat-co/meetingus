@@ -40,9 +40,12 @@ import (
 type Narrowing struct {
 	// Idle: nothing to narrow: no room yet, or the current epoch's gate is
 	// closing, closed or past ClosesAt. No provider call was made.
-	Idle  bool
-	Room  string // the provider room name
-	Epoch int
+	Idle bool
+	// IdleWhy says which of these it is; "" when not Idle. It decides whether
+	// "nothing to narrow" is also "nobody can be seen": see NarrowIdle.
+	IdleWhy NarrowIdle
+	Room    string // the provider room name
+	Epoch   int
 	// Revoked are the live sessions of the excluded people sent a send
 	// revocation (p.SendRevoker), sorted; a failed call's sessions included.
 	Revoked []string
@@ -58,6 +61,24 @@ type Narrowing struct {
 	// that receives nobody.
 	FailClosed bool
 }
+
+// NarrowIdle is why a Narrowing is Idle. Only NarrowNoRoom and NarrowClosed say that
+// nobody can be seen.
+type NarrowIdle string
+
+const (
+	// NarrowNoRoom: nobody has entered yet, so nobody can be connected.
+	NarrowNoRoom NarrowIdle = "no_room"
+	// NarrowClosing: the gate is closing, or past ClosesAt. Until the provider
+	// room is confirmed gone people may still be connected, the excluded among
+	// them, and this call did nothing about it. So it is no proof that they are out.
+	NarrowClosing NarrowIdle = "closing"
+	// NarrowClosed: the current epoch's provider room is confirmed gone, and everybody in
+	// it with it. It says nothing of an earlier epoch's room.
+	NarrowClosed NarrowIdle = "closed"
+	// NarrowIncomplete: ErrRoomIncomplete. Nothing is known, and this call did nothing.
+	NarrowIncomplete NarrowIdle = "incomplete"
+)
 
 // NarrowNow stops the people in exclude (user ids, 1..p.MaxShowConnections
 // of them) being sent or received in sub's room, at once and without
@@ -102,8 +123,10 @@ func (s *Service) NarrowNow(ctx context.Context, sub c.Subject, exclude []string
 	}
 	v, full, err := s.narrowRead(ctx, loc)
 	switch {
-	case errors.Is(err, c.ErrNoRoom):
-		return Narrowing{Idle: true}, nil
+	case noRoomRecord(err):
+		return Narrowing{Idle: true, IdleWhy: NarrowNoRoom}, nil
+	case errors.Is(err, ErrRoomIncomplete):
+		return Narrowing{Idle: true, IdleWhy: NarrowIncomplete}, nil
 	case err != nil:
 		return Narrowing{}, err
 	}
@@ -113,8 +136,11 @@ func (s *Service) NarrowNow(ctx context.Context, sub c.Subject, exclude []string
 		return Narrowing{}, errProvider
 	}
 	now := s.now()
-	if g.State != GateOpen || !now.Before(g.ClosesAt) {
-		return Narrowing{Idle: true}, nil
+	switch {
+	case g.State == GateClosed:
+		return Narrowing{Idle: true, IdleWhy: NarrowClosed}, nil
+	case g.State != GateOpen || !now.Before(g.ClosesAt):
+		return Narrowing{Idle: true, IdleWhy: NarrowClosing}, nil
 	}
 	out := Narrowing{Room: g.RoomName, Epoch: v.room.CurrentEpoch}
 	present, perr := s.cf.transport.Presence(ctx, out.Room)
@@ -193,7 +219,7 @@ func (s *Service) narrowRead(ctx context.Context, loc Location) (v stageView, fu
 
 // readRoomGate reads loc's room record and its current epoch's gate, and
 // nothing else (no entitlement: stageView.excluded stays empty). A room
-// without a record or gate is c.ErrNoRoom.
+// without a record is c.ErrNoRoom, one without its gate ErrRoomIncomplete.
 func (s *Service) readRoomGate(ctx context.Context, tx dal.ReadSession, loc Location) (stageView, error) {
 	v := stageView{room: &RoomRecord{}, gate: &GateRecord{}, excluded: map[string]bool{}}
 	rec := record.NewRecordWithData(RoomKey(loc), v.room)
@@ -208,7 +234,7 @@ func (s *Service) readRoomGate(ctx context.Context, tx dal.ReadSession, loc Loca
 		return v, err
 	}
 	if !gate.Exists() {
-		return v, c.ErrNoRoom
+		return v, ErrRoomIncomplete
 	}
 	return v, nil
 }

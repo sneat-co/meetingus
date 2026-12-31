@@ -265,22 +265,7 @@ func broadcastEligible(at *c.Attendee, required bool) bool {
 // unverified recovery assumption; activation requires verified cutoff and
 // host recovery rather than relying on in-memory tracking after restart.
 //
-// That is a stream WITH MEMORY: Start, Sync, SetBanner, SetLayoutPreset,
-// SetQuestionFocus, Resume and Stop, all in one process. A stream can also run
-// WITHOUT MEMORY: StartPlan, then ForgetMeeting, and from then on only SendPicture
-// and StopPortrait, from any process, with a look that the host stores. The caller
-// never uses both ways for one meeting at the same time, and makes one call at a
-// time for one meeting: SendPicture and StopPortrait take no lock, because the
-// others hold one for every meeting while the provider answers. Otherwise an older
-// picture can arrive after a newer one and show somebody who had to leave. Between
-// processes nothing orders the calls.
-//
-// Without memory a start knows nothing of an earlier stream of the meeting and
-// ends nothing of it: neither a portrait that the new one does not have, nor a
-// stream in the room of an earlier epoch. RecoverKnownLocation, from any process,
-// ends every stream of a show: call it before starting again. If it fails, repeat
-// it, not Stop, which would answer ErrStreamNotCleared for ever; ForgetMeeting
-// clears it once a later stream runs.
+// A SharedStream is for a stream that has to outlive its process.
 //
 // The host calls Sync after every stage change, revocation and presence
 // change. Each retry reads a fresh snapshot; writes after that read can

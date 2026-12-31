@@ -254,8 +254,8 @@ func TestNarrowNowFailsClosed(t *testing.T) {
 	})
 }
 
-// readRoomGate: a missing room or gate is ErrNoRoom, a failed gate read is
-// its error.
+// readRoomGate: a missing room is ErrNoRoom, a missing gate ErrRoomIncomplete, a failed
+// gate read is its error.
 func TestReadRoomGate(t *testing.T) {
 	e, _, _, _, _ := narrowShow(t)
 	read := func(l Location) error {
@@ -269,13 +269,13 @@ func TestReadRoomGate(t *testing.T) {
 	}
 	other := loc
 	other.MeetingID = "m_other1"
-	if err := read(other); !errors.Is(err, c.ErrNoRoom) {
+	if err := read(other); !noRoomRecord(err) {
 		t.Fatal(err)
 	}
 	r := e.room()
 	r.CurrentEpoch = 9
 	e.put(RoomKey(loc), &r)
-	if err := read(loc); !errors.Is(err, c.ErrNoRoom) {
+	if err := read(loc); !errors.Is(err, ErrRoomIncomplete) || !errors.Is(err, c.ErrNoRoom) {
 		t.Fatal(err)
 	}
 	e.db.fault = failOn("read", EpochKey(loc, 9).String())
@@ -395,6 +395,35 @@ func TestNarrowNowRefusalsAndIdle(t *testing.T) {
 	if res, err := e.svc.NarrowNow(e.ctx, stageSubject, []string{guestID}); err != nil || !res.Idle || e.tr.revokes.Load() != 0 {
 		t.Fatal("closing", res, err)
 	}
+}
+
+// Idle says which case it is: a closing room and one with a record missing leave a doubt,
+// because people may still be connected and nobody was narrowed.
+func TestNarrowNowSaysWhyItIsIdle(t *testing.T) {
+	e := newViewerEnv(t)
+	idle := func(want NarrowIdle) {
+		t.Helper()
+		calls := e.tr.providerCalls()
+		if res := e.narrow(guestID); !res.Idle || res.IdleWhy != want || e.tr.providerCalls() != calls {
+			t.Fatalf("%+v, want %q", res, want)
+		}
+	}
+	idle(NarrowNoRoom)
+	e, _, g, _, _ := narrowShow(t)
+	if res := e.narrow(guestID); res.Idle || res.IdleWhy != "" || !slices.Equal(res.Revoked, []string{g}) {
+		t.Fatalf("%+v", res)
+	}
+	closes := e.gate(1).ClosesAt
+	e.editGate(func(g *GateRecord) { g.ClosesAt = e.clk.Now() }) // over, and not swept yet
+	idle(NarrowClosing)
+	e.editGate(func(g *GateRecord) { g.ClosesAt, g.State = closes, GateClosing })
+	idle(NarrowClosing)
+	e.editGate(func(g *GateRecord) { g.State = GateClosed })
+	idle(NarrowClosed)
+	e.editGate(func(g *GateRecord) { g.ClosesAt = e.clk.Now() }) // as after every room that ran its time
+	idle(NarrowClosed)
+	e.deleteDoc(EpochKey(loc, 1))
+	idle(NarrowIncomplete)
 }
 
 // A binding that admits no viewers only revokes the excluded people's send.

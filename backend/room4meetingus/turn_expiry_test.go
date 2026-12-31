@@ -2,6 +2,7 @@ package room4meetingus
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
@@ -131,6 +132,23 @@ func TestTurnExpiryEarlyAndOldEpoch(t *testing.T) {
 		})
 	}
 }
+
+// The same through Tick: the turn is named although its row failed.
+func TestTickNamesATurnWhoseEndMayNotBeSaved(t *testing.T) {
+	e, st := expiryEnv(t)
+	st = acceptExpiryTurn(e, st)
+	e.clk.Set(st.Turn.EndsAt)
+	e.db.fault = func(op, key string) error {
+		if op == "write" && strings.Contains(key, "/rooms/") {
+			return errors.New("synthetic")
+		}
+		return nil
+	}
+	if got := e.tick(); got.Failures != 1 || got.TurnsExpired != 0 || !slices.Equal(got.EndedTurns, []EndedTurn{{Subject: stageSubject, UserID: st.Turn.UserID}}) {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestTurnExpiryRollbackAndDeferredRetry(t *testing.T) {
 	for _, mode := range []string{"prepare", "room-write", "queue-delete", "product-write"} {
 		t.Run(mode, func(t *testing.T) {
@@ -174,9 +192,13 @@ func TestTurnExpiryRollbackAndDeferredRetry(t *testing.T) {
 				return nil
 			}
 			before := e.db.writtenJSON()
-			_, err := e.svc.SweepRoom(e.ctx, loc)
+			out, err := e.svc.SweepRoom(e.ctx, loc)
 			if !errors.Is(err, boom) || before != e.db.writtenJSON() {
 				t.Fatal("partial cleanup", err)
+			}
+			// Prepared, and not known to be saved: it is named, and not counted.
+			if named := len(out.EndedTurns) == 1; named != (mode != "prepare") || out.TurnsExpired != 0 {
+				t.Fatalf("%+v", out)
 			}
 			e.db.fault = nil
 			// Tick's callback failure must retain the target and use its normal backoff.
@@ -212,12 +234,15 @@ func TestTurnExpiryPendingAndDuplicate(t *testing.T) {
 	e.svc.cf.products[product] = b
 	e.clk.Set(st.Turn.EndsAt)
 	result := e.tick()
-	if result.TurnsExpired != 1 || result.CleanupPending != 1 || result.More {
+	if result.TurnsExpired != 1 || result.CleanupPending != 1 || result.More || !reflect.DeepEqual(result.EndedTurns, []EndedTurn{{Subject: subject, UserID: st.Turn.UserID}}) {
 		t.Fatal(result)
+	}
+	if text, err := json.Marshal(result); err != nil || strings.Contains(string(text), st.Turn.UserID) {
+		t.Fatal("a log would name the user", string(text), err)
 	}
 	before := e.db.writtenJSON()
 	out, err := e.svc.SweepRoom(e.ctx, loc)
-	if err != nil || out.TurnsExpired != 0 || out.CleanupPending || before != e.db.writtenJSON() {
+	if err != nil || out.TurnsExpired != 0 || out.EndedTurns != nil || out.CleanupPending || before != e.db.writtenJSON() {
 		t.Fatal(out, err)
 	}
 }
