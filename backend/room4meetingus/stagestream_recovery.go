@@ -126,7 +126,7 @@ func (s *Service) streamRecoveryRooms(ctx context.Context, loc Location) ([]stri
 		seen := map[string]bool{}
 		for i, r := range gates {
 			if !r.Exists() {
-				return c.ErrNoRoom
+				return ErrRoomIncomplete
 			}
 			g := r.Data().(*GateRecord)
 			if g.Epoch != i+1 || g.Product != room.Product || g.SpaceID != room.SpaceID || g.MeetingID != room.MeetingID || g.MeetingKey != meetingKey {
@@ -148,7 +148,7 @@ func (s *Service) streamRecoveryRooms(ctx context.Context, loc Location) ([]stri
 		}
 		for i, r := range locators {
 			if !r.Exists() {
-				return c.ErrNoRoom
+				return ErrRoomIncomplete
 			}
 			l := r.Data().(*LocatorRecord)
 			if l.Account != s.cf.account || l.Mode != string(s.cf.mode) || l.RoomName != names[i] || l.Product != room.Product || l.SpaceID != room.SpaceID || l.MeetingID != room.MeetingID || l.Epoch != i+1 {

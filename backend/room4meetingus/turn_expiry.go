@@ -65,7 +65,7 @@ func cloneExpiryStage(st c.Stage) c.Stage {
 
 // prepareDueTurn reads the current room even when its gate is closed/missing.
 // An old epoch can never clean a replacement epoch's turn.
-func (s *Service) prepareDueTurn(ctx context.Context, tx dal.ReadwriteTransaction, b ProductBinding, loc Location, epoch int, now time.Time) (due time.Time, plan c.TurnExpiryPlan, expired bool, err error) {
+func (s *Service) prepareDueTurn(ctx context.Context, tx dal.ReadwriteTransaction, b ProductBinding, loc Location, epoch int, now time.Time) (due time.Time, plan c.TurnExpiryPlan, expired *c.StageTurn, err error) {
 	if b.TurnExpiry == nil {
 		return
 	}
@@ -92,7 +92,7 @@ func (s *Service) prepareDueTurn(ctx context.Context, tx dal.ReadwriteTransactio
 		err = ErrInvalidRequest
 		return
 	}
-	return time.Time{}, plan, true, nil
+	return time.Time{}, plan, old.Turn, nil
 }
 
 // prepareSweepTrigger merges immediate lifecycle triggers with any earlier

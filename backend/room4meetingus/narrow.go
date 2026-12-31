@@ -62,7 +62,8 @@ type Narrowing struct {
 	FailClosed bool
 }
 
-// NarrowIdle is why a Narrowing is Idle.
+// NarrowIdle is why a Narrowing is Idle. Only NarrowNoRoom and NarrowClosed say that
+// nobody can be seen.
 type NarrowIdle string
 
 const (
@@ -72,8 +73,11 @@ const (
 	// room is confirmed gone people may still be connected, the excluded among
 	// them, and this call did nothing about it. So it is no proof that they are out.
 	NarrowClosing NarrowIdle = "closing"
-	// NarrowClosed: the provider room is confirmed gone, and everybody with it.
+	// NarrowClosed: the current epoch's provider room is confirmed gone, and everybody in
+	// it with it. It says nothing of an earlier epoch's room.
 	NarrowClosed NarrowIdle = "closed"
+	// NarrowIncomplete: ErrRoomIncomplete. Nothing is known, and this call did nothing.
+	NarrowIncomplete NarrowIdle = "incomplete"
 )
 
 // NarrowNow stops the people in exclude (user ids, 1..p.MaxShowConnections
@@ -119,8 +123,10 @@ func (s *Service) NarrowNow(ctx context.Context, sub c.Subject, exclude []string
 	}
 	v, full, err := s.narrowRead(ctx, loc)
 	switch {
-	case errors.Is(err, c.ErrNoRoom):
+	case noRoomRecord(err):
 		return Narrowing{Idle: true, IdleWhy: NarrowNoRoom}, nil
+	case errors.Is(err, ErrRoomIncomplete):
+		return Narrowing{Idle: true, IdleWhy: NarrowIncomplete}, nil
 	case err != nil:
 		return Narrowing{}, err
 	}
@@ -213,7 +219,7 @@ func (s *Service) narrowRead(ctx context.Context, loc Location) (v stageView, fu
 
 // readRoomGate reads loc's room record and its current epoch's gate, and
 // nothing else (no entitlement: stageView.excluded stays empty). A room
-// without a record or gate is c.ErrNoRoom.
+// without a record is c.ErrNoRoom, one without its gate ErrRoomIncomplete.
 func (s *Service) readRoomGate(ctx context.Context, tx dal.ReadSession, loc Location) (stageView, error) {
 	v := stageView{room: &RoomRecord{}, gate: &GateRecord{}, excluded: map[string]bool{}}
 	rec := record.NewRecordWithData(RoomKey(loc), v.room)
@@ -228,7 +234,7 @@ func (s *Service) readRoomGate(ctx context.Context, tx dal.ReadSession, loc Loca
 		return v, err
 	}
 	if !gate.Exists() {
-		return v, c.ErrNoRoom
+		return v, ErrRoomIncomplete
 	}
 	return v, nil
 }

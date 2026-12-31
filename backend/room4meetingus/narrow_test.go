@@ -420,6 +420,10 @@ func TestNarrowNowSaysWhyItIsIdle(t *testing.T) {
 	idle(NarrowClosing)
 	e.editGate(func(g *GateRecord) { g.State = GateClosed })
 	idle(NarrowClosed)
+	e.editGate(func(g *GateRecord) { g.ClosesAt = e.clk.Now() }) // as after every room that ran its time
+	idle(NarrowClosed)
+	e.deleteDoc(EpochKey(loc, 1))
+	idle(NarrowIncomplete)
 }
 
 // A binding that admits no viewers only revokes the excluded people's send.

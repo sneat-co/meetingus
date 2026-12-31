@@ -497,10 +497,11 @@ res, err := svc.NarrowNow(ctx, subject, []string{guestUserID})
   unbound product, or a transport without `p.SendRevoker` is
   `ErrInvalidRequest`; another account's gate is refused; no room or a gate
   that is not open is `Idle`.
-- **`IdleWhy` says which.** `no_room` and `closed` (the provider room is
-  confirmed gone) mean that nobody can be connected. `closing` does not: people
-  may still be in the provider room, and nobody was narrowed. A caller that
-  needs proof that somebody is out must not take `closing` for it.
+- **`IdleWhy` says which.** `no_room` (nobody has entered) and `closed` (the
+  current epoch's provider room is confirmed gone) mean that nobody can be
+  connected to the current room. `closing` and `incomplete` (a record is missing)
+  do not: people may still be in the provider room, and nobody was narrowed. A
+  caller that needs proof that somebody is out takes only the first two for it.
 - **The caller writes whatever `NarrowNow` returns.** No error from it is a
   reason to skip or refuse the write: the write is the lasting narrowing,
   and `NarrowNow` only shortens the window before it. Log the error and keep
@@ -1375,13 +1376,14 @@ requests, including rooms that were already idle. Ordinary group rooms and
 private follow-ups are excluded from recovery. The host owns discovery of
 affected shows and coordination between processes using the same provider.
 
-### A stream without memory
+### A stream that every process looks after
 
-`Start`, `Sync`, the `Set` methods, `Resume` and `Stop` need the process that
-started the stream. For a stream that has to outlive its process, the host calls
-`StageStream.StartPlan`, stores the look, and calls `ForgetMeeting`. From then on
-every process looks after it in the same way:
+A `StageStream` belongs to the process that started the stream. For a stream that has
+to outlive its process the host stores the look, and every process uses a
+`SharedStream`, which remembers nothing:
 
+- `Start` starts it like `StartPlan`. It ends nothing of an earlier stream, so the
+  host calls `Stop` first.
 - `SendPicture` sends the stored stage with a complete look (layout, question,
   footer, backgrounds, portrait or not). It stops nothing, whatever fails. Its
   answer says for each stream whether the provider accepted the picture, surely
@@ -1391,12 +1393,16 @@ every process looks after it in the same way:
   cuts off whoever must leave, stops the whole broadcast only if that failed, and
   otherwise raises an alert.
 - `StopPortrait` stops only the portrait stream, in the room of every epoch.
-- `RecoverKnownLocation` stops all streams of a show. A start without memory ends
-  nothing of an earlier stream, so the host calls it before it starts again.
+- `Stop` stops every stream of a show, like `RecoverKnownLocation`. A show that
+  nobody has entered yet has none, which is success.
 
-The host never mixes both ways for one meeting at the same time, makes one call at
-a time for one meeting (`SendPicture` and `StopPortrait` take no lock) and
-authorizes each of them.
+Every call answers when its context ends. A stop then goes on for up to the settle
+time, and the next `Start` of the meeting in the same process waits for it. Another
+process does not know of it, so such a stop can hit a stream that has just started
+there. Meetings never wait for each other.
+
+The host never uses both kinds for one meeting, makes one call at a time for one
+meeting and authorizes each of them.
 
 ### Optional product turn expiry
 

@@ -2,6 +2,7 @@ package room4meetingus
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/record"
@@ -212,12 +213,15 @@ func TestTurnExpiryPendingAndDuplicate(t *testing.T) {
 	e.svc.cf.products[product] = b
 	e.clk.Set(st.Turn.EndsAt)
 	result := e.tick()
-	if result.TurnsExpired != 1 || result.CleanupPending != 1 || result.More {
+	if result.TurnsExpired != 1 || result.CleanupPending != 1 || result.More || !reflect.DeepEqual(result.EndedTurns, []EndedTurn{{Subject: subject, UserID: st.Turn.UserID}}) {
 		t.Fatal(result)
+	}
+	if text, err := json.Marshal(result); err != nil || strings.Contains(string(text), st.Turn.UserID) {
+		t.Fatal("a log would name the user", string(text), err)
 	}
 	before := e.db.writtenJSON()
 	out, err := e.svc.SweepRoom(e.ctx, loc)
-	if err != nil || out.TurnsExpired != 0 || out.CleanupPending || before != e.db.writtenJSON() {
+	if err != nil || out.TurnsExpired != 0 || out.EndedTurns != nil || out.CleanupPending || before != e.db.writtenJSON() {
 		t.Fatal(out, err)
 	}
 }

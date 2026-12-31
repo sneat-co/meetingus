@@ -295,11 +295,18 @@ func sweepRecord(loc Location, epoch int, at time.Time) record.Record {
 		MeetingID: loc.MeetingID, Epoch: epoch, DueAt: at, Due: dueKey(string(loc.Product), at, sweepID(loc, epoch))})
 }
 
+// EndedTurn is a turn that a sweep ended because its time was over.
+type EndedTurn struct {
+	Subject c.Subject
+	UserID  string
+}
+
 // SweepOutcome is what one sweep of an epoch did.
 type SweepOutcome struct {
 	// TurnsExpired counts committed product expiry plans. CleanupPending means
 	// some product cleanup remains unresolved, with no durable retry target implied.
 	TurnsExpired   int
+	EndedTurns     []EndedTurn `json:"-"` // whose; not for a log
 	CleanupPending bool
 	Epoch          int
 	State          GateState
@@ -411,10 +418,11 @@ func (s *Service) advance(ctx context.Context, b ProductBinding, loc Location, e
 	var res *GateRecord
 	transitions, ejected := 0, 0
 	var nextDue time.Time
-	var expired, pending bool
+	var expired *c.StageTurn
+	var pending bool
 	err := s.rw(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		res, transitions, ejected = nil, 0, 0
-		nextDue, expired, pending = time.Time{}, false, false
+		nextDue, expired, pending = time.Time{}, nil, false
 		idx := &SweepRecord{}
 		gate := &GateRecord{}
 		idxRec, gateRec := record.NewRecordWithData(SweepKey(loc, epoch), idx), record.NewRecordWithData(EpochKey(loc, epoch), gate)
@@ -426,7 +434,7 @@ func (s *Service) advance(ctx context.Context, b ProductBinding, loc Location, e
 		if err != nil {
 			return err
 		}
-		expired, pending = didExpire, didExpire && plan.CleanupPending
+		expired, pending = didExpire, didExpire != nil && plan.CleanupPending
 		in := lifecycleInput{work: work}
 		if gateRec.Exists() && gate.State == GateOpen {
 			in.sched = s.lifecycleSchedule(ctx, tx, b, loc)
@@ -461,7 +469,7 @@ func (s *Service) advance(ctx context.Context, b ProductBinding, loc Location, e
 		}
 		nextDue = due
 		// All product, schedule and revocation reads are complete before Apply.
-		if expired {
+		if expired != nil {
 			if err := plan.Write.Apply(ctx); err != nil {
 				return err
 			}
@@ -484,10 +492,12 @@ func (s *Service) advance(ctx context.Context, b ProductBinding, loc Location, e
 	out.Transitions += transitions
 	out.Ejected += ejected
 	out.NextDue = nextDue
-	if expired {
+	if expired != nil {
+		sub := c.Subject{Product: loc.Product, SpaceID: loc.SpaceID, MeetingID: loc.MeetingID}
 		out.TurnsExpired++
+		out.EndedTurns = append(out.EndedTurns, EndedTurn{Subject: sub, UserID: expired.UserID})
 		out.CleanupPending = out.CleanupPending || pending
-		s.notifyStageInvalidation(ctx, c.Subject{Product: loc.Product, SpaceID: loc.SpaceID, MeetingID: loc.MeetingID})
+		s.notifyStageInvalidation(ctx, sub)
 	}
 	return res, nil
 }
@@ -719,6 +729,8 @@ const (
 // TickResult is what one Tick did.
 type TickResult struct {
 	TurnsExpired int
+	// EndedTurns are these turns, for a host that has to take the people off the air.
+	EndedTurns []EndedTurn `json:"-"` // not for a log
 	// CleanupPending counts committed safety cleanups with unresolved product
 	// cleanup; the queue does not durably correlate those pending targets.
 	CleanupPending int
@@ -842,6 +854,7 @@ func (s *Service) tickRow(ctx context.Context, r sweepRow, res *TickResult) {
 	out, err := s.sweepEpoch(ctx, loc, r.Epoch)
 	res.Swept++
 	res.TurnsExpired += out.TurnsExpired
+	res.EndedTurns = append(res.EndedTurns, out.EndedTurns...)
 	if out.CleanupPending {
 		res.CleanupPending++
 	}
