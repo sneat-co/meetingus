@@ -1396,10 +1396,11 @@ to outlive its process the host stores the look, and every process uses a
 - `Stop` stops every stream of a show, like `RecoverKnownLocation`. A show that
   nobody has entered yet has none, which is success.
 
-Every call answers when its context ends. A stop then goes on for up to the settle
-time, and the next `Start` of the meeting in the same process waits for it. Another
+Every call answers when its context ends. A stop then goes on in times of its own: one
+settle time (10 s by default) to read the rooms and one more to stop their streams, so
+up to 20 s. The next `Start` of the meeting in the same process waits for it. Another
 process does not know of it, so such a stop can hit a stream that has just started
-there. Meetings never wait for each other.
+there. Meetings never wait for each other. Only a show (`RoomShow`) has such a stream.
 
 The host never uses both kinds for one meeting, makes one call at a time for one
 meeting and authorizes each of them.

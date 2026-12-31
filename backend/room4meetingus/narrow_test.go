@@ -254,8 +254,8 @@ func TestNarrowNowFailsClosed(t *testing.T) {
 	})
 }
 
-// readRoomGate: a missing room or gate is ErrNoRoom, a failed gate read is
-// its error.
+// readRoomGate: a missing room is ErrNoRoom, a missing gate ErrRoomIncomplete, a failed
+// gate read is its error.
 func TestReadRoomGate(t *testing.T) {
 	e, _, _, _, _ := narrowShow(t)
 	read := func(l Location) error {
@@ -269,13 +269,13 @@ func TestReadRoomGate(t *testing.T) {
 	}
 	other := loc
 	other.MeetingID = "m_other1"
-	if err := read(other); !errors.Is(err, c.ErrNoRoom) {
+	if err := read(other); !noRoomRecord(err) {
 		t.Fatal(err)
 	}
 	r := e.room()
 	r.CurrentEpoch = 9
 	e.put(RoomKey(loc), &r)
-	if err := read(loc); !errors.Is(err, c.ErrNoRoom) {
+	if err := read(loc); !errors.Is(err, ErrRoomIncomplete) || !errors.Is(err, c.ErrNoRoom) {
 		t.Fatal(err)
 	}
 	e.db.fault = failOn("read", EpochKey(loc, 9).String())
@@ -397,8 +397,8 @@ func TestNarrowNowRefusalsAndIdle(t *testing.T) {
 	}
 }
 
-// Idle says which case it is: only a closing room leaves a doubt, because people may
-// still be connected and nobody was narrowed.
+// Idle says which case it is: a closing room and one with a record missing leave a doubt,
+// because people may still be connected and nobody was narrowed.
 func TestNarrowNowSaysWhyItIsIdle(t *testing.T) {
 	e := newViewerEnv(t)
 	idle := func(want NarrowIdle) {

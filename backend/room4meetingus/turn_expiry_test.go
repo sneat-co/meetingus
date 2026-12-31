@@ -132,6 +132,23 @@ func TestTurnExpiryEarlyAndOldEpoch(t *testing.T) {
 		})
 	}
 }
+
+// The same through Tick: the turn is named although its row failed.
+func TestTickNamesATurnWhoseEndMayNotBeSaved(t *testing.T) {
+	e, st := expiryEnv(t)
+	st = acceptExpiryTurn(e, st)
+	e.clk.Set(st.Turn.EndsAt)
+	e.db.fault = func(op, key string) error {
+		if op == "write" && strings.Contains(key, "/rooms/") {
+			return errors.New("synthetic")
+		}
+		return nil
+	}
+	if got := e.tick(); got.Failures != 1 || got.TurnsExpired != 0 || !slices.Equal(got.EndedTurns, []EndedTurn{{Subject: stageSubject, UserID: st.Turn.UserID}}) {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestTurnExpiryRollbackAndDeferredRetry(t *testing.T) {
 	for _, mode := range []string{"prepare", "room-write", "queue-delete", "product-write"} {
 		t.Run(mode, func(t *testing.T) {

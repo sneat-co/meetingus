@@ -18,8 +18,9 @@ import (
 // anything of it. A meeting is driven by a StageStream or by SharedStreams, never by both.
 //
 // Every call answers when its context ends, with the context's error, also while the
-// provider or the storage does not. A start or a stop may then go on: a stop has a time of
-// its own, because what must go off air must go off air whatever became of the request.
+// provider or the storage does not. A start or a stop may then go on: a stop has times of
+// its own, one settle time to read the rooms and one to stop their streams, because what
+// must go off air must go off air whatever became of the request.
 // The next Start of the meeting in this process waits for it, or it would stop the new
 // stream. Another process does not know of it: there a stop can still hit a stream that
 // started in the meantime. Meetings never wait for each other.
@@ -27,7 +28,8 @@ import (
 // The caller makes one call at a time for one meeting, or an older picture could arrive
 // after a newer one and show somebody who had to leave. Between processes nothing orders
 // the calls, so it reads the stage and the consents again after a picture. Callers must
-// authorize every request.
+// authorize every request. Only a show has such a stream: for any other kind of room every
+// call is ErrInvalidRequest.
 type SharedStream struct {
 	room *Service
 	out  p.LiveStreamer
@@ -79,16 +81,38 @@ func untilDone[T any](ctx context.Context, call func() (T, error)) (T, error) {
 	}
 }
 
-// tracked is untilDone for a start or a stop: a later Start of loc waits until it has ended.
-func tracked[T any](ctx context.Context, x *SharedStream, loc Location, call func() (T, error)) (T, error) {
-	x.mu.Lock()
+// join registers a start or a stop of loc. The caller holds x.mu.
+func (x *SharedStream) join(loc Location) *runningCalls {
 	r := x.running[loc]
 	if r == nil {
 		r = &runningCalls{ended: make(chan struct{})}
 		x.running[loc] = r
 	}
 	r.n++
-	x.mu.Unlock()
+	return r
+}
+
+// joinAlone registers a start once no start or stop of loc runs any more.
+func (x *SharedStream) joinAlone(ctx context.Context, loc Location) (*runningCalls, error) {
+	for {
+		x.mu.Lock()
+		r := x.running[loc]
+		if r == nil {
+			defer x.mu.Unlock()
+			return x.join(loc), nil
+		}
+		x.mu.Unlock()
+		select {
+		case <-r.ended:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// joined is untilDone for a call that r has registered: a later Start of loc waits until it
+// has ended.
+func joined[T any](ctx context.Context, x *SharedStream, loc Location, r *runningCalls, call func() (T, error)) (T, error) {
 	return untilDone(ctx, func() (T, error) {
 		defer func() {
 			x.mu.Lock()
@@ -102,6 +126,25 @@ func tracked[T any](ctx context.Context, x *SharedStream, loc Location, call fun
 	})
 }
 
+// stopping is joined for a stop, which waits for nobody.
+func stopping[T any](ctx context.Context, x *SharedStream, loc Location, call func() (T, error)) (T, error) {
+	x.mu.Lock()
+	r := x.join(loc)
+	x.mu.Unlock()
+	return joined(ctx, x, loc, r, call)
+}
+
+// show refuses every room but a show's, as RecoverKnownLocation does.
+func (x *SharedStream) show(loc Location) error {
+	if err := x.room.bound(loc); err != nil {
+		return err
+	}
+	if x.room.cf.products[loc.Product].Room != RoomShow {
+		return ErrInvalidRequest
+	}
+	return nil
+}
+
 // alone is a StageStream for one call, so that nothing is remembered.
 func (x *SharedStream) alone() *StageStream {
 	return &StageStream{room: x.room, out: x.out, live: map[Location][]string{}}
@@ -113,17 +156,14 @@ func (x *SharedStream) alone() *StageStream {
 // still come up late: repeat StopPortrait with the pictures.
 func (x *SharedStream) Start(ctx context.Context, sub c.Subject, plan StreamPlan) (OnAir, error) {
 	loc := subjectLocation(sub)
-	x.mu.Lock()
-	r := x.running[loc]
-	x.mu.Unlock()
-	if r != nil {
-		select {
-		case <-r.ended:
-		case <-ctx.Done():
-			return OnAir{}, ctx.Err()
-		}
+	if err := x.show(loc); err != nil {
+		return OnAir{}, err
 	}
-	return tracked(ctx, x, loc, func() (OnAir, error) { return x.alone().StartPlan(ctx, sub, plan) })
+	r, err := x.joinAlone(ctx, loc)
+	if err != nil {
+		return OnAir{}, err
+	}
+	return joined(ctx, x, loc, r, func() (OnAir, error) { return x.alone().StartPlan(ctx, sub, plan) })
 }
 
 // Stop stops every stream that any start of a show may have left, in the room of every
@@ -131,7 +171,11 @@ func (x *SharedStream) Start(ctx context.Context, sub c.Subject, plan StreamPlan
 // without a room record: nobody has entered it yet, so no start can have reached the
 // provider, and Meetingus deletes no such record. Any other missing record is an error.
 func (x *SharedStream) Stop(ctx context.Context, sub c.Subject) error {
-	_, err := tracked(ctx, x, subjectLocation(sub), func() (StreamRecovery, error) { return x.alone().RecoverKnownLocation(ctx, sub) })
+	_, err := stopping(ctx, x, subjectLocation(sub), func() (StreamRecovery, error) {
+		read, cancel := x.room.fresh(ctx)
+		defer cancel()
+		return x.alone().RecoverKnownLocation(read, sub)
+	})
 	if noRoomRecord(err) {
 		return nil
 	}
@@ -159,7 +203,8 @@ const (
 	StreamFeedUnknown StreamFeedState = "unknown"
 )
 
-// StreamFeed is SendPicture's answer for one stream; Err is the provider's.
+// StreamFeed is SendPicture's answer for one stream; Err is the provider's, or the
+// context's when it was over before the provider was asked.
 type StreamFeed struct {
 	State StreamFeedState
 	Err   error
@@ -184,8 +229,9 @@ type SentPicture struct {
 	Unread bool
 }
 
-// readAnyway are the errors of onAirPicture that say what was read.
-var readAnyway = []error{c.ErrNoRoom, ErrRoomClosing, ErrNothingOnAir, ErrInvalidRequest, errProvider, p.ErrNotFound, p.ErrInvalidRequest}
+// readAnyway are the errors of onAirPicture that say what was read. Of the provider's
+// answers only one does: its room is gone.
+var readAnyway = []error{c.ErrNoRoom, ErrRoomClosing, ErrNothingOnAir, ErrInvalidRequest, errProvider, p.ErrNotFound}
 
 // SendPicture sends the room's stored stage with a complete look to a running
 // stream, landscape first and then, when plan has a Portrait, the portrait
@@ -215,6 +261,9 @@ func (x *SharedStream) SendPicture(ctx context.Context, sub c.Subject, plan Stre
 	if err := lk.validate(); err != nil {
 		return SentPicture{}, err
 	}
+	if err := x.show(subjectLocation(sub)); err != nil {
+		return SentPicture{}, err
+	}
 	type picture struct {
 		OnAir
 		shown []string
@@ -227,7 +276,8 @@ func (x *SharedStream) SendPicture(ctx context.Context, sub c.Subject, plan Stre
 	})
 	sent := SentPicture{Room: oa.Room, Rev: oa.Rev, Missing: oa.Missing, Removed: oa.Removed}
 	if err != nil {
-		sent.Unread = !slices.ContainsFunc(readAnyway, func(known error) bool { return errors.Is(err, known) })
+		// With sessions to show everything was read, and they make no valid picture.
+		sent.Unread = len(oa.Layout.OnAir) == 0 && !slices.ContainsFunc(readAnyway, func(known error) bool { return errors.Is(err, known) })
 		return sent, err
 	}
 	sent.Shown = oa.shown
@@ -242,6 +292,9 @@ func (x *SharedStream) SendPicture(ctx context.Context, sub c.Subject, plan Stre
 }
 
 func (x *SharedStream) sendFeed(ctx context.Context, room string, l p.StreamLayout) StreamFeed {
+	if err := ctx.Err(); err != nil {
+		return StreamFeed{Err: err}
+	}
 	err := x.out.UpdateStream(ctx, p.StreamUpdate{Room: room, Layout: l})
 	switch {
 	case err == nil:
@@ -261,7 +314,7 @@ func (x *SharedStream) sendFeed(ctx context.Context, room string, l p.StreamLayo
 // ErrNoPortraitStop.
 func (x *SharedStream) StopPortrait(ctx context.Context, sub c.Subject) error {
 	loc := subjectLocation(sub)
-	_, err := tracked(ctx, x, loc, func() (struct{}, error) { return struct{}{}, x.stopPortrait(ctx, loc) })
+	_, err := stopping(ctx, x, loc, func() (struct{}, error) { return struct{}{}, x.stopPortrait(ctx, loc) })
 	if noRoomRecord(err) {
 		return nil // see Stop
 	}
@@ -269,11 +322,8 @@ func (x *SharedStream) StopPortrait(ctx context.Context, sub c.Subject) error {
 }
 
 func (x *SharedStream) stopPortrait(ctx context.Context, loc Location) error {
-	if err := x.room.bound(loc); err != nil {
+	if err := x.show(loc); err != nil {
 		return err
-	}
-	if x.room.cf.products[loc.Product].Room == RoomPrivateConversation {
-		return ErrInvalidRequest
 	}
 	out, ok := x.out.(p.OrientationStopper)
 	if !ok {

@@ -3,6 +3,7 @@ package room4meetingus
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"testing"
@@ -60,9 +61,8 @@ func questionPlan() StreamPlan {
 // know: landscape, then portrait, with the people on air in stage order. The
 // process learns nothing from it, and nothing is stored.
 func TestSendPictureToAnUnknownStream(t *testing.T) {
-	e, sessions, _ := twoConnected(t)
+	e, sessions := showOnStage(t)
 	x, f := newSharedStream(t, e)
-	e.setStage(stageChange(0, "u2", "u1"))
 	written := e.db.writtenJSON()
 	got, err := x.SendPicture(e.ctx, stageSubject, questionPlan(), "Why?")
 	if err != nil || !slices.Equal(f.cmds(), []string{"update", "update-portrait"}) {
@@ -121,7 +121,7 @@ func TestSendPictureFailuresStopNothing(t *testing.T) {
 		{"refused, unclassified", refused, plain, [2]StreamFeedState{StreamFeedRefused, StreamFeedUnknown}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e, _, _, _, _ := vertical(t)
+			e, _ := showOnStage(t)
 			x, f := newSharedStream(t, e)
 			f.err, f.portraitErr = tc.landscape, tc.portrait
 			got, err := x.SendPicture(e.ctx, stageSubject, verticalPlan(), "")
@@ -190,20 +190,22 @@ func TestSendPictureWithoutAPictureSendsNothing(t *testing.T) {
 		unread           bool
 	}{
 		{"empty stage", func(e *env) { e.setStage(stageChange(1)) }, ErrNothingOnAir, nil, nil, false},
-		{"nobody connected", func(e *env) { e.setStage(stageChange(1, "u9")) }, ErrNothingOnAir, []string{"u9"}, nil, false},
+		{"nobody connected", func(e *env) { e.setStage(stageChange(1, "u9")); e.consent("u9", c.ConsentYes, "words") }, ErrNothingOnAir, []string{"u9"}, nil, false},
 		{"the last one must leave", func(e *env) {
 			e.setStage(stageChange(1, "u1"))
 			e.revoke("u1", c.ReasonRevokedMisconduct)
 		}, ErrNothingOnAir, nil, []string{"u1"}, false},
 		{"one gone, one must leave", func(e *env) {
 			e.setStage(stageChange(1, "u9", "u1"))
+			e.consent("u9", c.ConsentYes, "words")
 			e.revoke("u1", c.ReasonRevokedMisconduct)
 		}, ErrNothingOnAir, []string{"u9"}, []string{"u1"}, false},
 		{"presence refused", func(e *env) { e.tr.presenceErr.Store(presence) }, presence, nil, nil, true},
 		{"provider room gone", func(e *env) { e.tr.presenceErr.Store(gone) }, gone, nil, nil, false},
 		{"storage", func(e *env) { roomRead(e, 1) }, errRead, nil, nil, true},
 		{"storage, after the presence", func(e *env) { roomRead(e, 2) }, errRead, nil, nil, true},
-		{"presence request invalid", func(e *env) { e.tr.presenceErr.Store(invalid) }, invalid, nil, nil, false},
+		{"presence request invalid", func(e *env) { e.tr.presenceErr.Store(invalid) }, invalid, nil, nil, true},
+		{"a session with a bad id", func(e *env) { e.svc.cf.transport = badSessions{e.svc.cf.transport} }, p.ErrInvalidRequest, nil, nil, false},
 		{"too many on stage", func(e *env) {
 			room := e.room()
 			room.Stage.OnAir = slices.Repeat([]string{"u1"}, c.MaxOnAir+1)
@@ -216,7 +218,7 @@ func TestSendPictureWithoutAPictureSendsNothing(t *testing.T) {
 		{"no gate", func(e *env) { e.deleteDoc(EpochKey(loc, 1)) }, ErrRoomIncomplete, nil, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e, _, _, _, _ := vertical(t)
+			e, _ := showOnStage(t)
 			x, f := newSharedStream(t, e)
 			tc.change(e)
 			got, err := x.SendPicture(e.ctx, stageSubject, verticalPlan(), "")
@@ -229,6 +231,33 @@ func TestSendPictureWithoutAPictureSendsNothing(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A request that is over after landscape: portrait is not asked, and it is known that its
+// last picture stays.
+func TestSendPictureOverAfterLandscape(t *testing.T) {
+	for name, landscape := range map[string]error{"accepted": nil, "lost": p.NewError(p.KindUnknownOutcome, "update", 0)} {
+		e, _ := showOnStage(t)
+		x, f := newSharedStream(t, e)
+		ctx, cancel := context.WithCancel(e.ctx)
+		f.onUpdate, f.err = cancel, landscape
+		got, err := x.SendPicture(ctx, stageSubject, verticalPlan(), "")
+		if !errors.Is(err, ErrFeedNotSent) || !slices.Equal(f.cmds(), []string{"update"}) || !errors.Is(got.Landscape.Err, landscape) ||
+			got.Portrait != (StreamFeed{State: StreamFeedNotSent, Err: context.Canceled}) || len(got.Shown) != 2 {
+			t.Fatalf("%s: %+v %v %v", name, got, err, f.cmds())
+		}
+	}
+}
+
+// badSessions lists sessions with ids that no picture can name.
+type badSessions struct{ p.Transport }
+
+func (b badSessions) Presence(ctx context.Context, room string) ([]p.PresentParticipant, error) {
+	present, err := b.Transport.Presence(ctx, room)
+	for i := range present {
+		present[i].SessionID = "two words"
+	}
+	return present, err
 }
 
 // An invalid look is refused before anything is read.
@@ -248,9 +277,8 @@ func TestSendPictureRefusesAnInvalidLook(t *testing.T) {
 		"question":            {questionPlan(), "two\nlines"},
 		"question, no card":   {verticalPlan(), "Why?"},
 	} {
-		e := connectedEnv(t)
+		e, _ := showOnStage(t)
 		x, f := newSharedStream(t, e)
-		e.setStage(stageChange(0, "u1"))
 		e.db.fault = failNth("read", "rooms", 1)
 		if got, err := x.SendPicture(e.ctx, stageSubject, tc.plan, tc.question); p.KindOf(err) != p.KindInvalidRequest || got.Room != "" || got.Unread || len(f.cmds()) != 0 {
 			t.Fatal(name, err, got)
@@ -265,7 +293,7 @@ func (d strictDB) RunReadonlyTransaction(ctx context.Context, f dal.ROTxWorker, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return d.DB.RunReadonlyTransaction(ctx, f, o...)
+	return errors.Join(d.DB.RunReadonlyTransaction(ctx, f, o...), ctx.Err())
 }
 
 // roomStopper answers a portrait stop per room.
@@ -281,9 +309,36 @@ func (f roomStopper) StopOrientation(ctx context.Context, room string, o p.Strea
 	return errors.Join(f.fakeStreamer.StopOrientation(ctx, room, o), f.errs[room])
 }
 
+// A stop reads the room in a time of its own too: the request is over before, or while,
+// it is read.
+func TestSharedStreamStopsWhenTheRequestIsOver(t *testing.T) {
+	for name, stop := range map[string]func(*SharedStream, context.Context, c.Subject) error{"Stop": (*SharedStream).Stop, "StopPortrait": (*SharedStream).StopPortrait} {
+		for _, before := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, over before=%t", name, before), func(t *testing.T) {
+				e, _ := showOnStage(t)
+				x, f := newSharedStream(t, e)
+				ctx, cancel := context.WithCancel(facade.WithSneatDB(e.ctx, strictDB{e.db}))
+				defer cancel()
+				if before {
+					cancel()
+				}
+				e.db.fault = func(string, string) error { cancel(); return nil }
+				if err := stop(x, ctx, stageSubject); err != nil && !errors.Is(err, context.Canceled) {
+					t.Fatal(err)
+				}
+				x.settle(t)
+				if len(f.cmds()) != 1 {
+					t.Fatal("not stopped", f.cmds())
+				}
+			})
+		}
+	}
+}
+
 func TestStopPortrait(t *testing.T) {
 	// A process that did not start it, with a request that is cancelled meanwhile.
-	e, _, _, _, room := vertical(t)
+	e, _ := showOnStage(t)
+	room := e.gate(1).RoomName
 	x, f := newSharedStream(t, e)
 	x.out = roomStopper{fakeStreamer: f}
 	ctx, cancel := context.WithCancel(facade.WithSneatDB(e.ctx, strictDB{e.db}))
@@ -338,12 +393,7 @@ func TestStopPortraitRefusals(t *testing.T) {
 		change func(e *env)
 		want   error
 	}{
-		"unbound": {other, func(*env) {}, ErrInvalidRequest},
-		"private conversation": {stageSubject, func(e *env) {
-			b := e.svc.cf.products[product]
-			b.Room = RoomPrivateConversation
-			e.svc.cf.products[product] = b
-		}, ErrInvalidRequest},
+		"unbound":             {other, func(*env) {}, ErrInvalidRequest},
 		"another account":     {stageSubject, func(e *env) { e.editGate(func(g *GateRecord) { g.Account = "other" }) }, errProvider},
 		"another room's gate": {stageSubject, func(e *env) { e.editGate(func(g *GateRecord) { g.MeetingID = "other" }) }, ErrInvalidRequest},
 		"no locator": {stageSubject, func(e *env) {
@@ -357,7 +407,7 @@ func TestStopPortraitRefusals(t *testing.T) {
 		}, ErrInvalidRequest},
 		"storage": {stageSubject, func(e *env) { e.db.fault = func(string, string) error { return errStorage } }, errStorage},
 	} {
-		e, _, _, _, _ := vertical(t)
+		e, _ := showOnStage(t)
 		x, f := newSharedStream(t, e)
 		tc.change(e)
 		if err := x.StopPortrait(e.ctx, tc.sub); !errors.Is(err, tc.want) || len(f.cmds()) != 0 {
@@ -370,6 +420,8 @@ func TestStopPortraitRefusals(t *testing.T) {
 // stop, and only the portrait is stopped.
 func TestSendPictureThroughDaily(t *testing.T) {
 	e, stream, script, _, room := startDailyStageStream(t)
+	e.roomKind(RoomShow)
+	e.consent("u1", c.ConsentYes, "words")
 	x, err := NewSharedStream(e.svc, stream.out)
 	if err != nil {
 		t.Fatal(err)
@@ -413,6 +465,40 @@ func showOnStage(t *testing.T) (*env, [2]string) {
 	}
 	e.setStage(stageChange(0, "u2", "u1"))
 	return e, sessions
+}
+
+func (e *env) roomKind(k RoomKind) {
+	b := e.svc.cf.products[product]
+	b.Room = k
+	e.svc.cf.products[product] = b
+}
+
+// sharedCalls are all calls that reach a provider.
+var sharedCalls = map[string]func(*SharedStream, context.Context, c.Subject) error{
+	"Start": func(x *SharedStream, ctx context.Context, sub c.Subject) error {
+		_, err := x.Start(ctx, sub, verticalPlan())
+		return err
+	},
+	"SendPicture": func(x *SharedStream, ctx context.Context, sub c.Subject) error {
+		_, err := x.SendPicture(ctx, sub, verticalPlan(), "")
+		return err
+	},
+	"StopPortrait": (*SharedStream).StopPortrait,
+	"Stop":         (*SharedStream).Stop,
+}
+
+// What can be started can be stopped: every call is for a show's room, and for no other.
+func TestSharedStreamIsForShows(t *testing.T) {
+	for name, call := range sharedCalls {
+		for _, kind := range []RoomKind{RoomShow, RoomGroup, RoomPrivateConversation} {
+			e, _ := showOnStage(t)
+			x, f := newSharedStream(t, e)
+			e.roomKind(kind)
+			if err := call(x, e.ctx, stageSubject); (err == nil) != (kind == RoomShow) || err != nil && (!errors.Is(err, ErrInvalidRequest) || len(f.cmds()) != 0) {
+				t.Error(name, kind, err, f.cmds())
+			}
+		}
+	}
 }
 
 func TestNewSharedStreamNeedsBoth(t *testing.T) {
@@ -642,6 +728,66 @@ func TestSharedStreamStartWaitsForAnEarlierStart(t *testing.T) {
 	})
 }
 
+// Two starts wait for the same stop: the second one waits for the first one too, and so it
+// does for a stop that comes in between.
+func TestSharedStreamStartsOneAfterAnother(t *testing.T) {
+	e, _ := showOnStage(t)
+	synctest.Test(t, func(t *testing.T) {
+		x, f := newSharedStream(t, e)
+		x.out = slowStopper{fakeStreamer: f, stop: 4 * time.Second}
+		f.onStart = func() { time.Sleep(time.Second) }
+		over, cancel := context.WithTimeout(e.ctx, time.Second)
+		defer cancel()
+		if err := x.Stop(over, stageSubject); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		both := make(chan error, 2)
+		for range 2 {
+			go func() {
+				_, err := x.Start(e.ctx, stageSubject, verticalPlan())
+				both <- err
+			}()
+		}
+		if err := errors.Join(<-both, <-both); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"stop", "start", "start-portrait", "start", "start-portrait"}; f.maxIn != 1 || !slices.Equal(f.cmds(), want) {
+			t.Fatal(f.maxIn, f.cmds())
+		}
+		x.settle(t)
+	})
+}
+
+// A picture waits for nobody, and nobody waits for one: its read that is still going on
+// has no effect.
+func TestSharedStreamPicturesWaitForNobody(t *testing.T) {
+	e, _ := showOnStage(t)
+	synctest.Test(t, func(t *testing.T) {
+		x, f := newSharedStream(t, e)
+		x.out = slowStopper{fakeStreamer: f, stop: 4 * time.Second}
+		over, cancel := context.WithTimeout(e.ctx, time.Second)
+		defer cancel()
+		begin := time.Now()
+		if err := x.Stop(over, stageSubject); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		if _, err := x.SendPicture(e.ctx, stageSubject, verticalPlan(), ""); err != nil || time.Since(begin) != time.Second {
+			t.Fatal("waited for a stop", err, time.Since(begin))
+		}
+		x.settle(t)
+		begin = time.Now()
+		slow, cancel := context.WithTimeout(facade.WithSneatDB(e.ctx, &slowRollback{DB: e.db, hang: true}), time.Second)
+		defer cancel()
+		if _, err := x.SendPicture(slow, stageSubject, verticalPlan(), ""); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		if _, err := x.Start(e.ctx, stageSubject, verticalPlan()); err != nil || time.Since(begin) != time.Second {
+			t.Fatal("waited for a picture", err, time.Since(begin))
+		}
+		time.Sleep(time.Minute)
+	})
+}
+
 // slowStopper takes its time for a stop, whatever became of the request.
 type slowStopper struct {
 	*fakeStreamer
@@ -659,7 +805,7 @@ func (f slowStopper) StopOrientation(ctx context.Context, room string, o p.Strea
 }
 
 func TestSharedStreamSurvivesAPanic(t *testing.T) {
-	e, _, _, _, _ := vertical(t)
+	e, _ := showOnStage(t)
 	x, f := newSharedStream(t, e)
 	f.onStart = func() { panic("synthetic") }
 	if _, err := x.Start(e.ctx, stageSubject, verticalPlan()); !errors.Is(err, errCallPanicked) {
